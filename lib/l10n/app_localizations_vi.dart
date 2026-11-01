@@ -18,9 +18,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get allSongs => 'Tất cả';
 
   @override
-  String get favorites => 'Yêu thích';
-
-  @override
   String get mostPlayed => 'Nghe nhiều';
 
   @override
@@ -427,12 +424,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get editMood => 'Gắn hoặc sửa mood';
 
   @override
-  String get removeFavorite => 'Bỏ yêu thích';
-
-  @override
-  String get addFavorite => 'Yêu thích';
-
-  @override
   String get unknown => 'Không rõ';
 
   @override
@@ -599,9 +590,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get emptyAllSongs => 'Chưa có bài hát ngoại tuyến.';
-
-  @override
-  String get emptyFavorites => 'Chưa có bài hát yêu thích.';
 
   @override
   String get emptyMostPlayed => 'Chưa có bài nào được phát.';

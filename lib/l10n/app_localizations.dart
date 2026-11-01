@@ -116,12 +116,6 @@ abstract class AppLocalizations {
   /// **'Tất cả'**
   String get allSongs;
 
-  /// No description provided for @favorites.
-  ///
-  /// In vi, this message translates to:
-  /// **'Yêu thích'**
-  String get favorites;
-
   /// No description provided for @mostPlayed.
   ///
   /// In vi, this message translates to:
@@ -854,18 +848,6 @@ abstract class AppLocalizations {
   /// **'Gắn hoặc sửa mood'**
   String get editMood;
 
-  /// No description provided for @removeFavorite.
-  ///
-  /// In vi, this message translates to:
-  /// **'Bỏ yêu thích'**
-  String get removeFavorite;
-
-  /// No description provided for @addFavorite.
-  ///
-  /// In vi, this message translates to:
-  /// **'Yêu thích'**
-  String get addFavorite;
-
   /// No description provided for @unknown.
   ///
   /// In vi, this message translates to:
@@ -1153,12 +1135,6 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Chưa có bài hát ngoại tuyến.'**
   String get emptyAllSongs;
-
-  /// No description provided for @emptyFavorites.
-  ///
-  /// In vi, this message translates to:
-  /// **'Chưa có bài hát yêu thích.'**
-  String get emptyFavorites;
 
   /// No description provided for @emptyMostPlayed.
   ///

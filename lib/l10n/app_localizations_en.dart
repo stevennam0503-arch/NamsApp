@@ -18,9 +18,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allSongs => 'All';
 
   @override
-  String get favorites => 'Favorites';
-
-  @override
   String get mostPlayed => 'Most played';
 
   @override
@@ -428,12 +425,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get editMood => 'Set or edit moods';
 
   @override
-  String get removeFavorite => 'Remove favorite';
-
-  @override
-  String get addFavorite => 'Add to favorites';
-
-  @override
   String get unknown => 'Unknown';
 
   @override
@@ -600,9 +591,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get emptyAllSongs => 'No offline songs yet.';
-
-  @override
-  String get emptyFavorites => 'No favorite songs yet.';
 
   @override
   String get emptyMostPlayed => 'No songs have been played yet.';

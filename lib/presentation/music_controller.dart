@@ -23,7 +23,7 @@ import '../domain/repeat_mode.dart';
 import '../domain/user_playlist.dart';
 import '../l10n/app_localizations.dart';
 
-enum LibraryTab { all, favorites, mostPlayed, moods, folders, albums, artists }
+enum LibraryTab { all, mostPlayed, moods, folders, albums, artists }
 
 class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   MusicController() {
@@ -155,7 +155,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     final cached = _visibleSongsCache;
     if (cached != null) return cached;
     var result = switch (_tab) {
-      LibraryTab.favorites => _songs.where((song) => song.isFavorite).toList(),
       LibraryTab.mostPlayed =>
         (_songs.where((song) => song.playCount > 0).toList()
               ..sort((a, b) => b.playCount.compareTo(a.playCount)))
@@ -617,14 +616,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       _stateSaveTimer = null;
       unawaited(_persistPlayerState());
     }
-  }
-
-  Future<void> toggleFavorite(Song song) async {
-    final current = _songsById[song.id] ?? song;
-    final updated = current.copyWith(isFavorite: !current.isFavorite);
-    await _repository.setFavorite(current, updated.isFavorite);
-    _patchSongs([updated]);
-    notifyListeners();
   }
 
   Future<void> toggleLeastPlayedException(Song song) async {

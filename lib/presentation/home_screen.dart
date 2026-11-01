@@ -110,7 +110,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? l10n.selectedCount(_selectedSongIds.length)
                     : switch (selection.tab) {
                         LibraryTab.all => l10n.allSongs,
-                        LibraryTab.favorites => l10n.favorites,
                         LibraryTab.mostPlayed => l10n.mostPlayed,
                         LibraryTab.moods => l10n.moods,
                         LibraryTab.folders => l10n.folders,
@@ -359,11 +358,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               bottomNavigationBar: NavigationBar(
                 selectedIndex:
-                    selection.tab.index < 5 ? selection.tab.index : 0,
+                    selection.tab.index < 4 ? selection.tab.index : 0,
                 onDestinationSelected: (index) {
                   final tab = const [
                     LibraryTab.all,
-                    LibraryTab.favorites,
                     LibraryTab.mostPlayed,
                     LibraryTab.moods,
                     LibraryTab.folders,
@@ -379,11 +377,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.library_music_outlined),
                     selectedIcon: const Icon(Icons.library_music),
                     label: l10n.allSongs,
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.favorite_border),
-                    selectedIcon: const Icon(Icons.favorite),
-                    label: l10n.favorites,
                   ),
                   NavigationDestination(
                     icon: const Icon(Icons.trending_up),
@@ -850,19 +843,6 @@ class _SongList extends StatelessWidget {
                           onPressed: () =>
                               _editMoods(context, song, controller),
                         ),
-                        IconButton(
-                          tooltip: song.isFavorite
-                              ? l10n.removeFavorite
-                              : l10n.addFavorite,
-                          icon: Icon(
-                            song.isFavorite
-                                ? Icons.favorite
-                                : Icons.favorite_border,
-                            color: song.isFavorite ? Colors.pinkAccent : null,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => controller.toggleFavorite(song),
-                        ),
                       ],
                     ),
               onLongPress: () => onBeginSelection(song.id),
@@ -1130,7 +1110,6 @@ class _EmptyLibrary extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final message = switch (tab) {
       LibraryTab.all => l10n.emptyAllSongs,
-      LibraryTab.favorites => l10n.emptyFavorites,
       LibraryTab.mostPlayed => l10n.emptyMostPlayed,
       LibraryTab.moods => l10n.emptyMoods,
       LibraryTab.folders => l10n.emptyFolders,

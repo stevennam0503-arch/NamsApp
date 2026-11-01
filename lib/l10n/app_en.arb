@@ -1,0 +1,481 @@
+{
+  "@@locale": "en",
+  "appTitle": "NamsApp",
+  "searchHint": "Search songs, artists, or albums",
+  "allSongs": "All",
+  "favorites": "Favorites",
+  "mostPlayed": "Most played",
+  "moods": "Mood",
+  "folders": "Folders",
+  "queue": "Queue",
+  "playlists": "My playlists",
+  "manageTags": "Manage tags",
+  "addTag": "Add tag",
+  "renameTagTitle": "Rename tag",
+  "deleteTagTitle": "Delete tag?",
+  "deleteTagConfirmation": "Delete “{name}” and remove it from {count} songs?",
+  "@deleteTagConfirmation": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagSongCount": "Used on {count} songs",
+  "@tagSongCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagHasNoSongs": "No songs have this tag yet.",
+  "tagDeletedFromSongs": "Tag removed from {count} songs.",
+  "@tagDeletedFromSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagsForSong": "Tags · {title}",
+  "@tagsForSong": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "addNewTag": "Add a new tag",
+  "createTag": "Create tag",
+  "useExistingTag": "Use existing tag",
+  "existingTagSuggestion": "This tag already exists: {name}",
+  "@existingTagSuggestion": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "noTagsPrompt": "There are no tags yet. Create a tag to start organizing songs by mood.",
+  "tagName": "Tag name",
+  "tagNameEmpty": "Enter a tag name.",
+  "tagNameTooLong": "Tag names can contain at most 24 characters.",
+  "tagNameDuplicate": "A tag with this name already exists.",
+  "tagNoLongerExists": "This tag no longer exists. Refresh and try again.",
+  "moodShuffleDisabled": "Mood shuffle was turned off because none of its selected tags remain.",
+  "repeatOff": "Repeat off",
+  "repeatOnce": "Repeat once",
+  "repeatForever": "Repeat forever",
+  "repeatModeChanged": "Repeat: {mode}",
+  "@repeatModeChanged": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "repeatSaveFailure": "Could not save repeat mode: {error}",
+  "@repeatSaveFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setAsRingtone": "Set as phone ringtone",
+  "setAsAlarm": "Set as alarm sound",
+  "soundSetAsRingtone": "Song set as the phone ringtone.",
+  "soundSetAsAlarm": "Song set as the alarm sound.",
+  "writeSettingsPermissionRequired": "Allow NamsApp to modify system settings, then try again.",
+  "storagePermissionRequiredForSound": "Allow storage access to copy this song to system sounds.",
+  "songFileUnavailable": "The song file is no longer available.",
+  "systemSoundFailure": "Could not set the system sound: {error}",
+  "@systemSoundFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "statistics": "Statistics",
+  "settings": "Settings",
+  "theme": "Theme",
+  "system": "System",
+  "light": "Light",
+  "dark": "Dark",
+  "language": "Language",
+  "vietnamese": "Vietnamese",
+  "english": "English",
+  "minimumDuration": "Minimum track length (seconds)",
+  "scanDirectories": "Additional scan directories",
+  "excludedDirectories": "Excluded directories",
+  "saveAndScan": "Save and rescan",
+  "outputProfile": "Output profile",
+  "outputProfileAuto": "Automatic",
+  "outputProfileHeadphones": "Headphones",
+  "outputProfileCar": "Car",
+  "outputProfileSpeaker": "Speaker",
+  "carMode": "Car mode",
+  "carSeatPosition": "Seat position",
+  "carSeatCenter": "Center",
+  "carSeatDriver": "Driver",
+  "carSeatPassenger": "Passenger",
+  "eightD": "8D effect",
+  "animatedBackground": "Animated background",
+  "rotationPeriod": "Orbit period: {seconds} seconds",
+  "@rotationPeriod": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "orbitRadius": "Orbit radius: {radius}",
+  "@orbitRadius": {
+    "placeholders": {
+      "radius": {
+        "type": "String"
+      }
+    }
+  },
+  "crossfade": "Crossfade",
+  "lyrics": "Lyrics",
+  "sleepTimer": "Sleep timer",
+  "nowPlaying": "NOW PLAYING",
+  "createPlaylist": "Create playlist",
+  "addSong": "Add songs",
+  "selectedCount": "{count} selected",
+  "@selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectAll": "Select all",
+  "deselectAll": "Deselect all",
+  "removeSelected": "Remove selected",
+  "deleteSelectedFromPlaylist": "Remove {count} selected songs from this playlist?",
+  "@deleteSelectedFromPlaylist": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "untaggedOnly": "Untagged",
+  "addTags": "Add tags",
+  "removeTags": "Remove tags",
+  "bulkTagsApplied": "Added {tagCount} tags to {songCount} songs.",
+  "@bulkTagsApplied": {
+    "placeholders": {
+      "tagCount": {
+        "type": "int"
+      },
+      "songCount": {
+        "type": "int"
+      }
+    }
+  },
+  "bulkTagsRemoved": "Removed {tagCount} tags from {songCount} songs.",
+  "@bulkTagsRemoved": {
+    "placeholders": {
+      "tagCount": {
+        "type": "int"
+      },
+      "songCount": {
+        "type": "int"
+      }
+    }
+  },
+  "tagOnAllSelectedSongs": "Tag is on every selected song",
+  "tagOnSomeSelectedSongs": "Tag is on some selected songs",
+  "tagOnNoSelectedSongs": "Tag is on no selected songs",
+  "apply": "Apply",
+  "playNext": "Play next",
+  "removeFromQueue": "Remove from queue",
+  "save": "Save",
+  "cancel": "Cancel",
+  "unknownArtist": "Unknown artist",
+  "unknownAlbum": "Unknown album",
+  "scanDevice": "Scan device for music",
+  "turnEightDOn": "Enable 8D effect",
+  "turnEightDOff": "Disable 8D effect",
+  "shuffleMode": "Shuffle mode",
+  "browseAlbums": "Browse by album",
+  "browseArtists": "Browse by artist",
+  "browseFolders": "Browse by folder",
+  "retry": "Retry",
+  "clearSearch": "Clear search",
+  "todayMoods": "Today: {moods}",
+  "@todayMoods": {
+    "placeholders": {
+      "moods": {
+        "type": "String"
+      }
+    }
+  },
+  "playbackMode": "Playback mode",
+  "inOrder": "In order",
+  "inOrderDescription": "Play the library in order.",
+  "uniformShuffle": "Uniform shuffle",
+  "uniformShuffleDescription": "Fisher–Yates shuffle; play every track once.",
+  "leastPlayedShuffle": "Least played first",
+  "leastPlayedDescription": "Tracks with fewer plays are prioritized.",
+  "leastPlayedException": "Exception",
+  "leastPlayedExceptionOn": "This track is an exception: its weight does not change with play count.",
+  "leastPlayedExceptionOff": "Mark as an exception to keep its weight independent of play count.",
+  "leastPlayedChance": "{percentage} selection chance",
+  "@leastPlayedChance": {
+    "placeholders": {
+      "percentage": {
+        "type": "String"
+      }
+    }
+  },
+  "byMood": "By mood",
+  "playSelectedMood": "Play selected moods",
+  "invalidSelection": "Invalid selection",
+  "moodCheckIn": "How are you feeling today?",
+  "moodCheckInHint": "Choose moods to find matching songs.",
+  "showAllMoods": "Show all moods",
+  "showSongs": "Show songs",
+  "songOptions": "Song options",
+  "addToPlaylist": "Add to playlist",
+  "editMood": "Set or edit moods",
+  "removeFavorite": "Remove favorite",
+  "addFavorite": "Add to favorites",
+  "unknown": "Unknown",
+  "songCount": "{count} songs",
+  "@songCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "moodForSong": "Mood · {title}",
+  "@moodForSong": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "rescanDevice": "Rescan device",
+  "queuePlay": "Play queue",
+  "queueEmpty": "The queue is empty",
+  "createPlaylistNew": "Create a new playlist",
+  "noPlaylists": "No playlists yet",
+  "playlistEmptyPrompt": "Create a playlist to save favorite songs.",
+  "rename": "Rename",
+  "delete": "Delete",
+  "playlistEmpty": "This playlist has no songs",
+  "removeFromPlaylist": "Remove from playlist",
+  "playlistName": "Playlist name",
+  "statisticsTitle": "Listening statistics",
+  "playCountUpdateFailure": "Could not update play count: {error}",
+  "@playCountUpdateFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "songViews": "{count} views",
+  "@songViews": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "topSongs": "Most played songs",
+  "noListeningData": "No listening data yet",
+  "byDay": "By day",
+  "noDailyData": "No daily data yet",
+  "playCountDuration": "{plays} views · {duration}",
+  "@playCountDuration": {
+    "placeholders": {
+      "plays": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "dailyListeningMood": "{duration} listened · Mood: {mood}",
+  "@dailyListeningMood": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "mood": {
+        "type": "String"
+      }
+    }
+  },
+  "hoursMinutes": "{hours} hr {minutes} min",
+  "@hoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsReadError": "Could not read lyrics.",
+  "lyricsNotFound": "Lyrics not found.",
+  "noSongSelected": "No song selected",
+  "embeddedLyricsUnavailable": "Could not read the lyrics file.",
+  "timer15Minutes": "15 minutes",
+  "timer30Minutes": "30 minutes",
+  "timer60Minutes": "60 minutes",
+  "atTrackEnd": "At end of track",
+  "cancelTimer": "Cancel timer",
+  "librarySection": "Library",
+  "minimumDurationHelp": "30 seconds by default; set to 0 to include any duration.",
+  "directoryLinesHelp": "NamsApp scans audio on all accessible storage each time. Add optional folder paths here for audio not listed by Android.",
+  "excludedLinesHelp": "Enter one path to exclude per line.",
+  "savedAndScanned": "Settings saved and library scanned.",
+  "audioSection": "Audio",
+  "off": "Off",
+  "seconds": "{count} seconds",
+  "@seconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "soloudFormats": "SoLoud supports MP3, FLAC, OGG, and WAV. M4A is not enabled because the current decoder does not advertise support.",
+  "minimumDurationError": "Minimum duration must be between 0 and 3600 seconds.",
+  "scanDirectoryRequired": "Enter at least one scan directory.",
+  "saveSettingsError": "Could not save settings: {error}",
+  "@saveSettingsError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistCreatedDefault": "New playlist",
+  "playlistAddedCount": "{count} songs",
+  "emptyAllSongs": "No offline songs yet.",
+  "emptyFavorites": "No favorite songs yet.",
+  "emptyMostPlayed": "No songs have been played yet.",
+  "emptyMoods": "No matching songs. Add moods with the tag button beside songs in All.",
+  "emptyFolders": "No songs found on this device.",
+  "emptyAlbums": "No albums found.",
+  "emptyArtists": "No artists found.",
+  "loadingLibrary": "Loading library…",
+  "moodCheckInTitle": "How are you feeling today?",
+  "spatialAudioDescription": "SoLoud 3D audio: the sound source orbits around the listener.",
+  "eightDStatus": "8D · {status}",
+  "@eightDStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "eightDTuning": "8D Orbit Tuning",
+  "orbitSpeed": "Orbit cycle",
+  "spaceLabel": "SPACE",
+  "spaceTuning": "Live Space Tuning",
+  "spacePresetStatus": "SPACE · {preset}",
+  "@spacePresetStatus": {
+    "placeholders": {
+      "preset": {}
+    }
+  },
+  "turnLiveSpaceOn": "Enable Live Space",
+  "turnLiveSpaceOff": "Disable Live Space",
+  "quickSpaceTuning": "Quick Space Tuning",
+  "spaceOutputProfile": "Output device",
+  "spacePattern": "Spatial trajectory",
+  "spaceLivePreset": "Performance room",
+  "spaceWidth": "Spatial width",
+  "spaceLiveWidth": "Stage width",
+  "spaceLiveDepth": "Room depth",
+  "spaceLiveUnderwaterDepth": "Depth underwater",
+  "spaceWarmth": "Warmth",
+  "spaceTwsSynergy": "TWS · JBL Synergy",
+  "spaceLiveLabel": "SPACE · Live",
+  "spaceLiveDescription": "A fixed front-facing stage with room reverb, or an underwater-style muffled tone. It does not orbit or separate instruments from the mix.",
+  "spaceProfileStatus": "SPACE · {profile}",
+  "@spaceProfileStatus": {
+    "placeholders": {
+      "profile": {}
+    }
+  },
+  "spacePatternOrbit": "Orbit",
+  "spacePatternDome": "Dome",
+  "spacePatternFigureEight": "Figure 8",
+  "spacePatternSway": "Sway",
+  "spacePatternStudioStage": "Studio stage",
+  "spaceLiveSmallClub": "Small club",
+  "spaceLiveHall": "Live hall",
+  "spaceLiveOpenStage": "Open stage",
+  "spaceLiveUnderwater": "Underwater",
+  "quickSpaceSaveFailed": "Could not save space tuning.",
+  "unknownTitle": "Unknown title",
+  "renamePlaylistTitle": "Rename playlist",
+  "cannotPlay": "Could not play \"{title}\": {error}",
+  "@cannotPlay": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sleepTimerFailure": "Could not complete the sleep timer: {error}",
+  "@sleepTimerFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "audioFocusFailure": "Audio focus error: {error}",
+  "@audioFocusFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "audioFocusDenied": "Could not acquire audio focus.",
+  "audioStartupFailure": "Could not start audio: {error}",
+  "@audioStartupFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "databaseOpenFailure": "Could not open the database: {error}",
+  "@databaseOpenFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStateSaveFailure": "Could not save playback state: {error}",
+  "@playerStateSaveFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  }
+}

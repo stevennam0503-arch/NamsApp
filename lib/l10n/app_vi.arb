@@ -1,0 +1,481 @@
+{
+  "@@locale": "vi",
+  "appTitle": "NamsApp",
+  "searchHint": "Tìm bài hát, nghệ sĩ hoặc album",
+  "allSongs": "Tất cả",
+  "favorites": "Yêu thích",
+  "mostPlayed": "Nghe nhiều",
+  "moods": "Mood",
+  "folders": "Thư mục",
+  "queue": "Hàng đợi",
+  "playlists": "Playlist của tôi",
+  "manageTags": "Quản lý tag",
+  "addTag": "Thêm tag",
+  "renameTagTitle": "Đổi tên tag",
+  "deleteTagTitle": "Xóa tag?",
+  "deleteTagConfirmation": "Xóa “{name}” và gỡ khỏi {count} bài hát?",
+  "@deleteTagConfirmation": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagSongCount": "Đang dùng trong {count} bài hát",
+  "@tagSongCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagHasNoSongs": "Chưa có bài hát nào được gắn tag này.",
+  "tagDeletedFromSongs": "Đã gỡ tag khỏi {count} bài hát.",
+  "@tagDeletedFromSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tagsForSong": "Tag · {title}",
+  "@tagsForSong": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "addNewTag": "Thêm tag mới",
+  "createTag": "Tạo tag",
+  "useExistingTag": "Dùng tag đã có",
+  "existingTagSuggestion": "Tag này đã tồn tại: {name}",
+  "@existingTagSuggestion": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "noTagsPrompt": "Chưa có tag. Hãy tạo tag để bắt đầu phân loại bài hát theo mood.",
+  "tagName": "Tên tag",
+  "tagNameEmpty": "Hãy nhập tên tag.",
+  "tagNameTooLong": "Tên tag tối đa 24 ký tự.",
+  "tagNameDuplicate": "Tag này đã tồn tại.",
+  "tagNoLongerExists": "Tag không còn tồn tại. Hãy làm mới rồi thử lại.",
+  "moodShuffleDisabled": "Đã tắt phát ngẫu nhiên theo mood vì không còn tag nào được chọn.",
+  "repeatOff": "Tắt lặp",
+  "repeatOnce": "Lặp một lần",
+  "repeatForever": "Lặp vô hạn",
+  "repeatModeChanged": "Lặp: {mode}",
+  "@repeatModeChanged": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "repeatSaveFailure": "Không thể lưu chế độ lặp: {error}",
+  "@repeatSaveFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "setAsRingtone": "Đặt làm nhạc chuông điện thoại",
+  "setAsAlarm": "Đặt làm âm báo thức",
+  "soundSetAsRingtone": "Đã đặt bài hát làm nhạc chuông điện thoại.",
+  "soundSetAsAlarm": "Đã đặt bài hát làm âm báo thức.",
+  "writeSettingsPermissionRequired": "Hãy cho phép NamsApp sửa đổi cài đặt hệ thống rồi thử lại.",
+  "storagePermissionRequiredForSound": "Hãy cấp quyền lưu trữ để sao chép bài hát vào âm thanh hệ thống.",
+  "songFileUnavailable": "Không tìm thấy tệp bài hát.",
+  "systemSoundFailure": "Không thể đặt âm thanh hệ thống: {error}",
+  "@systemSoundFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "statistics": "Thống kê",
+  "settings": "Cài đặt",
+  "theme": "Chủ đề",
+  "system": "Theo hệ thống",
+  "light": "Sáng",
+  "dark": "Tối",
+  "language": "Ngôn ngữ",
+  "vietnamese": "Tiếng Việt",
+  "english": "English",
+  "minimumDuration": "Độ dài tối thiểu (giây)",
+  "scanDirectories": "Thư mục quét bổ sung",
+  "excludedDirectories": "Thư mục loại trừ",
+  "saveAndScan": "Lưu và quét lại",
+  "outputProfile": "Hồ sơ đầu ra",
+  "outputProfileAuto": "Tự động",
+  "outputProfileHeadphones": "Tai nghe",
+  "outputProfileCar": "Ô tô",
+  "outputProfileSpeaker": "Loa",
+  "carMode": "Chế độ xe",
+  "carSeatPosition": "Vị trí ngồi",
+  "carSeatCenter": "Giữa",
+  "carSeatDriver": "Ghế lái",
+  "carSeatPassenger": "Ghế phụ",
+  "eightD": "Hiệu ứng 8D",
+  "animatedBackground": "Hiệu ứng nền động",
+  "rotationPeriod": "Chu kỳ quay: {seconds} giây",
+  "@rotationPeriod": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "orbitRadius": "Bán kính quỹ đạo: {radius}",
+  "@orbitRadius": {
+    "placeholders": {
+      "radius": {
+        "type": "String"
+      }
+    }
+  },
+  "crossfade": "Crossfade",
+  "lyrics": "Lời bài hát",
+  "sleepTimer": "Hẹn giờ tắt",
+  "nowPlaying": "ĐANG PHÁT",
+  "createPlaylist": "Tạo playlist",
+  "addSong": "Thêm bài hát",
+  "selectedCount": "Đã chọn {count}",
+  "@selectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "selectAll": "Chọn tất cả",
+  "deselectAll": "Bỏ chọn tất cả",
+  "removeSelected": "Xóa mục đã chọn",
+  "deleteSelectedFromPlaylist": "Xóa {count} bài hát đã chọn khỏi playlist?",
+  "@deleteSelectedFromPlaylist": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "untaggedOnly": "Chưa gắn tag",
+  "addTags": "Gắn tag",
+  "removeTags": "Gỡ tag",
+  "bulkTagsApplied": "Đã gắn {tagCount} tag cho {songCount} bài.",
+  "@bulkTagsApplied": {
+    "placeholders": {
+      "tagCount": {
+        "type": "int"
+      },
+      "songCount": {
+        "type": "int"
+      }
+    }
+  },
+  "bulkTagsRemoved": "Đã gỡ {tagCount} tag khỏi {songCount} bài.",
+  "@bulkTagsRemoved": {
+    "placeholders": {
+      "tagCount": {
+        "type": "int"
+      },
+      "songCount": {
+        "type": "int"
+      }
+    }
+  },
+  "tagOnAllSelectedSongs": "Tag đã có trên tất cả bài được chọn",
+  "tagOnSomeSelectedSongs": "Tag đã có trên một số bài được chọn",
+  "tagOnNoSelectedSongs": "Tag chưa có trên bài nào được chọn",
+  "apply": "Áp dụng",
+  "playNext": "Phát tiếp theo",
+  "removeFromQueue": "Xóa khỏi hàng đợi",
+  "save": "Lưu",
+  "cancel": "Hủy",
+  "unknownArtist": "Không rõ nghệ sĩ",
+  "unknownAlbum": "Không rõ album",
+  "scanDevice": "Quét nhạc trên thiết bị",
+  "turnEightDOn": "Bật hiệu ứng 8D",
+  "turnEightDOff": "Tắt hiệu ứng 8D",
+  "shuffleMode": "Chế độ phát ngẫu nhiên",
+  "browseAlbums": "Duyệt theo album",
+  "browseArtists": "Duyệt theo nghệ sĩ",
+  "browseFolders": "Duyệt theo thư mục",
+  "retry": "Thử lại",
+  "clearSearch": "Xóa tìm kiếm",
+  "todayMoods": "Hôm nay: {moods}",
+  "@todayMoods": {
+    "placeholders": {
+      "moods": {
+        "type": "String"
+      }
+    }
+  },
+  "playbackMode": "Chế độ phát",
+  "inOrder": "Theo danh sách",
+  "inOrderDescription": "Phát tuần tự từ thư viện.",
+  "uniformShuffle": "Ngẫu nhiên đồng đều",
+  "uniformShuffleDescription": "Xáo trộn Fisher–Yates, phát hết lượt.",
+  "leastPlayedShuffle": "Ưu tiên bài ít nghe",
+  "leastPlayedDescription": "Bài có play_count thấp được ưu tiên.",
+  "leastPlayedException": "Ngoại lệ",
+  "leastPlayedExceptionOn": "Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.",
+  "leastPlayedExceptionOff": "Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.",
+  "leastPlayedChance": "Tỷ lệ chọn {percentage}",
+  "@leastPlayedChance": {
+    "placeholders": {
+      "percentage": {
+        "type": "String"
+      }
+    }
+  },
+  "byMood": "Theo tâm trạng",
+  "playSelectedMood": "Phát theo mood đã chọn",
+  "invalidSelection": "Lựa chọn không hợp lệ",
+  "moodCheckIn": "Hôm nay bạn thấy thế nào?",
+  "moodCheckInHint": "Chọn mood để tìm những bài hát phù hợp.",
+  "showAllMoods": "Xem tất cả mood",
+  "showSongs": "Xem bài hát",
+  "songOptions": "Tùy chọn bài hát",
+  "addToPlaylist": "Thêm vào playlist",
+  "editMood": "Gắn hoặc sửa mood",
+  "removeFavorite": "Bỏ yêu thích",
+  "addFavorite": "Yêu thích",
+  "unknown": "Không rõ",
+  "songCount": "{count} bài hát",
+  "@songCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "moodForSong": "Mood · {title}",
+  "@moodForSong": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "rescanDevice": "Quét lại thiết bị",
+  "queuePlay": "Phát hàng đợi",
+  "queueEmpty": "Hàng đợi đang trống",
+  "createPlaylistNew": "Tạo playlist mới",
+  "noPlaylists": "Chưa có playlist nào",
+  "playlistEmptyPrompt": "Tạo playlist để lưu các bài yêu thích.",
+  "rename": "Đổi tên",
+  "delete": "Xóa",
+  "playlistEmpty": "Playlist chưa có bài hát",
+  "removeFromPlaylist": "Xóa khỏi playlist",
+  "playlistName": "Tên playlist",
+  "statisticsTitle": "Thống kê nghe nhạc",
+  "playCountUpdateFailure": "Không thể cập nhật lượt nghe: {error}",
+  "@playCountUpdateFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "songViews": "{count} lượt nghe",
+  "@songViews": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "topSongs": "Bài hát nghe nhiều",
+  "noListeningData": "Chưa có dữ liệu nghe nhạc",
+  "byDay": "Theo ngày",
+  "noDailyData": "Chưa có dữ liệu theo ngày",
+  "playCountDuration": "{plays} lượt nghe · {duration}",
+  "@playCountDuration": {
+    "placeholders": {
+      "plays": {
+        "type": "int"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "dailyListeningMood": "{duration} nghe · Mood: {mood}",
+  "@dailyListeningMood": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "mood": {
+        "type": "String"
+      }
+    }
+  },
+  "hoursMinutes": "{hours} giờ {minutes} phút",
+  "@hoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsReadError": "Không thể đọc lời bài hát.",
+  "lyricsNotFound": "Không tìm thấy lời bài hát.",
+  "noSongSelected": "Chưa chọn bài hát",
+  "embeddedLyricsUnavailable": "Không thể đọc tệp lời bài hát.",
+  "timer15Minutes": "15 phút",
+  "timer30Minutes": "30 phút",
+  "timer60Minutes": "60 phút",
+  "atTrackEnd": "Khi kết thúc bài hát",
+  "cancelTimer": "Hủy hẹn giờ",
+  "librarySection": "Thư viện",
+  "minimumDurationHelp": "Mặc định 30 giây; đặt 0 để nhận mọi độ dài.",
+  "directoryLinesHelp": "Mỗi lần quét, NamsApp tìm nhạc trên toàn bộ bộ nhớ được Android cho phép. Có thể thêm đường dẫn thư mục để tìm nhạc Android chưa lập chỉ mục.",
+  "excludedLinesHelp": "Mỗi dòng là một đường dẫn cần bỏ qua.",
+  "savedAndScanned": "Đã lưu và quét thư viện.",
+  "audioSection": "Âm thanh",
+  "off": "Tắt",
+  "seconds": "{count} giây",
+  "@seconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "soloudFormats": "SoLoud hỗ trợ MP3, FLAC, OGG và WAV. M4A chưa được bật vì decoder của phiên bản hiện tại không công bố hỗ trợ.",
+  "minimumDurationError": "Độ dài tối thiểu phải từ 0 đến 3600 giây.",
+  "scanDirectoryRequired": "Cần nhập ít nhất một thư mục quét.",
+  "saveSettingsError": "Không thể lưu cài đặt: {error}",
+  "@saveSettingsError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistCreatedDefault": "Playlist mới",
+  "playlistAddedCount": "{count} bài hát",
+  "emptyAllSongs": "Chưa có bài hát ngoại tuyến.",
+  "emptyFavorites": "Chưa có bài hát yêu thích.",
+  "emptyMostPlayed": "Chưa có bài nào được phát.",
+  "emptyMoods": "Chưa có bài phù hợp. Hãy gắn mood bằng nút thẻ bên cạnh bài hát trong mục Tất cả.",
+  "emptyFolders": "Chưa tìm thấy bài hát trong thiết bị.",
+  "emptyAlbums": "Chưa tìm thấy album.",
+  "emptyArtists": "Chưa tìm thấy nghệ sĩ.",
+  "loadingLibrary": "Đang tải thư viện…",
+  "moodCheckInTitle": "Hôm nay bạn thấy thế nào?",
+  "spatialAudioDescription": "Âm thanh 3D SoLoud: nguồn âm quay quanh vị trí người nghe.",
+  "eightDStatus": "8D · {status}",
+  "@eightDStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "eightDTuning": "Tinh chỉnh xoay 8D",
+  "orbitSpeed": "Chu kỳ xoay",
+  "spaceLabel": "SPACE",
+  "spaceTuning": "Tinh chỉnh sân khấu SPACE",
+  "spacePresetStatus": "SPACE · {preset}",
+  "@spacePresetStatus": {
+    "placeholders": {
+      "preset": {}
+    }
+  },
+  "turnLiveSpaceOn": "Bật hiệu ứng sân khấu",
+  "turnLiveSpaceOff": "Tắt hiệu ứng sân khấu",
+  "quickSpaceTuning": "Tinh chỉnh không gian",
+  "spaceOutputProfile": "Thiết bị đầu ra",
+  "spacePattern": "Quỹ đạo không gian",
+  "spaceLivePreset": "Không gian biểu diễn",
+  "spaceWidth": "Độ rộng không gian",
+  "spaceLiveWidth": "Độ rộng sân khấu",
+  "spaceLiveDepth": "Chiều sâu phòng",
+  "spaceLiveUnderwaterDepth": "Độ sâu dưới nước",
+  "spaceWarmth": "Độ ấm",
+  "spaceTwsSynergy": "TWS · JBL Synergy",
+  "spaceLiveLabel": "SPACE · Sân khấu",
+  "spaceLiveDescription": "Sân khấu cố định phía trước với âm vang phòng hoặc âm sắc bị bịt như dưới nước. Không xoay và không tách nhạc cụ khỏi bản phối.",
+  "spaceProfileStatus": "SPACE · {profile}",
+  "@spaceProfileStatus": {
+    "placeholders": {
+      "profile": {}
+    }
+  },
+  "spacePatternOrbit": "Quỹ đạo",
+  "spacePatternDome": "Vòm",
+  "spacePatternFigureEight": "Hình số 8",
+  "spacePatternSway": "Đung đưa",
+  "spacePatternStudioStage": "Sân khấu",
+  "spaceLiveSmallClub": "Club nhỏ",
+  "spaceLiveHall": "Hội trường live",
+  "spaceLiveOpenStage": "Sân khấu mở",
+  "spaceLiveUnderwater": "Dưới nước",
+  "quickSpaceSaveFailed": "Không thể lưu tinh chỉnh không gian.",
+  "unknownTitle": "Không rõ tên bài",
+  "renamePlaylistTitle": "Đổi tên playlist",
+  "cannotPlay": "Không thể phát \"{title}\": {error}",
+  "@cannotPlay": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sleepTimerFailure": "Không thể hoàn tất hẹn giờ tắt: {error}",
+  "@sleepTimerFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "audioFocusFailure": "Lỗi xử lý quyền ưu tiên âm thanh: {error}",
+  "@audioFocusFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "audioFocusDenied": "Không thể lấy quyền ưu tiên âm thanh.",
+  "audioStartupFailure": "Không thể khởi động âm thanh: {error}",
+  "@audioStartupFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "databaseOpenFailure": "Không thể mở cơ sở dữ liệu: {error}",
+  "@databaseOpenFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStateSaveFailure": "Không thể lưu trạng thái phát: {error}",
+  "@playerStateSaveFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  }
+}

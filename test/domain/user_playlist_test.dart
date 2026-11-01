@@ -10,7 +10,6 @@ Song _song(int id) => Song(
       durationMs: 60000,
       path: '$id.mp3',
       playCount: 0,
-      isFavorite: false,
       moodTags: const [],
       addedDate: 0,
     );

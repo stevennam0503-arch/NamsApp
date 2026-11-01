@@ -9,7 +9,6 @@ class Song {
     required this.durationMs,
     required this.path,
     required this.playCount,
-    required this.isFavorite,
     required this.moodTags,
     required this.addedDate,
     this.isLeastPlayedException = false,
@@ -24,7 +23,6 @@ class Song {
   final int durationMs;
   final String path;
   final int playCount;
-  final bool isFavorite;
   final List<String> moodTags;
   final int addedDate;
   final bool isLeastPlayedException;
@@ -50,7 +48,6 @@ class Song {
       durationMs: map['duration'] as int? ?? 0,
       path: map['path'] as String,
       playCount: map['play_count'] as int? ?? 0,
-      isFavorite: (map['is_favorite'] as int? ?? 0) == 1,
       moodTags: tags,
       addedDate: map['added_date'] as int? ?? 0,
       isLeastPlayedException: (map['least_played_exception'] as int? ?? 0) == 1,
@@ -67,7 +64,6 @@ class Song {
         'duration': durationMs,
         'path': path,
         'play_count': playCount,
-        'is_favorite': isFavorite ? 1 : 0,
         'mood_tags': jsonEncode(moodTags),
         'added_date': addedDate,
         'least_played_exception': isLeastPlayedException ? 1 : 0,
@@ -77,7 +73,6 @@ class Song {
 
   Song copyWith({
     int? playCount,
-    bool? isFavorite,
     bool? isLeastPlayedException,
     List<String>? moodTags,
     int? durationMs,
@@ -93,7 +88,6 @@ class Song {
         durationMs: durationMs ?? this.durationMs,
         path: path,
         playCount: playCount ?? this.playCount,
-        isFavorite: isFavorite ?? this.isFavorite,
         moodTags: moodTags ?? this.moodTags,
         addedDate: addedDate,
         isLeastPlayedException:

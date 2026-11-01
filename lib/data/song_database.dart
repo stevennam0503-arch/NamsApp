@@ -19,7 +19,7 @@ class SongDatabase {
   static const _settingsTable = 'app_settings';
   static const _listenEventsTable = 'listen_events';
   static const _scanFilesTable = 'scan_files';
-  static const _databaseVersion = 7;
+  static const _databaseVersion = 8;
   static const _tagsTable = 'tags';
   static const _songTagsTable = 'song_tags';
   static const _defaultTags = [
@@ -60,6 +60,7 @@ class SongDatabase {
           await _upgradeToVersion5(db);
           await _upgradeToVersion6(db);
           await _upgradeToVersion7(db);
+          await _upgradeToVersion8(db);
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 1) {
@@ -72,6 +73,7 @@ class SongDatabase {
           if (oldVersion < 5) await _upgradeToVersion5(db);
           if (oldVersion < 6) await _upgradeToVersion6(db);
           if (oldVersion < 7) await _upgradeToVersion7(db);
+          if (oldVersion < 8) await _upgradeToVersion8(db);
         },
       ),
     );
@@ -101,7 +103,6 @@ class SongDatabase {
         'CREATE INDEX songs_title_idx ON $_table(title COLLATE NOCASE)');
     await db.execute(
         'CREATE INDEX songs_artist_idx ON $_table(artist COLLATE NOCASE)');
-    await db.execute('CREATE INDEX songs_favorite_idx ON $_table(is_favorite)');
     await db.execute(
         'CREATE INDEX songs_play_count_idx ON $_table(play_count DESC)');
     await db.execute(
@@ -243,6 +244,9 @@ class SongDatabase {
     );
   }
 
+  Future<void> _upgradeToVersion8(DatabaseExecutor db) =>
+      db.execute('DROP INDEX IF EXISTS songs_favorite_idx');
+
   Future<PlayerState?> getPlayerState() async {
     final rows = await (await database).query(
       _playerStateTable,
@@ -364,8 +368,8 @@ class SongDatabase {
         batch.rawInsert(
           '''
           INSERT INTO $_table
-            (title,artist,album,duration,path,play_count,is_favorite,mood_tags,added_date,file_modified_ms,file_size_bytes)
-          VALUES (?,?,?,?,?,0,0,'',?,?,?)
+            (title,artist,album,duration,path,play_count,mood_tags,added_date,file_modified_ms,file_size_bytes)
+          VALUES (?,?,?,?,?,0,'',?,?,?)
           ON CONFLICT(path) DO UPDATE SET
             title=excluded.title,
             artist=excluded.artist,
@@ -388,15 +392,6 @@ class SongDatabase {
       }
       await batch.commit(noResult: true);
     });
-  }
-
-  Future<void> setFavorite(int id, bool favorite) async {
-    await (await database).update(
-      _table,
-      {'is_favorite': favorite ? 1 : 0},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 
   Future<void> setLeastPlayedException(int id, bool enabled) async {

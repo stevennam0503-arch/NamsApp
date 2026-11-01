@@ -42,9 +42,6 @@ class SongRepository {
         songs: await _database.getSongs(), errors: scanned.errors);
   }
 
-  Future<void> setFavorite(Song song, bool favorite) =>
-      _database.setFavorite(song.id, favorite);
-
   Future<void> setLeastPlayedException(Song song, bool enabled) =>
       _database.setLeastPlayedException(song.id, enabled);
 

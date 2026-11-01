@@ -27,7 +27,6 @@ Song _song({
       durationMs: 60000,
       path: path,
       playCount: 0,
-      isFavorite: false,
       moodTags: const [],
       addedDate: 10,
     );
@@ -53,7 +52,6 @@ void main() {
         _song(id: 1, path: r'C:\Music\one.mp3'),
         _song(id: 2, path: r'C:\Music\stale.mp3'),
       ]);
-      await database.setFavorite(1, true);
       await database.setMoods(1, ['Chill']);
       await database.setLeastPlayedException(1, true);
 
@@ -68,7 +66,6 @@ void main() {
       expect(songs.map((song) => song.id).toSet(), hasLength(2));
       expect(updated.id, 1);
       expect(updated.title, 'Updated');
-      expect(updated.isFavorite, isTrue);
       expect(updated.isLeastPlayedException, isTrue);
       expect(updated.moodTags, ['Chill']);
       expect(

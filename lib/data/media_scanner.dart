@@ -184,7 +184,6 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
           durationMs: duration,
           path: filePath,
           playCount: 0,
-          isFavorite: false,
           moodTags: const [],
           addedDate: stat.modified.millisecondsSinceEpoch,
           fileModifiedMs: statValues[0],

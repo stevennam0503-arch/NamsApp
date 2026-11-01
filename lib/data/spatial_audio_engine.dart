@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import '../domain/spatial_audio.dart';
@@ -30,6 +28,25 @@ class SpatialAudioEngine {
   OutputProfile get profile => _profile;
   SpatialPattern get pattern => _pattern;
   double get phase => _phase.phase;
+
+  double targetVoiceVolume({
+    required double baseVolume,
+    required double phase,
+    required double depth,
+  }) =>
+      spatialVoiceTargetVolume(
+        baseVolume: baseVolume,
+        eightDEnabled: _enabled,
+        liveSpaceEnabled: _liveSpaceEnabled,
+        phase: phase,
+        depth: depth,
+        profile: _profile,
+        pattern: _pattern,
+        warmthDb: _warmthDb,
+        liveSpaceWidth: _liveSpaceWidth,
+        liveSpaceDepth: _liveSpaceDepth,
+        liveSpacePreset: _liveSpacePreset,
+      );
 
   void setWarmth(double warmthDb) {
     _warmthDb = warmthDb.clamp(-3.0, 3.0);
@@ -234,16 +251,19 @@ class SpatialAudioEngine {
     final roomSize =
         (preset.spatialDepth * 0.7 + 0.2 + 0.05 * coordinates.elevation)
             .clamp(0.0, 1.0);
-    final warmthGain = pow(10.0, ((_warmthDb + preset.warmthDb) / 20.0)).clamp(
-      0.7,
-      1.4,
+    final effectiveVolume = spatialVoiceTargetVolume(
+      baseVolume: volume,
+      eightDEnabled: true,
+      liveSpaceEnabled: false,
+      phase: phase,
+      depth: normalizedDepth,
+      profile: _profile,
+      pattern: _pattern,
+      warmthDb: _warmthDb,
+      liveSpaceWidth: _liveSpaceWidth,
+      liveSpaceDepth: _liveSpaceDepth,
+      liveSpacePreset: _liveSpacePreset,
     );
-    final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
-    final distanceGain = 1.0 +
-        (0.06 * coordinates.frontBack * normalizedDepth) -
-        (0.04 * coordinates.elevation);
-    final effectiveVolume =
-        (volume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
 
     final previous = _voiceDspStates[handle.id];
     final lowPassChanged =
@@ -326,10 +346,19 @@ class SpatialAudioEngine {
     // Keep wide stereo pan for stage without collapsing the field
     _soloud.setPanAbsolute(handle, 1.0, 1.0);
 
-    // Headroom compensation without 8D warmthDb or oppositeFloor interference
-    final headroomGain =
-        pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
-    final effectiveVolume = (volume * headroomGain).clamp(0.0, 1.0);
+    final effectiveVolume = spatialVoiceTargetVolume(
+      baseVolume: volume,
+      eightDEnabled: false,
+      liveSpaceEnabled: true,
+      phase: 0.0,
+      depth: _liveSpaceDepth,
+      profile: _profile,
+      pattern: _pattern,
+      warmthDb: _warmthDb,
+      liveSpaceWidth: _liveSpaceWidth,
+      liveSpaceDepth: _liveSpaceDepth,
+      liveSpacePreset: _liveSpacePreset,
+    );
 
     final previous = _voiceDspStates[handle.id];
     final liveTuningChanged = force ||

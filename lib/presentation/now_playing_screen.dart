@@ -855,6 +855,8 @@ String _liveSpacePresetLabel(
       LiveSpaceRoomPreset.smallClub => l10n.spaceLiveSmallClub,
       LiveSpaceRoomPreset.liveHall => l10n.spaceLiveHall,
       LiveSpaceRoomPreset.openStage => l10n.spaceLiveOpenStage,
+      LiveSpaceRoomPreset.slowedReverb => 'Slowed + Reverb',
+      LiveSpaceRoomPreset.nightcore => 'Nightcore',
       LiveSpaceRoomPreset.underwater => l10n.spaceLiveUnderwater,
     };
 

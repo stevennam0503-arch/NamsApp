@@ -86,6 +86,7 @@ class PlayerManager {
   double _spatialDepth = 1.0;
   double _liveSpaceWidth = 0.75;
   double _liveSpaceDepth = 0.55;
+  double _liveSpaceSpeed = 1.0;
   LiveSpaceRoomPreset _liveSpacePreset = LiveSpaceRoomPreset.liveHall;
   bool _completing = false;
   bool _crossfading = false;
@@ -243,6 +244,7 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
+      _engine.setRelativePlaySpeed(handle, 1.0);
     } else if (_liveSpaceEnabled) {
       _spatialAudioEngine.applyLiveSpaceVoice(
         handle,
@@ -250,6 +252,11 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
+      final liveSpeed = (_liveSpacePreset == LiveSpaceRoomPreset.slowedReverb ||
+              _liveSpacePreset == LiveSpaceRoomPreset.nightcore)
+          ? _liveSpaceSpeed
+          : 1.0;
+      _engine.setRelativePlaySpeed(handle, liveSpeed);
     } else {
       _spatialAudioEngine.resetVoice(
         handle,
@@ -680,11 +687,17 @@ class PlayerManager {
         return;
       }
       final nextHandle = await _playSource(source, volume: 0);
+      final targetVolume = _spatialAudioEngine.targetVoiceVolume(
+        baseVolume: _volume,
+        phase: _spatialAudioEngine.phase,
+        depth: _spatialDepth,
+      );
       _crossfadeSource = source;
       _crossfadeHandle = nextHandle;
       _crossfadeFilterPlan = activeSpatialFilterPlan;
+      _engine.setVolume(nextHandle, 0);
       _engine.fadeVolume(previousHandle, 0, _crossfadeDuration);
-      _engine.fadeVolume(nextHandle, _volume, _crossfadeDuration);
+      _engine.fadeVolume(nextHandle, targetVolume, _crossfadeDuration);
       _crossfadeTimer = Timer(_crossfadeDuration, () {
         unawaited(_finishCrossfade(previousSong, nextSong, source, nextHandle));
       });
@@ -859,6 +872,7 @@ class PlayerManager {
     CarSeatPosition carSeatPosition = CarSeatPosition.center,
     double liveSpaceWidth = 0.75,
     double liveSpaceDepth = 0.55,
+    double liveSpaceSpeed = 1.0,
     LiveSpaceRoomPreset liveSpacePreset = LiveSpaceRoomPreset.liveHall,
   }) async {
     if (rotationSeconds < 1 || rotationSeconds > 120) {
@@ -876,12 +890,18 @@ class PlayerManager {
     if (!liveSpaceDepth.isFinite || liveSpaceDepth < 0 || liveSpaceDepth > 1) {
       throw ArgumentError.value(liveSpaceDepth, 'liveSpaceDepth');
     }
+    if (!liveSpaceSpeed.isFinite ||
+        liveSpaceSpeed < 0.75 ||
+        liveSpaceSpeed > 1.25) {
+      throw ArgumentError.value(liveSpaceSpeed, 'liveSpaceSpeed');
+    }
     _orbitRadius = radius;
     _outputProfile = outputProfile;
     _spatialPattern = pattern;
     _spatialDepth = depth.clamp(0.0, 1.0);
     _liveSpaceWidth = liveSpaceWidth;
     _liveSpaceDepth = liveSpaceDepth;
+    _liveSpaceSpeed = liveSpaceSpeed.clamp(0.75, 1.25);
     _liveSpacePreset = liveSpacePreset;
     _spatialAudioEngine.setWarmth(warmthDb);
     _spatialAudioEngine.setProfile(
@@ -1823,6 +1843,8 @@ class PlayerManager {
       _playCountAccumulated = Duration.zero;
       _accumulatePlayCount(_position);
       _playCountLastPosition = _position;
+      _publishPosition(force: true);
+      onPositionDiscontinuity?.call();
     }
     if (!crossedLoopBoundary && _position > countPreviousPosition) {
       _accumulatePlayCount(_position - countPreviousPosition);

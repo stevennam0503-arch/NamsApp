@@ -24,6 +24,7 @@ class AppSettings {
     this.liveSpaceWidth = 0.75,
     this.liveSpaceDepth = 0.55,
     this.liveSpacePreset = LiveSpaceRoomPreset.liveHall,
+    this.liveSpaceSpeed = 1.0,
     this.warmth = 0.0,
     this.carSeatPosition = CarSeatPosition.center,
     this.autoSuggestProfile = false,
@@ -50,6 +51,7 @@ class AppSettings {
   final double liveSpaceWidth;
   final double liveSpaceDepth;
   final LiveSpaceRoomPreset liveSpacePreset;
+  final double liveSpaceSpeed;
   final double warmth;
   final CarSeatPosition carSeatPosition;
   final bool autoSuggestProfile;
@@ -75,6 +77,7 @@ class AppSettings {
     double? liveSpaceWidth,
     double? liveSpaceDepth,
     LiveSpaceRoomPreset? liveSpacePreset,
+    double? liveSpaceSpeed,
     double? warmth,
     CarSeatPosition? carSeatPosition,
     bool? autoSuggestProfile,
@@ -102,6 +105,7 @@ class AppSettings {
         liveSpaceWidth: liveSpaceWidth ?? this.liveSpaceWidth,
         liveSpaceDepth: liveSpaceDepth ?? this.liveSpaceDepth,
         liveSpacePreset: liveSpacePreset ?? this.liveSpacePreset,
+        liveSpaceSpeed: liveSpaceSpeed ?? this.liveSpaceSpeed,
         warmth: warmth ?? this.warmth,
         carSeatPosition: carSeatPosition ?? this.carSeatPosition,
         autoSuggestProfile: autoSuggestProfile ?? this.autoSuggestProfile,

@@ -101,7 +101,6 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
     ),
   );
   final cachedSongs = options['cachedSongs']! as Map<Object?, Object?>;
-  final idSuffixRegex = RegExp(r'\s*\[[a-zA-Z0-9_-]{11}\]$');
   final List<Song> songList = [];
   final errors = <String>[];
   final candidatePaths = <String, String>{
@@ -152,32 +151,46 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
       stat.modified.millisecondsSinceEpoch,
       stat.size,
     ];
+    final filenameStem = p.basenameWithoutExtension(filePath);
+    final parsedArtistTitle = parseArtistTitleFromFilename(filenameStem);
     final previousStat = indexedFiles[filePath];
     final cached = cachedSongs[filePath];
+    final shouldSkipCached = cached != null &&
+        cached is Map &&
+        (cached['artist'] as String? ?? '') == 'Unknown artist' &&
+        parsedArtistTitle != null;
     if (previousStat != null &&
         previousStat[0] == statValues[0] &&
         previousStat[1] == statValues[1] &&
-        cached != null) {
+        cached != null &&
+        !shouldSkipCached) {
       songList.add(Song.fromMap((cached as Map).cast<String, Object?>()));
       continue;
     }
-    final filenameStem = p.basenameWithoutExtension(filePath);
-    final cleanTitle = filenameStem.replaceAll(idSuffixRegex, '').trim();
+    final cleanTitle = filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
     try {
       final metadata = readMetadata(entity, getImage: false);
       final duration = metadata.duration?.inMilliseconds ?? 0;
       if (duration < minimumDurationMs) continue;
+      final metadataTitle = metadata.title?.trim();
+      final metadataArtist = metadata.artist?.trim();
+      final resolvedArtist = metadataArtist != null && metadataArtist.isNotEmpty
+          ? metadataArtist
+          : ((metadataTitle == null || metadataTitle.isEmpty) &&
+                  parsedArtistTitle != null
+              ? parsedArtistTitle.artist
+              : 'Unknown artist');
+      final resolvedTitle = metadataTitle != null && metadataTitle.isNotEmpty
+          ? metadataTitle
+          : ((metadataArtist == null || metadataArtist.isEmpty) &&
+                  parsedArtistTitle != null
+              ? parsedArtistTitle.title
+              : (cleanTitle.isNotEmpty ? cleanTitle : filenameStem));
       songList.add(
         Song(
           id: 0,
-          title: metadata.title?.trim().isNotEmpty == true
-              ? metadata.title!.trim()
-              : cleanTitle.isNotEmpty
-                  ? cleanTitle
-                  : filenameStem,
-          artist: metadata.artist?.trim().isNotEmpty == true
-              ? metadata.artist!.trim()
-              : 'Unknown artist',
+          title: resolvedTitle,
+          artist: resolvedArtist,
           album: metadata.album?.trim().isNotEmpty == true
               ? metadata.album!.trim()
               : p.basename(p.dirname(filePath)),

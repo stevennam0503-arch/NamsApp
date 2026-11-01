@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:eight_d_pulse_player/core/app_constants.dart';
 import 'package:eight_d_pulse_player/domain/app_settings.dart';
+import 'package:eight_d_pulse_player/domain/song.dart';
 import 'package:eight_d_pulse_player/domain/spatial_audio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -493,6 +494,142 @@ void main() {
           closeTo(-20.0 * log(2.0 + deep.reverbWet) / ln10, 1e-9),
         );
       }
+    });
+  });
+
+  group('spatialVoiceTargetVolume', () {
+    test('matches 8D gain math and clamps to the playback range', () {
+      final preset = SpatialPresetCatalog.forProfile(
+        OutputProfile.headphones,
+        pattern: SpatialPattern.orbit,
+      );
+      final expected = (1.0 *
+              pow(10.0, ((0.0 + preset.warmthDb) / 20.0)).clamp(0.7, 1.4) *
+              pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0) *
+              (1.0 +
+                  0.06 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).frontBack * 0.5 -
+                  0.04 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).elevation))
+          .clamp(0.0, 1.0);
+
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 1.0,
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.5,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        closeTo(expected, 1e-9),
+      );
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 3.0,
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.0,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        1.0,
+      );
+    });
+
+    test('uses live space headroom for SPACE mode and clamps safely', () {
+      final acoustics = LiveSpaceAcoustics.forProfile(
+        OutputProfile.headphones,
+        room: LiveSpaceRoomPreset.liveHall,
+        width: 0.75,
+        depth: 0.55,
+      );
+      final expectedHeadroom =
+          pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
+
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 0.8,
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          phase: 0.0,
+          depth: 0.5,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        closeTo((0.8 * expectedHeadroom).clamp(0.0, 1.0), 1e-9),
+      );
+    });
+
+    test('keeps the default path at base volume when both modes are off', () {
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 0.4,
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.0,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        0.4,
+      );
+    });
+  });
+
+  group('filename parsing and normalization', () {
+    test('parses artist-title pairs from filenames and ignores numeric prefixes', () {
+      expect(parseArtistTitleFromFilename('Artist - Song Title'), isNotNull);
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist, 'Artist');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title, 'Song Title');
+
+      expect(parseArtistTitleFromFilename('Artist – Song Title'), isNotNull);
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist, 'Artist');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title, 'Song Title');
+
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]'),
+        isNotNull,
+      );
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.artist,
+        'Artist',
+      );
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.title,
+        'Song Title',
+      );
+
+      expect(parseArtistTitleFromFilename('01 - Song Title'), isNull);
+      expect(parseArtistTitleFromFilename('Only Title'), isNull);
+      expect(parseArtistTitleFromFilename('Artist - '), isNull);
+    });
+
+    test('normalizes Vietnamese text for search while preserving tag matches', () {
+      expect(normalizeVietnameseSearch('Sơn Tùng M-TP'), 'son tung m-tp');
+      expect(normalizeVietnameseSearch('Buồn'), 'buon');
+      expect(normalizeVietnameseSearch('Đường về nhà'), 'duong ve nha');
+      expect(
+        normalizeVietnameseSearch('S\u0301o n\u0300'),
+        'so n',
+      );
+      expect(normalizeVietnameseSearch('  Buồn   '), 'buon');
     });
   });
 }

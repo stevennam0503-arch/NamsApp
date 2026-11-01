@@ -159,6 +159,11 @@ class SongRepository {
     final depthValue = double.tryParse(
             values['spatial_depth'] ?? values['orbit_radius'] ?? '') ??
         1.0;
+    final liveSpaceSpeed = ((double.tryParse(values['live_space_speed'] ?? '') ??
+                1.0)
+            .clamp(0.75, 1.25) * 100)
+        .roundToDouble() /
+        100;
     return AppSettings(
       minimumDurationSeconds:
           int.tryParse(values['minimum_duration_seconds'] ?? '') ?? 30,
@@ -183,6 +188,7 @@ class SongRepository {
       liveSpaceWidth: double.tryParse(values['live_space_width'] ?? '') ?? 0.75,
       liveSpaceDepth: double.tryParse(values['live_space_depth'] ?? '') ?? 0.55,
       liveSpacePreset: liveSpacePreset,
+      liveSpaceSpeed: liveSpaceSpeed,
       warmth:
           double.tryParse(values['warmth'] ?? values['warmth_db'] ?? '') ?? 0,
       carSeatPosition: seat,
@@ -212,6 +218,7 @@ class SongRepository {
         'pan_width': settings.panWidth.toString(),
         'live_space_width': settings.liveSpaceWidth.toString(),
         'live_space_depth': settings.liveSpaceDepth.toString(),
+        'live_space_speed': settings.liveSpaceSpeed.toStringAsFixed(2),
         'live_space_preset': settings.liveSpacePreset.name,
         'warmth': settings.warmth.toString(),
         'warmth_db': settings.warmth.toString(),

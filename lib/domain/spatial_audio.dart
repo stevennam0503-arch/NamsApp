@@ -6,7 +6,14 @@ enum OutputProfile { auto, headphones, car, speaker, tws }
 
 enum CarSeatPosition { center, driver, passenger }
 
-enum LiveSpaceRoomPreset { smallClub, liveHall, openStage, underwater }
+enum LiveSpaceRoomPreset {
+  smallClub,
+  liveHall,
+  openStage,
+  slowedReverb,
+  nightcore,
+  underwater,
+}
 
 // Keep the dry filter chain attached so spatial-mode toggles only change
 // parameters. Set false to reduce idle DSP work at the cost of voice swaps.
@@ -171,6 +178,8 @@ class LiveSpaceAcoustics {
                   LiveSpaceRoomPreset.smallClub => -0.08,
                   LiveSpaceRoomPreset.liveHall => 0.0,
                   LiveSpaceRoomPreset.openStage => 0.08,
+                  LiveSpaceRoomPreset.slowedReverb => 0.10,
+                  LiveSpaceRoomPreset.nightcore => 0.0,
                   LiveSpaceRoomPreset.underwater => 0.0,
                 })
             .clamp(0.5, 1.2),
@@ -181,12 +190,16 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.smallClub => 0.58,
       LiveSpaceRoomPreset.liveHall => 0.76,
       LiveSpaceRoomPreset.openStage => 0.88,
+      LiveSpaceRoomPreset.slowedReverb => 0.92,
+      LiveSpaceRoomPreset.nightcore => 0.40,
       LiveSpaceRoomPreset.underwater => 0.35,
     };
     final roomWetScale = switch (room) {
       LiveSpaceRoomPreset.smallClub => 0.85,
       LiveSpaceRoomPreset.liveHall => 1.0,
       LiveSpaceRoomPreset.openStage => 1.12,
+      LiveSpaceRoomPreset.slowedReverb => 1.30,
+      LiveSpaceRoomPreset.nightcore => 0.55,
       LiveSpaceRoomPreset.underwater => 1.0,
     };
     final profileWet = isTws
@@ -207,11 +220,25 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.smallClub => isTws ? 0.38 : 0.32,
       LiveSpaceRoomPreset.liveHall => isTws ? 0.28 : 0.22,
       LiveSpaceRoomPreset.openStage => isTws ? 0.20 : 0.16,
+      LiveSpaceRoomPreset.slowedReverb => isTws ? 0.46 : 0.40,
+      LiveSpaceRoomPreset.nightcore => isTws ? 0.14 : 0.10,
       LiveSpaceRoomPreset.underwater => 0.9,
     };
     final stereoWidth = (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0);
-    final biquadFrequencyHz = 11500.0 - normalizedDepth * 2500.0;
-    final biquadWet = (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40);
+    final biquadFrequencyHz = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb => (9500.0 - normalizedDepth * 2500.0)
+          .clamp(7000.0, 9500.0),
+      LiveSpaceRoomPreset.nightcore => (16000.0 - normalizedDepth * 1500.0)
+          .clamp(14500.0, 16000.0),
+      _ => 11500.0 - normalizedDepth * 2500.0,
+    };
+    final biquadWet = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb =>
+        (0.30 + normalizedDepth * 0.20).clamp(0.30, 0.50),
+      LiveSpaceRoomPreset.nightcore =>
+        (0.12 + normalizedDepth * 0.08).clamp(0.12, 0.20),
+      _ => (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40),
+    };
     const echoWet = 0.08;
     final eqBands = isCar
         ? const [0.90, 0.94, 0.98, 1.0, 1.02, 1.05, 1.10, 1.15]
@@ -242,6 +269,8 @@ class LiveSpaceAcoustics {
                 LiveSpaceRoomPreset.smallClub => -0.08,
                 LiveSpaceRoomPreset.liveHall => 0.0,
                 LiveSpaceRoomPreset.openStage => 0.08,
+                LiveSpaceRoomPreset.slowedReverb => 0.10,
+                LiveSpaceRoomPreset.nightcore => 0.0,
                 LiveSpaceRoomPreset.underwater => 0.0,
               })
           .clamp(0.5, 1.2),
@@ -288,6 +317,46 @@ class SpatialCoordinates {
   final double frontBack;
   final double elevation;
   final double rearness;
+}
+
+double spatialVoiceTargetVolume({
+  required double baseVolume,
+  required bool eightDEnabled,
+  required bool liveSpaceEnabled,
+  required double phase,
+  required double depth,
+  required OutputProfile profile,
+  required SpatialPattern pattern,
+  required double warmthDb,
+  required double liveSpaceWidth,
+  required double liveSpaceDepth,
+  required LiveSpaceRoomPreset liveSpacePreset,
+}) {
+  if (!eightDEnabled && !liveSpaceEnabled) {
+    return baseVolume.clamp(0.0, 1.0);
+  }
+  if (liveSpaceEnabled) {
+    final acoustics = LiveSpaceAcoustics.forProfile(
+      profile,
+      room: liveSpacePreset,
+      width: liveSpaceWidth,
+      depth: liveSpaceDepth,
+    );
+    final headroomGain =
+        pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
+    return (baseVolume * headroomGain).clamp(0.0, 1.0);
+  }
+
+  final preset = SpatialPresetCatalog.forProfile(profile, pattern: pattern);
+  final coordinates = spatialCoordinatesFor(pattern, phase);
+  final warmthGain = pow(10.0, ((warmthDb + preset.warmthDb) / 20.0)).clamp(
+    0.7,
+    1.4,
+  );
+  final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
+  final distanceGain =
+      1.0 + (0.06 * coordinates.frontBack * depth) - (0.04 * coordinates.elevation);
+  return (baseVolume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
 }
 
 SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {

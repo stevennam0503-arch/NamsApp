@@ -98,6 +98,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   Set<String> _moodFilter = {};
   Set<String> _moodFilterView = const {};
   List<Song>? _visibleSongsCache;
+  final Map<int, String> _normalizedSongSearchCache = {};
   double _totalLeastPlayedWeight = 0;
   late final SleepTimer _sleepTimer;
   Timer? _stateSaveTimer;
@@ -151,6 +152,16 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     return notice;
   }
 
+  String _normalizedSongSearchText(Song song) {
+    final cached = _normalizedSongSearchCache[song.id];
+    if (cached != null) return cached;
+    final value = normalizeVietnameseSearch(
+      '${song.title} ${song.artist} ${song.album} ${song.moodTags.join(' ')}',
+    );
+    _normalizedSongSearchCache[song.id] = value;
+    return value;
+  }
+
   List<Song> get visibleSongs {
     final cached = _visibleSongsCache;
     if (cached != null) return cached;
@@ -172,16 +183,13 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         ..sort((a, b) => a.artist.compareTo(b.artist)),
       LibraryTab.all => _songs,
     };
-    final query = _searchQuery.trim().toLowerCase();
+    final query = normalizeVietnameseSearch(_searchQuery);
     if (query.isNotEmpty) {
       result = result
-          .where(
-            (song) =>
-                song.title.toLowerCase().contains(query) ||
-                song.artist.toLowerCase().contains(query) ||
-                song.album.toLowerCase().contains(query) ||
-                song.moodTags.any((tag) => tag.toLowerCase().contains(query)),
-          )
+          .where((song) {
+            final normalizedText = _normalizedSongSearchText(song);
+            return normalizedText.contains(query);
+          })
           .toList(growable: false);
     }
     _visibleSongsCache = List.unmodifiable(result);
@@ -206,6 +214,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         carSeatPosition: _settings.carSeatPosition,
         liveSpaceWidth: _settings.liveSpaceWidth,
         liveSpaceDepth: _settings.liveSpaceDepth,
+        liveSpaceSpeed: _settings.liveSpaceSpeed,
         liveSpacePreset: _settings.liveSpacePreset,
       );
       await _playerManager.setSpatialMode(
@@ -279,6 +288,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         carSeatPosition: _settings.carSeatPosition,
         liveSpaceWidth: _settings.liveSpaceWidth,
         liveSpaceDepth: _settings.liveSpaceDepth,
+        liveSpaceSpeed: _settings.liveSpaceSpeed,
         liveSpacePreset: _settings.liveSpacePreset,
       );
       await _playerManager.setCrossfadeDuration(
@@ -372,6 +382,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         !normalized.liveSpaceDepth.isFinite ||
         normalized.liveSpaceDepth < 0 ||
         normalized.liveSpaceDepth > 1 ||
+        !normalized.liveSpaceSpeed.isFinite ||
+        normalized.liveSpaceSpeed < 0.75 ||
+        normalized.liveSpaceSpeed > 1.25 ||
         normalized.crossfadeSeconds < 0 ||
         normalized.crossfadeSeconds > 12) {
       throw ArgumentError('Audio settings are outside supported limits.');
@@ -389,6 +402,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       carSeatPosition: normalized.carSeatPosition,
       liveSpaceWidth: normalized.liveSpaceWidth,
       liveSpaceDepth: normalized.liveSpaceDepth,
+      liveSpaceSpeed: normalized.liveSpaceSpeed,
       liveSpacePreset: normalized.liveSpacePreset,
     );
     await _playerManager.setSpatialMode(
@@ -820,5 +834,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _invalidateVisibleSongs() {
     _visibleSongsCache = null;
+    _normalizedSongSearchCache.clear();
   }
 }

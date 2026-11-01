@@ -149,12 +149,14 @@ Future<void> _bulkEditSongs(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final query = searchController.text.trim().toLowerCase();
+          final query = normalizeVietnameseSearch(searchController.text);
           final visibleSongs = controller.songs.where((song) {
-            return query.isEmpty ||
-                song.title.toLowerCase().contains(query) ||
-                song.artist.toLowerCase().contains(query) ||
-                song.album.toLowerCase().contains(query);
+            if (query.isEmpty) return true;
+            return [
+              song.title,
+              song.artist,
+              song.album,
+            ].any((value) => normalizeVietnameseSearch(value).contains(query));
           }).toList(growable: false);
           final allVisibleSelected = visibleSongs.isNotEmpty &&
               visibleSongs.every((song) => selectedSongIds.contains(song.id));

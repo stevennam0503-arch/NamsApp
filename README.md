@@ -27,7 +27,7 @@ time or size changes.
 
 ## Features
 
-- SQLite library with favorites, play counts, editable mood tags, user playlists,
+- SQLite library with play counts, editable mood tags, user playlists,
   listening statistics, versioned migrations, and persisted player state.
 - Play counts increase as soon as a track starts in any playback mode, are shown
   beside tracks, and power a ranked Top 20 list in the Most played tab.

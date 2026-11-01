@@ -169,6 +169,220 @@ void main() {
       await directory.delete(recursive: true);
     });
 
+    test('migrates version seven without losing songs, playlists, or tags',
+        () async {
+      final directory = await Directory.systemTemp.createTemp('namsapp-v7-');
+      final path = p.join(directory.path, 'legacy.db');
+      final legacy = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 7,
+          onConfigure: (db) async {
+            await db.execute('PRAGMA foreign_keys = ON');
+          },
+          onCreate: (db, version) async {
+            await db.execute('''
+              CREATE TABLE songs (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL,
+                duration INTEGER NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                play_count INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                mood_tags TEXT NOT NULL DEFAULT '',
+                added_date INTEGER NOT NULL,
+                file_modified_ms INTEGER NOT NULL DEFAULT 0,
+                file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                least_played_exception INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE player_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                current_song_id INTEGER,
+                position_ms INTEGER NOT NULL,
+                queue_song_ids TEXT NOT NULL,
+                shuffle_mode TEXT NOT NULL,
+                selected_moods TEXT NOT NULL,
+                is_eight_d_enabled INTEGER NOT NULL,
+                is_live_space_enabled INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at INTEGER NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE playlist_songs (
+                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, song_id)
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE listen_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                song_id INTEGER NOT NULL,
+                listened_at INTEGER NOT NULL,
+                listened_seconds INTEGER NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE scan_files (
+                path TEXT PRIMARY KEY,
+                modified_ms INTEGER NOT NULL,
+                size_bytes INTEGER NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at INTEGER NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE song_tags (
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                PRIMARY KEY (song_id, tag_id)
+              )
+            ''');
+            await db.execute(
+                'CREATE INDEX songs_title_idx ON songs(title COLLATE NOCASE)');
+            await db.execute(
+                'CREATE INDEX songs_artist_idx ON songs(artist COLLATE NOCASE)');
+            await db.execute(
+                'CREATE INDEX songs_favorite_idx ON songs(is_favorite)');
+            await db.execute(
+                'CREATE INDEX songs_play_count_idx ON songs(play_count DESC)');
+            await db.execute(
+                'CREATE INDEX songs_added_date_idx ON songs(added_date DESC)');
+            await db.execute(
+                'CREATE INDEX songs_mood_tags_idx ON songs(mood_tags)');
+            await db.execute(
+                'CREATE INDEX listen_events_listened_at_idx ON listen_events(listened_at)');
+            await db.execute(
+                'CREATE INDEX listen_events_song_id_idx ON listen_events(song_id)');
+            await db.execute(
+                'CREATE INDEX song_tags_tag_id_idx ON song_tags(tag_id)');
+
+            await db.insert('songs', {
+              'id': 1,
+              'title': 'Legacy One',
+              'artist': 'Artist',
+              'album': 'Album',
+              'duration': 60000,
+              'path': 'legacy-one.mp3',
+              'play_count': 12,
+              'is_favorite': 1,
+              'added_date': 10,
+            });
+            await db.insert('songs', {
+              'id': 2,
+              'title': 'Legacy Two',
+              'artist': 'Artist',
+              'album': 'Album',
+              'duration': 90000,
+              'path': 'legacy-two.mp3',
+              'play_count': 5,
+              'is_favorite': 1,
+              'added_date': 20,
+            });
+            await db.insert('playlists', {
+              'id': 4,
+              'name': 'Legacy Mix',
+              'created_at': 30,
+            });
+            await db.insert('playlist_songs', {
+              'playlist_id': 4,
+              'song_id': 2,
+              'position': 0,
+            });
+            await db.insert('playlist_songs', {
+              'playlist_id': 4,
+              'song_id': 1,
+              'position': 1,
+            });
+            await db.insert('tags', {
+              'id': 3,
+              'name': 'Chill',
+              'created_at': 30,
+            });
+            await db.insert('tags', {
+              'id': 8,
+              'name': 'Workout',
+              'created_at': 30,
+            });
+            await db.insert('song_tags', {'song_id': 1, 'tag_id': 3});
+            await db.insert('song_tags', {'song_id': 2, 'tag_id': 8});
+          },
+        ),
+      );
+      await legacy.close();
+
+      final upgraded =
+          SongDatabase(factory: databaseFactoryFfi, databasePath: path);
+      try {
+        final db = await upgraded.database;
+        expect(await db.getVersion(), 8);
+        expect(
+          await db.rawQuery(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'index' AND name = 'songs_favorite_idx'",
+          ),
+          isEmpty,
+        );
+        expect(
+          await db.rawQuery('SELECT is_favorite FROM songs ORDER BY id'),
+          [
+            {'is_favorite': 1},
+            {'is_favorite': 1},
+          ],
+        );
+
+        final songs = await upgraded.getSongs();
+        expect(songs.map((song) => song.id).toSet(), {1, 2});
+        expect(songs.singleWhere((song) => song.id == 1).playCount, 12);
+        expect(songs.singleWhere((song) => song.id == 2).playCount, 5);
+        expect(
+          songs.singleWhere((song) => song.id == 1).moodTags,
+          ['Chill'],
+        );
+        expect(
+          songs.singleWhere((song) => song.id == 2).moodTags,
+          ['Workout'],
+        );
+
+        final playlists = await upgraded.getPlaylists();
+        expect(playlists.single.name, 'Legacy Mix');
+        expect(
+          playlists.single.songs.map((song) => song.id),
+          [2, 1],
+        );
+        final tags = await upgraded.getTags();
+        expect(
+          tags.map((tag) => '${tag.name}:${tag.songCount}'),
+          ['Chill:1', 'Workout:1'],
+        );
+      } finally {
+        await upgraded.close();
+        await directory.delete(recursive: true);
+      }
+    });
+
     test('creates, renames, and deletes tags and removes song links', () async {
       await database.synchronize([
         _song(id: 1, path: r'C:\Music\one.mp3'),

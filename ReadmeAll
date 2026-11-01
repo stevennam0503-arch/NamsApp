@@ -1735,7 +1735,8 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
       songList.add(Song.fromMap((cached as Map).cast<String, Object?>()));
       continue;
     }
-    final cleanTitle = filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
+    final cleanTitle =
+        filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
     try {
       final metadata = readMetadata(entity, getImage: false);
       final duration = metadata.duration?.inMilliseconds ?? 0;
@@ -1855,6 +1856,7 @@ class PlayerManager {
   Future<void> _playbackOperation = Future<void>.value();
   final Set<Future<void>> _playCountWrites = {};
   final Set<Future<void>> _listenTimeWrites = {};
+  final Map<int, double> _voiceRelativePlaySpeed = {};
   ShuffleMode _shuffleMode = ShuffleMode.off;
   RepeatMode _repeatMode = RepeatMode.off;
   bool _repeatOnceReplayPending = false;
@@ -1929,6 +1931,7 @@ class PlayerManager {
         liveSpaceEnabled: _liveSpaceEnabled,
       );
   double get volume => _volume;
+  double get playbackSpeed => _liveSpaceEnabled ? _liveSpaceSpeed : 1.0;
 
   PlayerState get playerState => PlayerState(
         currentSongId: _currentSong?.id,
@@ -2037,7 +2040,6 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
-      _engine.setRelativePlaySpeed(handle, 1.0);
     } else if (_liveSpaceEnabled) {
       _spatialAudioEngine.applyLiveSpaceVoice(
         handle,
@@ -2045,11 +2047,6 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
-      final liveSpeed = (_liveSpacePreset == LiveSpaceRoomPreset.slowedReverb ||
-              _liveSpacePreset == LiveSpaceRoomPreset.nightcore)
-          ? _liveSpaceSpeed
-          : 1.0;
-      _engine.setRelativePlaySpeed(handle, liveSpeed);
     } else {
       _spatialAudioEngine.resetVoice(
         handle,
@@ -2057,6 +2054,7 @@ class PlayerManager {
         volume: volume,
       );
     }
+    _applyVoiceSpeed(handle);
     return handle;
   }
 
@@ -2106,6 +2104,25 @@ class PlayerManager {
         ),
       );
     });
+  }
+
+  Future<void> _applyVoiceSpeed(SoundHandle handle) {
+    final targetSpeed = playbackSpeed;
+    final currentSpeed = _voiceRelativePlaySpeed[handle.id] ??
+        (() {
+          try {
+            return _engine.getRelativePlaySpeed(handle);
+          } on Object catch (_) {
+            return 1.0;
+          }
+        })();
+    if ((currentSpeed - targetSpeed).abs() < 0.005) {
+      _voiceRelativePlaySpeed[handle.id] = targetSpeed;
+      return Future<void>.value();
+    }
+    _engine.setRelativePlaySpeed(handle, targetSpeed);
+    _voiceRelativePlaySpeed[handle.id] = targetSpeed;
+    return Future<void>.value();
   }
 
   Future<void> _runSpatialModeTransitions() async {
@@ -2259,6 +2276,7 @@ class PlayerManager {
           volume: _volume,
         );
       }
+      _applyVoiceSpeed(replacement);
       if (_shouldLoopCurrentVoice) _engine.setLooping(replacement, true);
       parameterMicros = phaseWatch.elapsedMicroseconds;
 
@@ -2688,6 +2706,7 @@ class PlayerManager {
         liveSpaceSpeed > 1.25) {
       throw ArgumentError.value(liveSpaceSpeed, 'liveSpaceSpeed');
     }
+    final previousSpeed = playbackSpeed;
     _orbitRadius = radius;
     _outputProfile = outputProfile;
     _spatialPattern = pattern;
@@ -2710,6 +2729,9 @@ class PlayerManager {
       depth: _liveSpaceDepth,
       preset: _liveSpacePreset,
     );
+    if (_playing && previousSpeed != playbackSpeed) {
+      onPositionDiscontinuity?.call();
+    }
     if (_eightDEnabled) {
       _applySpatialVoiceImmediately(_handle, _audioSource, force: true);
       if (_crossfading) {
@@ -3648,7 +3670,7 @@ class PlayerManager {
         !_sleepAtTrackEnd &&
         _queueIndex + 1 < _queue.length &&
         _crossfadeAttemptedSongId != _currentSong?.id &&
-        _duration - _position <= _crossfadeDuration &&
+        _duration - _position <= _crossfadeDuration * playbackSpeed &&
         _duration > _position) {
       unawaited(_startCrossfade(_queue[_queueIndex + 1]));
     }
@@ -3862,6 +3884,9 @@ class PlayerManager {
     } else {
       _applyCurrentModeToExistingVoice();
     }
+    if (_playing) {
+      onPositionDiscontinuity?.call();
+    }
     onStateChanged?.call();
     if (eightDEnabled && _playing) {
       _startSpatialRotation();
@@ -3953,6 +3978,7 @@ class PlayerManager {
         volume: _crossfading ? _engine.getVolume(handle) : _volume,
       );
     }
+    _applyVoiceSpeed(handle);
   }
 
   void _debugValidateSpatialVoice(String operation) {
@@ -4329,6 +4355,7 @@ class PulseAudioHandler extends BaseAudioHandler
             ? AudioProcessingState.idle
             : AudioProcessingState.ready,
         playing: isPlaying,
+        speed: _playerManager.playbackSpeed,
         updatePosition: _playerManager.position,
         updateTime: DateTime.now(),
         bufferedPosition: _playerManager.duration,
@@ -5294,11 +5321,12 @@ class SongRepository {
     final depthValue = double.tryParse(
             values['spatial_depth'] ?? values['orbit_radius'] ?? '') ??
         1.0;
-    final liveSpaceSpeed = ((double.tryParse(values['live_space_speed'] ?? '') ??
-                1.0)
-            .clamp(0.75, 1.25) * 100)
-        .roundToDouble() /
-        100;
+    final liveSpaceSpeed =
+        ((double.tryParse(values['live_space_speed'] ?? '') ?? 1.0)
+                        .clamp(0.75, 1.25) *
+                    100)
+                .roundToDouble() /
+            100;
     return AppSettings(
       minimumDurationSeconds:
           int.tryParse(values['minimum_duration_seconds'] ?? '') ?? 30,
@@ -6848,6 +6876,27 @@ enum LiveSpaceRoomPreset {
   underwater,
 }
 
+double? liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset preset) =>
+    switch (preset) {
+      LiveSpaceRoomPreset.slowedReverb => 0.85,
+      LiveSpaceRoomPreset.nightcore => 1.20,
+      _ => null,
+    };
+
+double liveSpaceSpeedAfterPresetChange({
+  required LiveSpaceRoomPreset from,
+  required LiveSpaceRoomPreset to,
+  required double currentSpeed,
+}) {
+  final defaultTo = liveSpaceDefaultSpeedFor(to);
+  if (defaultTo != null) return defaultTo;
+  final defaultFrom = liveSpaceDefaultSpeedFor(from);
+  if (defaultFrom != null && (currentSpeed - defaultFrom).abs() < 0.001) {
+    return 1.0;
+  }
+  return currentSpeed;
+}
+
 // Keep the dry filter chain attached so spatial-mode toggles only change
 // parameters. Set false to reduce idle DSP work at the cost of voice swaps.
 const spatialDebugAttachFiltersWhenOff = true;
@@ -7059,10 +7108,10 @@ class LiveSpaceAcoustics {
     };
     final stereoWidth = (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0);
     final biquadFrequencyHz = switch (room) {
-      LiveSpaceRoomPreset.slowedReverb => (9500.0 - normalizedDepth * 2500.0)
-          .clamp(7000.0, 9500.0),
-      LiveSpaceRoomPreset.nightcore => (16000.0 - normalizedDepth * 1500.0)
-          .clamp(14500.0, 16000.0),
+      LiveSpaceRoomPreset.slowedReverb =>
+        (9500.0 - normalizedDepth * 2500.0).clamp(7000.0, 9500.0),
+      LiveSpaceRoomPreset.nightcore =>
+        (16000.0 - normalizedDepth * 1500.0).clamp(14500.0, 16000.0),
       _ => 11500.0 - normalizedDepth * 2500.0,
     };
     final biquadWet = switch (room) {
@@ -7187,9 +7236,11 @@ double spatialVoiceTargetVolume({
     1.4,
   );
   final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
-  final distanceGain =
-      1.0 + (0.06 * coordinates.frontBack * depth) - (0.04 * coordinates.elevation);
-  return (baseVolume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
+  final distanceGain = 1.0 +
+      (0.06 * coordinates.frontBack * depth) -
+      (0.04 * coordinates.elevation);
+  return (baseVolume * warmthGain * headroomGain * distanceGain)
+      .clamp(0.0, 1.0);
 }
 
 SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {
@@ -7964,6 +8015,11 @@ List<Song> songsForPlaylistSelection(
   "spaceOutputProfile": "Output device",
   "spacePattern": "Spatial trajectory",
   "spaceLivePreset": "Performance room",
+  "spaceLiveSpeed": "Speed & pitch",
+  "spaceLiveSlowedReverb": "Slowed + Reverb",
+  "spaceLiveNightcore": "Nightcore",
+  "spaceLiveSlowedShort": "Slowed",
+  "spaceLiveSpeedReset": "Reset to 1.00x",
   "spaceWidth": "Spatial width",
   "spaceLiveWidth": "Stage width",
   "spaceLiveDepth": "Room depth",
@@ -9306,6 +9362,36 @@ abstract class AppLocalizations {
   /// **'Không gian biểu diễn'**
   String get spaceLivePreset;
 
+  /// No description provided for @spaceLiveSpeed.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tốc độ & cao độ'**
+  String get spaceLiveSpeed;
+
+  /// No description provided for @spaceLiveSlowedReverb.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chậm + âm vang'**
+  String get spaceLiveSlowedReverb;
+
+  /// No description provided for @spaceLiveNightcore.
+  ///
+  /// In vi, this message translates to:
+  /// **'Nightcore'**
+  String get spaceLiveNightcore;
+
+  /// No description provided for @spaceLiveSlowedShort.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chậm'**
+  String get spaceLiveSlowedShort;
+
+  /// No description provided for @spaceLiveSpeedReset.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đặt lại 1.00x'**
+  String get spaceLiveSpeedReset;
+
   /// No description provided for @spaceWidth.
   ///
   /// In vi, this message translates to:
@@ -10173,6 +10259,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get spaceLivePreset => 'Performance room';
 
   @override
+  String get spaceLiveSpeed => 'Speed & pitch';
+
+  @override
+  String get spaceLiveSlowedReverb => 'Slowed + Reverb';
+
+  @override
+  String get spaceLiveNightcore => 'Nightcore';
+
+  @override
+  String get spaceLiveSlowedShort => 'Slowed';
+
+  @override
+  String get spaceLiveSpeedReset => 'Reset to 1.00x';
+
+  @override
   String get spaceWidth => 'Spatial width';
 
   @override
@@ -10936,6 +11037,21 @@ class AppLocalizationsVi extends AppLocalizations {
   String get spaceLivePreset => 'Không gian biểu diễn';
 
   @override
+  String get spaceLiveSpeed => 'Tốc độ & cao độ';
+
+  @override
+  String get spaceLiveSlowedReverb => 'Chậm + âm vang';
+
+  @override
+  String get spaceLiveNightcore => 'Nightcore';
+
+  @override
+  String get spaceLiveSlowedShort => 'Chậm';
+
+  @override
+  String get spaceLiveSpeedReset => 'Đặt lại 1.00x';
+
+  @override
   String get spaceWidth => 'Độ rộng không gian';
 
   @override
@@ -11437,6 +11553,11 @@ class AppLocalizationsVi extends AppLocalizations {
   "spaceOutputProfile": "Thiết bị đầu ra",
   "spacePattern": "Quỹ đạo không gian",
   "spaceLivePreset": "Không gian biểu diễn",
+  "spaceLiveSpeed": "Tốc độ & cao độ",
+  "spaceLiveSlowedReverb": "Chậm + âm vang",
+  "spaceLiveNightcore": "Nightcore",
+  "spaceLiveSlowedShort": "Chậm",
+  "spaceLiveSpeedReset": "Đặt lại 1.00x",
   "spaceWidth": "Độ rộng không gian",
   "spaceLiveWidth": "Độ rộng sân khấu",
   "spaceLiveDepth": "Chiều sâu phòng",
@@ -13278,12 +13399,10 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     };
     final query = normalizeVietnameseSearch(_searchQuery);
     if (query.isNotEmpty) {
-      result = result
-          .where((song) {
-            final normalizedText = _normalizedSongSearchText(song);
-            return normalizedText.contains(query);
-          })
-          .toList(growable: false);
+      result = result.where((song) {
+        final normalizedText = _normalizedSongSearchText(song);
+        return normalizedText.contains(query);
+      }).toList(growable: false);
     }
     _visibleSongsCache = List.unmodifiable(result);
     return _visibleSongsCache!;
@@ -13888,6 +14007,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _totalLeastPlayedWeight = totalWeight;
     _songsView = List.unmodifiable(_songs);
+    _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
     _playerManager.updateSongs(changed);
   }
@@ -13917,6 +14037,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     };
     _totalLeastPlayedWeight =
         songs.fold<double>(0, (sum, song) => sum + leastPlayedWeight(song));
+    _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
   }
 
@@ -13927,7 +14048,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _invalidateVisibleSongs() {
     _visibleSongsCache = null;
-    _normalizedSongSearchCache.clear();
   }
 }
 ```
@@ -14792,8 +14912,8 @@ String _liveSpacePresetLabel(
       LiveSpaceRoomPreset.smallClub => l10n.spaceLiveSmallClub,
       LiveSpaceRoomPreset.liveHall => l10n.spaceLiveHall,
       LiveSpaceRoomPreset.openStage => l10n.spaceLiveOpenStage,
-      LiveSpaceRoomPreset.slowedReverb => 'Slowed + Reverb',
-      LiveSpaceRoomPreset.nightcore => 'Nightcore',
+      LiveSpaceRoomPreset.slowedReverb => l10n.spaceLiveSlowedReverb,
+      LiveSpaceRoomPreset.nightcore => l10n.spaceLiveNightcore,
       LiveSpaceRoomPreset.underwater => l10n.spaceLiveUnderwater,
     };
 
@@ -15087,7 +15207,10 @@ class _SpaceButton extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     const accent = Color(0xFF5DE2A5);
     final color = enabled ? accent : dominantColor;
-    final presetLabel = _liveSpacePresetLabel(l10n, preset).toUpperCase();
+    final presetLabel = (compact && preset == LiveSpaceRoomPreset.slowedReverb
+            ? l10n.spaceLiveSlowedShort
+            : _liveSpacePresetLabel(l10n, preset))
+        .toUpperCase();
     return Tooltip(
       message: enabled ? l10n.turnLiveSpaceOff : l10n.turnLiveSpaceOn,
       child: AnimatedScale(
@@ -15588,8 +15711,17 @@ class _SpaceTuningSheetState extends State<_SpaceTuningSheet> {
                         selected: _settings.liveSpacePreset == room,
                         selectedColor: accent.withValues(alpha: 0.22),
                         onSelected: (_) => _update(
-                          (settings) =>
-                              settings.copyWith(liveSpacePreset: room),
+                          (settings) {
+                            final nextSpeed = liveSpaceSpeedAfterPresetChange(
+                              from: _settings.liveSpacePreset,
+                              to: room,
+                              currentSpeed: _settings.liveSpaceSpeed,
+                            );
+                            return settings.copyWith(
+                              liveSpacePreset: room,
+                              liveSpaceSpeed: nextSpeed,
+                            );
+                          },
                         ),
                       ),
                   ],
@@ -15617,6 +15749,38 @@ class _SpaceTuningSheetState extends State<_SpaceTuningSheet> {
                   onChanged: (value) => _update(
                     (settings) => settings.copyWith(liveSpaceDepth: value),
                   ),
+                ),
+                const SizedBox(height: 18),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SpaceSlider(
+                            label: l10n.spaceLiveSpeed,
+                            value: _settings.liveSpaceSpeed,
+                            min: 0.75,
+                            max: 1.25,
+                            divisions: 10,
+                            minWidth: 220,
+                            onChanged: (value) => _update(
+                              (settings) =>
+                                  settings.copyWith(liveSpaceSpeed: value),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        TextButton(
+                          onPressed: () => _update(
+                            (settings) =>
+                                settings.copyWith(liveSpaceSpeed: 1.0),
+                          ),
+                          child: Text(l10n.spaceLiveSpeedReset),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -15649,6 +15813,7 @@ class _SpaceSlider extends StatelessWidget {
     required this.max,
     required this.divisions,
     required this.onChanged,
+    this.minWidth,
   });
 
   final String label;
@@ -15657,20 +15822,26 @@ class _SpaceSlider extends StatelessWidget {
   final double max;
   final int divisions;
   final ValueChanged<double> onChanged;
+  final double? minWidth;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('$label · ${value.toStringAsFixed(2)}'),
-          Slider(
-            value: value.clamp(min, max).toDouble(),
-            min: min,
-            max: max,
-            divisions: divisions,
-            onChanged: onChanged,
-          ),
-        ],
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: minWidth == null
+            ? const BoxConstraints()
+            : BoxConstraints(minWidth: minWidth!),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$label · ${value.toStringAsFixed(2)}x'),
+            Slider(
+              value: value.clamp(min, max).toDouble(),
+              min: min,
+              max: max,
+              divisions: divisions,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
       );
 }
 ```
@@ -16180,7 +16351,8 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                 song.title,
                 song.artist,
                 song.album,
-              ].any((value) => normalizeVietnameseSearch(value).contains(query));
+              ].any(
+                  (value) => normalizeVietnameseSearch(value).contains(query));
             }).toList(growable: false);
             final allVisibleSelected = visibleSongs.isNotEmpty &&
                 visibleSongs.every((song) => selected.contains(song.id));
@@ -20832,8 +21004,13 @@ void main() {
               pow(10.0, ((0.0 + preset.warmthDb) / 20.0)).clamp(0.7, 1.4) *
               pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0) *
               (1.0 +
-                  0.06 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).frontBack * 0.5 -
-                  0.04 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).elevation))
+                  0.06 *
+                      spatialCoordinatesFor(SpatialPattern.orbit, 0.0)
+                          .frontBack *
+                      0.5 -
+                  0.04 *
+                      spatialCoordinatesFor(SpatialPattern.orbit, 0.0)
+                          .elevation))
           .clamp(0.0, 1.0);
 
       expect(
@@ -20919,25 +21096,33 @@ void main() {
   });
 
   group('filename parsing and normalization', () {
-    test('parses artist-title pairs from filenames and ignores numeric prefixes', () {
+    test(
+        'parses artist-title pairs from filenames and ignores numeric prefixes',
+        () {
       expect(parseArtistTitleFromFilename('Artist - Song Title'), isNotNull);
-      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist, 'Artist');
-      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title, 'Song Title');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist,
+          'Artist');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title,
+          'Song Title');
 
       expect(parseArtistTitleFromFilename('Artist – Song Title'), isNotNull);
-      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist, 'Artist');
-      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title, 'Song Title');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist,
+          'Artist');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title,
+          'Song Title');
 
       expect(
         parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]'),
         isNotNull,
       );
       expect(
-        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.artist,
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!
+            .artist,
         'Artist',
       );
       expect(
-        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.title,
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!
+            .title,
         'Song Title',
       );
 
@@ -20946,7 +21131,8 @@ void main() {
       expect(parseArtistTitleFromFilename('Artist - '), isNull);
     });
 
-    test('normalizes Vietnamese text for search while preserving tag matches', () {
+    test('normalizes Vietnamese text for search while preserving tag matches',
+        () {
       expect(normalizeVietnameseSearch('Sơn Tùng M-TP'), 'son tung m-tp');
       expect(normalizeVietnameseSearch('Buồn'), 'buon');
       expect(normalizeVietnameseSearch('Đường về nhà'), 'duong ve nha');
@@ -20955,6 +21141,103 @@ void main() {
         'so n',
       );
       expect(normalizeVietnameseSearch('  Buồn   '), 'buon');
+    });
+  });
+
+  group('Live Space speed rules and settings', () {
+    test('AppSettings defaults and copyWith preserve the speed value', () {
+      expect(const AppSettings().liveSpaceSpeed, 1.0);
+      expect(
+        const AppSettings().copyWith(liveSpaceSpeed: 0.85).liveSpaceSpeed,
+        0.85,
+      );
+      expect(
+        const AppSettings()
+            .copyWith(liveSpacePreset: LiveSpaceRoomPreset.nightcore)
+            .liveSpacePreset,
+        LiveSpaceRoomPreset.nightcore,
+      );
+    });
+
+    test('Live Space preset speed defaults and transitions are stable', () {
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.slowedReverb), 0.85);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.nightcore), 1.20);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.liveHall), isNull);
+
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.liveHall,
+          to: LiveSpaceRoomPreset.slowedReverb,
+          currentSpeed: 1.0,
+        ),
+        0.85,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 0.85,
+        ),
+        1.0,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 0.95,
+        ),
+        0.95,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.liveHall,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 1.0,
+        ),
+        1.0,
+      );
+    });
+
+    test('LiveSpaceAcoustics keeps room tuning within supported ranges', () {
+      for (final profile in OutputProfile.values) {
+        final openStage = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.openStage,
+        );
+        final liveHall = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.liveHall,
+        );
+        final slowed = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.slowedReverb,
+        );
+        final nightcore = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.nightcore,
+        );
+        final smallClub = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.smallClub,
+        );
+        final maxReverbWet = switch (profile) {
+          OutputProfile.tws => 0.38,
+          OutputProfile.car => 0.32,
+          _ => 0.45,
+        };
+
+        expect(slowed.reverbWet >= liveHall.reverbWet, isTrue);
+        expect(slowed.roomSize > openStage.roomSize, isTrue);
+        expect(
+            nightcore.biquadFrequencyHz > liveHall.biquadFrequencyHz, isTrue);
+        expect(liveHall.biquadFrequencyHz > slowed.biquadFrequencyHz, isTrue);
+        expect(nightcore.reverbWet < smallClub.reverbWet, isTrue);
+        expect(nightcore.gainCompensationDb.isFinite, isTrue);
+        expect(nightcore.gainCompensationDb <= 0, isTrue);
+        expect(slowed.reverbWet <= maxReverbWet, isTrue);
+        expect(liveHall.reverbWet <= maxReverbWet, isTrue);
+        expect(nightcore.reverbWet <= maxReverbWet, isTrue);
+      }
     });
   });
 }

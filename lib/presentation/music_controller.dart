@@ -795,6 +795,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     }
     _totalLeastPlayedWeight = totalWeight;
     _songsView = List.unmodifiable(_songs);
+    _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
     _playerManager.updateSongs(changed);
   }
@@ -824,6 +825,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     };
     _totalLeastPlayedWeight =
         songs.fold<double>(0, (sum, song) => sum + leastPlayedWeight(song));
+    _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
   }
 
@@ -834,6 +836,5 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _invalidateVisibleSongs() {
     _visibleSongsCache = null;
-    _normalizedSongSearchCache.clear();
   }
 }

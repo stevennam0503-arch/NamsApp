@@ -855,8 +855,8 @@ String _liveSpacePresetLabel(
       LiveSpaceRoomPreset.smallClub => l10n.spaceLiveSmallClub,
       LiveSpaceRoomPreset.liveHall => l10n.spaceLiveHall,
       LiveSpaceRoomPreset.openStage => l10n.spaceLiveOpenStage,
-      LiveSpaceRoomPreset.slowedReverb => 'Slowed + Reverb',
-      LiveSpaceRoomPreset.nightcore => 'Nightcore',
+      LiveSpaceRoomPreset.slowedReverb => l10n.spaceLiveSlowedReverb,
+      LiveSpaceRoomPreset.nightcore => l10n.spaceLiveNightcore,
       LiveSpaceRoomPreset.underwater => l10n.spaceLiveUnderwater,
     };
 
@@ -1150,7 +1150,10 @@ class _SpaceButton extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     const accent = Color(0xFF5DE2A5);
     final color = enabled ? accent : dominantColor;
-    final presetLabel = _liveSpacePresetLabel(l10n, preset).toUpperCase();
+    final presetLabel = (compact && preset == LiveSpaceRoomPreset.slowedReverb
+            ? l10n.spaceLiveSlowedShort
+            : _liveSpacePresetLabel(l10n, preset))
+        .toUpperCase();
     return Tooltip(
       message: enabled ? l10n.turnLiveSpaceOff : l10n.turnLiveSpaceOn,
       child: AnimatedScale(
@@ -1651,8 +1654,17 @@ class _SpaceTuningSheetState extends State<_SpaceTuningSheet> {
                         selected: _settings.liveSpacePreset == room,
                         selectedColor: accent.withValues(alpha: 0.22),
                         onSelected: (_) => _update(
-                          (settings) =>
-                              settings.copyWith(liveSpacePreset: room),
+                          (settings) {
+                            final nextSpeed = liveSpaceSpeedAfterPresetChange(
+                              from: _settings.liveSpacePreset,
+                              to: room,
+                              currentSpeed: _settings.liveSpaceSpeed,
+                            );
+                            return settings.copyWith(
+                              liveSpacePreset: room,
+                              liveSpaceSpeed: nextSpeed,
+                            );
+                          },
                         ),
                       ),
                   ],
@@ -1680,6 +1692,38 @@ class _SpaceTuningSheetState extends State<_SpaceTuningSheet> {
                   onChanged: (value) => _update(
                     (settings) => settings.copyWith(liveSpaceDepth: value),
                   ),
+                ),
+                const SizedBox(height: 18),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _SpaceSlider(
+                            label: l10n.spaceLiveSpeed,
+                            value: _settings.liveSpaceSpeed,
+                            min: 0.75,
+                            max: 1.25,
+                            divisions: 10,
+                            minWidth: 220,
+                            onChanged: (value) => _update(
+                              (settings) =>
+                                  settings.copyWith(liveSpaceSpeed: value),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        TextButton(
+                          onPressed: () => _update(
+                            (settings) =>
+                                settings.copyWith(liveSpaceSpeed: 1.0),
+                          ),
+                          child: Text(l10n.spaceLiveSpeedReset),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -1712,6 +1756,7 @@ class _SpaceSlider extends StatelessWidget {
     required this.max,
     required this.divisions,
     required this.onChanged,
+    this.minWidth,
   });
 
   final String label;
@@ -1720,19 +1765,25 @@ class _SpaceSlider extends StatelessWidget {
   final double max;
   final int divisions;
   final ValueChanged<double> onChanged;
+  final double? minWidth;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('$label · ${value.toStringAsFixed(2)}'),
-          Slider(
-            value: value.clamp(min, max).toDouble(),
-            min: min,
-            max: max,
-            divisions: divisions,
-            onChanged: onChanged,
-          ),
-        ],
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: minWidth == null
+            ? const BoxConstraints()
+            : BoxConstraints(minWidth: minWidth!),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('$label · ${value.toStringAsFixed(2)}x'),
+            Slider(
+              value: value.clamp(min, max).toDouble(),
+              min: min,
+              max: max,
+              divisions: divisions,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
       );
 }

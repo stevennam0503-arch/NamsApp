@@ -659,6 +659,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get spaceLivePreset => 'Performance room';
 
   @override
+  String get spaceLiveSpeed => 'Speed & pitch';
+
+  @override
+  String get spaceLiveSlowedReverb => 'Slowed + Reverb';
+
+  @override
+  String get spaceLiveNightcore => 'Nightcore';
+
+  @override
+  String get spaceLiveSlowedShort => 'Slowed';
+
+  @override
+  String get spaceLiveSpeedReset => 'Reset to 1.00x';
+
+  @override
   String get spaceWidth => 'Spatial width';
 
   @override

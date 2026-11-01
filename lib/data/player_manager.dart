@@ -62,6 +62,7 @@ class PlayerManager {
   Future<void> _playbackOperation = Future<void>.value();
   final Set<Future<void>> _playCountWrites = {};
   final Set<Future<void>> _listenTimeWrites = {};
+  final Map<int, double> _voiceRelativePlaySpeed = {};
   ShuffleMode _shuffleMode = ShuffleMode.off;
   RepeatMode _repeatMode = RepeatMode.off;
   bool _repeatOnceReplayPending = false;
@@ -136,6 +137,7 @@ class PlayerManager {
         liveSpaceEnabled: _liveSpaceEnabled,
       );
   double get volume => _volume;
+  double get playbackSpeed => _liveSpaceEnabled ? _liveSpaceSpeed : 1.0;
 
   PlayerState get playerState => PlayerState(
         currentSongId: _currentSong?.id,
@@ -244,7 +246,6 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
-      _engine.setRelativePlaySpeed(handle, 1.0);
     } else if (_liveSpaceEnabled) {
       _spatialAudioEngine.applyLiveSpaceVoice(
         handle,
@@ -252,11 +253,6 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
-      final liveSpeed = (_liveSpacePreset == LiveSpaceRoomPreset.slowedReverb ||
-              _liveSpacePreset == LiveSpaceRoomPreset.nightcore)
-          ? _liveSpaceSpeed
-          : 1.0;
-      _engine.setRelativePlaySpeed(handle, liveSpeed);
     } else {
       _spatialAudioEngine.resetVoice(
         handle,
@@ -264,6 +260,7 @@ class PlayerManager {
         volume: volume,
       );
     }
+    _applyVoiceSpeed(handle);
     return handle;
   }
 
@@ -313,6 +310,25 @@ class PlayerManager {
         ),
       );
     });
+  }
+
+  Future<void> _applyVoiceSpeed(SoundHandle handle) {
+    final targetSpeed = playbackSpeed;
+    final currentSpeed = _voiceRelativePlaySpeed[handle.id] ??
+        (() {
+          try {
+            return _engine.getRelativePlaySpeed(handle);
+          } on Object catch (_) {
+            return 1.0;
+          }
+        })();
+    if ((currentSpeed - targetSpeed).abs() < 0.005) {
+      _voiceRelativePlaySpeed[handle.id] = targetSpeed;
+      return Future<void>.value();
+    }
+    _engine.setRelativePlaySpeed(handle, targetSpeed);
+    _voiceRelativePlaySpeed[handle.id] = targetSpeed;
+    return Future<void>.value();
   }
 
   Future<void> _runSpatialModeTransitions() async {
@@ -466,6 +482,7 @@ class PlayerManager {
           volume: _volume,
         );
       }
+      _applyVoiceSpeed(replacement);
       if (_shouldLoopCurrentVoice) _engine.setLooping(replacement, true);
       parameterMicros = phaseWatch.elapsedMicroseconds;
 
@@ -895,6 +912,7 @@ class PlayerManager {
         liveSpaceSpeed > 1.25) {
       throw ArgumentError.value(liveSpaceSpeed, 'liveSpaceSpeed');
     }
+    final previousSpeed = playbackSpeed;
     _orbitRadius = radius;
     _outputProfile = outputProfile;
     _spatialPattern = pattern;
@@ -917,6 +935,9 @@ class PlayerManager {
       depth: _liveSpaceDepth,
       preset: _liveSpacePreset,
     );
+    if (_playing && previousSpeed != playbackSpeed) {
+      onPositionDiscontinuity?.call();
+    }
     if (_eightDEnabled) {
       _applySpatialVoiceImmediately(_handle, _audioSource, force: true);
       if (_crossfading) {
@@ -1855,7 +1876,7 @@ class PlayerManager {
         !_sleepAtTrackEnd &&
         _queueIndex + 1 < _queue.length &&
         _crossfadeAttemptedSongId != _currentSong?.id &&
-        _duration - _position <= _crossfadeDuration &&
+        _duration - _position <= _crossfadeDuration * playbackSpeed &&
         _duration > _position) {
       unawaited(_startCrossfade(_queue[_queueIndex + 1]));
     }
@@ -2069,6 +2090,9 @@ class PlayerManager {
     } else {
       _applyCurrentModeToExistingVoice();
     }
+    if (_playing) {
+      onPositionDiscontinuity?.call();
+    }
     onStateChanged?.call();
     if (eightDEnabled && _playing) {
       _startSpatialRotation();
@@ -2160,6 +2184,7 @@ class PlayerManager {
         volume: _crossfading ? _engine.getVolume(handle) : _volume,
       );
     }
+    _applyVoiceSpeed(handle);
   }
 
   void _debugValidateSpatialVoice(String operation) {

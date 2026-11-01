@@ -507,8 +507,13 @@ void main() {
               pow(10.0, ((0.0 + preset.warmthDb) / 20.0)).clamp(0.7, 1.4) *
               pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0) *
               (1.0 +
-                  0.06 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).frontBack * 0.5 -
-                  0.04 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).elevation))
+                  0.06 *
+                      spatialCoordinatesFor(SpatialPattern.orbit, 0.0)
+                          .frontBack *
+                      0.5 -
+                  0.04 *
+                      spatialCoordinatesFor(SpatialPattern.orbit, 0.0)
+                          .elevation))
           .clamp(0.0, 1.0);
 
       expect(
@@ -594,25 +599,33 @@ void main() {
   });
 
   group('filename parsing and normalization', () {
-    test('parses artist-title pairs from filenames and ignores numeric prefixes', () {
+    test(
+        'parses artist-title pairs from filenames and ignores numeric prefixes',
+        () {
       expect(parseArtistTitleFromFilename('Artist - Song Title'), isNotNull);
-      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist, 'Artist');
-      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title, 'Song Title');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist,
+          'Artist');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title,
+          'Song Title');
 
       expect(parseArtistTitleFromFilename('Artist – Song Title'), isNotNull);
-      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist, 'Artist');
-      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title, 'Song Title');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist,
+          'Artist');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title,
+          'Song Title');
 
       expect(
         parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]'),
         isNotNull,
       );
       expect(
-        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.artist,
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!
+            .artist,
         'Artist',
       );
       expect(
-        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.title,
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!
+            .title,
         'Song Title',
       );
 
@@ -621,7 +634,8 @@ void main() {
       expect(parseArtistTitleFromFilename('Artist - '), isNull);
     });
 
-    test('normalizes Vietnamese text for search while preserving tag matches', () {
+    test('normalizes Vietnamese text for search while preserving tag matches',
+        () {
       expect(normalizeVietnameseSearch('Sơn Tùng M-TP'), 'son tung m-tp');
       expect(normalizeVietnameseSearch('Buồn'), 'buon');
       expect(normalizeVietnameseSearch('Đường về nhà'), 'duong ve nha');
@@ -630,6 +644,103 @@ void main() {
         'so n',
       );
       expect(normalizeVietnameseSearch('  Buồn   '), 'buon');
+    });
+  });
+
+  group('Live Space speed rules and settings', () {
+    test('AppSettings defaults and copyWith preserve the speed value', () {
+      expect(const AppSettings().liveSpaceSpeed, 1.0);
+      expect(
+        const AppSettings().copyWith(liveSpaceSpeed: 0.85).liveSpaceSpeed,
+        0.85,
+      );
+      expect(
+        const AppSettings()
+            .copyWith(liveSpacePreset: LiveSpaceRoomPreset.nightcore)
+            .liveSpacePreset,
+        LiveSpaceRoomPreset.nightcore,
+      );
+    });
+
+    test('Live Space preset speed defaults and transitions are stable', () {
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.slowedReverb), 0.85);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.nightcore), 1.20);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.liveHall), isNull);
+
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.liveHall,
+          to: LiveSpaceRoomPreset.slowedReverb,
+          currentSpeed: 1.0,
+        ),
+        0.85,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 0.85,
+        ),
+        1.0,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 0.95,
+        ),
+        0.95,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.liveHall,
+          to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 1.0,
+        ),
+        1.0,
+      );
+    });
+
+    test('LiveSpaceAcoustics keeps room tuning within supported ranges', () {
+      for (final profile in OutputProfile.values) {
+        final openStage = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.openStage,
+        );
+        final liveHall = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.liveHall,
+        );
+        final slowed = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.slowedReverb,
+        );
+        final nightcore = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.nightcore,
+        );
+        final smallClub = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.smallClub,
+        );
+        final maxReverbWet = switch (profile) {
+          OutputProfile.tws => 0.38,
+          OutputProfile.car => 0.32,
+          _ => 0.45,
+        };
+
+        expect(slowed.reverbWet >= liveHall.reverbWet, isTrue);
+        expect(slowed.roomSize > openStage.roomSize, isTrue);
+        expect(
+            nightcore.biquadFrequencyHz > liveHall.biquadFrequencyHz, isTrue);
+        expect(liveHall.biquadFrequencyHz > slowed.biquadFrequencyHz, isTrue);
+        expect(nightcore.reverbWet < smallClub.reverbWet, isTrue);
+        expect(nightcore.gainCompensationDb.isFinite, isTrue);
+        expect(nightcore.gainCompensationDb <= 0, isTrue);
+        expect(slowed.reverbWet <= maxReverbWet, isTrue);
+        expect(liveHall.reverbWet <= maxReverbWet, isTrue);
+        expect(nightcore.reverbWet <= maxReverbWet, isTrue);
+      }
     });
   });
 }

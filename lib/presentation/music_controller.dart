@@ -185,12 +185,10 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     };
     final query = normalizeVietnameseSearch(_searchQuery);
     if (query.isNotEmpty) {
-      result = result
-          .where((song) {
-            final normalizedText = _normalizedSongSearchText(song);
-            return normalizedText.contains(query);
-          })
-          .toList(growable: false);
+      result = result.where((song) {
+        final normalizedText = _normalizedSongSearchText(song);
+        return normalizedText.contains(query);
+      }).toList(growable: false);
     }
     _visibleSongsCache = List.unmodifiable(result);
     return _visibleSongsCache!;

@@ -658,6 +658,21 @@ class AppLocalizationsVi extends AppLocalizations {
   String get spaceLivePreset => 'Không gian biểu diễn';
 
   @override
+  String get spaceLiveSpeed => 'Tốc độ & cao độ';
+
+  @override
+  String get spaceLiveSlowedReverb => 'Chậm + âm vang';
+
+  @override
+  String get spaceLiveNightcore => 'Nightcore';
+
+  @override
+  String get spaceLiveSlowedShort => 'Chậm';
+
+  @override
+  String get spaceLiveSpeedReset => 'Đặt lại 1.00x';
+
+  @override
   String get spaceWidth => 'Độ rộng không gian';
 
   @override

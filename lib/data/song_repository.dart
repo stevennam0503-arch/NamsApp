@@ -159,11 +159,12 @@ class SongRepository {
     final depthValue = double.tryParse(
             values['spatial_depth'] ?? values['orbit_radius'] ?? '') ??
         1.0;
-    final liveSpaceSpeed = ((double.tryParse(values['live_space_speed'] ?? '') ??
-                1.0)
-            .clamp(0.75, 1.25) * 100)
-        .roundToDouble() /
-        100;
+    final liveSpaceSpeed =
+        ((double.tryParse(values['live_space_speed'] ?? '') ?? 1.0)
+                        .clamp(0.75, 1.25) *
+                    100)
+                .roundToDouble() /
+            100;
     return AppSettings(
       minimumDurationSeconds:
           int.tryParse(values['minimum_duration_seconds'] ?? '') ?? 30,

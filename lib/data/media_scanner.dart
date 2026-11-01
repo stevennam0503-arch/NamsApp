@@ -167,7 +167,8 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
       songList.add(Song.fromMap((cached as Map).cast<String, Object?>()));
       continue;
     }
-    final cleanTitle = filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
+    final cleanTitle =
+        filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
     try {
       final metadata = readMetadata(entity, getImage: false);
       final duration = metadata.duration?.inMilliseconds ?? 0;

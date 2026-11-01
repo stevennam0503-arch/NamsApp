@@ -15,6 +15,27 @@ enum LiveSpaceRoomPreset {
   underwater,
 }
 
+double? liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset preset) =>
+    switch (preset) {
+      LiveSpaceRoomPreset.slowedReverb => 0.85,
+      LiveSpaceRoomPreset.nightcore => 1.20,
+      _ => null,
+    };
+
+double liveSpaceSpeedAfterPresetChange({
+  required LiveSpaceRoomPreset from,
+  required LiveSpaceRoomPreset to,
+  required double currentSpeed,
+}) {
+  final defaultTo = liveSpaceDefaultSpeedFor(to);
+  if (defaultTo != null) return defaultTo;
+  final defaultFrom = liveSpaceDefaultSpeedFor(from);
+  if (defaultFrom != null && (currentSpeed - defaultFrom).abs() < 0.001) {
+    return 1.0;
+  }
+  return currentSpeed;
+}
+
 // Keep the dry filter chain attached so spatial-mode toggles only change
 // parameters. Set false to reduce idle DSP work at the cost of voice swaps.
 const spatialDebugAttachFiltersWhenOff = true;
@@ -226,10 +247,10 @@ class LiveSpaceAcoustics {
     };
     final stereoWidth = (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0);
     final biquadFrequencyHz = switch (room) {
-      LiveSpaceRoomPreset.slowedReverb => (9500.0 - normalizedDepth * 2500.0)
-          .clamp(7000.0, 9500.0),
-      LiveSpaceRoomPreset.nightcore => (16000.0 - normalizedDepth * 1500.0)
-          .clamp(14500.0, 16000.0),
+      LiveSpaceRoomPreset.slowedReverb =>
+        (9500.0 - normalizedDepth * 2500.0).clamp(7000.0, 9500.0),
+      LiveSpaceRoomPreset.nightcore =>
+        (16000.0 - normalizedDepth * 1500.0).clamp(14500.0, 16000.0),
       _ => 11500.0 - normalizedDepth * 2500.0,
     };
     final biquadWet = switch (room) {
@@ -354,9 +375,11 @@ double spatialVoiceTargetVolume({
     1.4,
   );
   final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
-  final distanceGain =
-      1.0 + (0.06 * coordinates.frontBack * depth) - (0.04 * coordinates.elevation);
-  return (baseVolume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
+  final distanceGain = 1.0 +
+      (0.06 * coordinates.frontBack * depth) -
+      (0.04 * coordinates.elevation);
+  return (baseVolume * warmthGain * headroomGain * distanceGain)
+      .clamp(0.0, 1.0);
 }
 
 SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {

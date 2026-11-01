@@ -118,6 +118,7 @@ class PulseAudioHandler extends BaseAudioHandler
             ? AudioProcessingState.idle
             : AudioProcessingState.ready,
         playing: isPlaying,
+        speed: _playerManager.playbackSpeed,
         updatePosition: _playerManager.position,
         updateTime: DateTime.now(),
         bufferedPosition: _playerManager.duration,

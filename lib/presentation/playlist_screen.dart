@@ -277,7 +277,8 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                 song.title,
                 song.artist,
                 song.album,
-              ].any((value) => normalizeVietnameseSearch(value).contains(query));
+              ].any(
+                  (value) => normalizeVietnameseSearch(value).contains(query));
             }).toList(growable: false);
             final allVisibleSelected = visibleSongs.isNotEmpty &&
                 visibleSongs.every((song) => selected.contains(song.id));

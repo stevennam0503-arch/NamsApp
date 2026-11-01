@@ -1256,6 +1256,36 @@ abstract class AppLocalizations {
   /// **'Không gian biểu diễn'**
   String get spaceLivePreset;
 
+  /// No description provided for @spaceLiveSpeed.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tốc độ & cao độ'**
+  String get spaceLiveSpeed;
+
+  /// No description provided for @spaceLiveSlowedReverb.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chậm + âm vang'**
+  String get spaceLiveSlowedReverb;
+
+  /// No description provided for @spaceLiveNightcore.
+  ///
+  /// In vi, this message translates to:
+  /// **'Nightcore'**
+  String get spaceLiveNightcore;
+
+  /// No description provided for @spaceLiveSlowedShort.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chậm'**
+  String get spaceLiveSlowedShort;
+
+  /// No description provided for @spaceLiveSpeedReset.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đặt lại 1.00x'**
+  String get spaceLiveSpeedReset;
+
   /// No description provided for @spaceWidth.
   ///
   /// In vi, this message translates to:

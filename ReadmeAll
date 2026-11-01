@@ -1669,7 +1669,6 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
     ),
   );
   final cachedSongs = options['cachedSongs']! as Map<Object?, Object?>;
-  final idSuffixRegex = RegExp(r'\s*\[[a-zA-Z0-9_-]{11}\]$');
   final List<Song> songList = [];
   final errors = <String>[];
   final candidatePaths = <String, String>{
@@ -1720,32 +1719,46 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
       stat.modified.millisecondsSinceEpoch,
       stat.size,
     ];
+    final filenameStem = p.basenameWithoutExtension(filePath);
+    final parsedArtistTitle = parseArtistTitleFromFilename(filenameStem);
     final previousStat = indexedFiles[filePath];
     final cached = cachedSongs[filePath];
+    final shouldSkipCached = cached != null &&
+        cached is Map &&
+        (cached['artist'] as String? ?? '') == 'Unknown artist' &&
+        parsedArtistTitle != null;
     if (previousStat != null &&
         previousStat[0] == statValues[0] &&
         previousStat[1] == statValues[1] &&
-        cached != null) {
+        cached != null &&
+        !shouldSkipCached) {
       songList.add(Song.fromMap((cached as Map).cast<String, Object?>()));
       continue;
     }
-    final filenameStem = p.basenameWithoutExtension(filePath);
-    final cleanTitle = filenameStem.replaceAll(idSuffixRegex, '').trim();
+    final cleanTitle = filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
     try {
       final metadata = readMetadata(entity, getImage: false);
       final duration = metadata.duration?.inMilliseconds ?? 0;
       if (duration < minimumDurationMs) continue;
+      final metadataTitle = metadata.title?.trim();
+      final metadataArtist = metadata.artist?.trim();
+      final resolvedArtist = metadataArtist != null && metadataArtist.isNotEmpty
+          ? metadataArtist
+          : ((metadataTitle == null || metadataTitle.isEmpty) &&
+                  parsedArtistTitle != null
+              ? parsedArtistTitle.artist
+              : 'Unknown artist');
+      final resolvedTitle = metadataTitle != null && metadataTitle.isNotEmpty
+          ? metadataTitle
+          : ((metadataArtist == null || metadataArtist.isEmpty) &&
+                  parsedArtistTitle != null
+              ? parsedArtistTitle.title
+              : (cleanTitle.isNotEmpty ? cleanTitle : filenameStem));
       songList.add(
         Song(
           id: 0,
-          title: metadata.title?.trim().isNotEmpty == true
-              ? metadata.title!.trim()
-              : cleanTitle.isNotEmpty
-                  ? cleanTitle
-                  : filenameStem,
-          artist: metadata.artist?.trim().isNotEmpty == true
-              ? metadata.artist!.trim()
-              : 'Unknown artist',
+          title: resolvedTitle,
+          artist: resolvedArtist,
           album: metadata.album?.trim().isNotEmpty == true
               ? metadata.album!.trim()
               : p.basename(p.dirname(filePath)),
@@ -1866,6 +1879,7 @@ class PlayerManager {
   double _spatialDepth = 1.0;
   double _liveSpaceWidth = 0.75;
   double _liveSpaceDepth = 0.55;
+  double _liveSpaceSpeed = 1.0;
   LiveSpaceRoomPreset _liveSpacePreset = LiveSpaceRoomPreset.liveHall;
   bool _completing = false;
   bool _crossfading = false;
@@ -2023,6 +2037,7 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
+      _engine.setRelativePlaySpeed(handle, 1.0);
     } else if (_liveSpaceEnabled) {
       _spatialAudioEngine.applyLiveSpaceVoice(
         handle,
@@ -2030,6 +2045,11 @@ class PlayerManager {
         volume: volume,
         force: true,
       );
+      final liveSpeed = (_liveSpacePreset == LiveSpaceRoomPreset.slowedReverb ||
+              _liveSpacePreset == LiveSpaceRoomPreset.nightcore)
+          ? _liveSpaceSpeed
+          : 1.0;
+      _engine.setRelativePlaySpeed(handle, liveSpeed);
     } else {
       _spatialAudioEngine.resetVoice(
         handle,
@@ -2460,11 +2480,17 @@ class PlayerManager {
         return;
       }
       final nextHandle = await _playSource(source, volume: 0);
+      final targetVolume = _spatialAudioEngine.targetVoiceVolume(
+        baseVolume: _volume,
+        phase: _spatialAudioEngine.phase,
+        depth: _spatialDepth,
+      );
       _crossfadeSource = source;
       _crossfadeHandle = nextHandle;
       _crossfadeFilterPlan = activeSpatialFilterPlan;
+      _engine.setVolume(nextHandle, 0);
       _engine.fadeVolume(previousHandle, 0, _crossfadeDuration);
-      _engine.fadeVolume(nextHandle, _volume, _crossfadeDuration);
+      _engine.fadeVolume(nextHandle, targetVolume, _crossfadeDuration);
       _crossfadeTimer = Timer(_crossfadeDuration, () {
         unawaited(_finishCrossfade(previousSong, nextSong, source, nextHandle));
       });
@@ -2639,6 +2665,7 @@ class PlayerManager {
     CarSeatPosition carSeatPosition = CarSeatPosition.center,
     double liveSpaceWidth = 0.75,
     double liveSpaceDepth = 0.55,
+    double liveSpaceSpeed = 1.0,
     LiveSpaceRoomPreset liveSpacePreset = LiveSpaceRoomPreset.liveHall,
   }) async {
     if (rotationSeconds < 1 || rotationSeconds > 120) {
@@ -2656,12 +2683,18 @@ class PlayerManager {
     if (!liveSpaceDepth.isFinite || liveSpaceDepth < 0 || liveSpaceDepth > 1) {
       throw ArgumentError.value(liveSpaceDepth, 'liveSpaceDepth');
     }
+    if (!liveSpaceSpeed.isFinite ||
+        liveSpaceSpeed < 0.75 ||
+        liveSpaceSpeed > 1.25) {
+      throw ArgumentError.value(liveSpaceSpeed, 'liveSpaceSpeed');
+    }
     _orbitRadius = radius;
     _outputProfile = outputProfile;
     _spatialPattern = pattern;
     _spatialDepth = depth.clamp(0.0, 1.0);
     _liveSpaceWidth = liveSpaceWidth;
     _liveSpaceDepth = liveSpaceDepth;
+    _liveSpaceSpeed = liveSpaceSpeed.clamp(0.75, 1.25);
     _liveSpacePreset = liveSpacePreset;
     _spatialAudioEngine.setWarmth(warmthDb);
     _spatialAudioEngine.setProfile(
@@ -3603,6 +3636,8 @@ class PlayerManager {
       _playCountAccumulated = Duration.zero;
       _accumulatePlayCount(_position);
       _playCountLastPosition = _position;
+      _publishPosition(force: true);
+      onPositionDiscontinuity?.call();
     }
     if (!crossedLoopBoundary && _position > countPreviousPosition) {
       _accumulatePlayCount(_position - countPreviousPosition);
@@ -5259,6 +5294,11 @@ class SongRepository {
     final depthValue = double.tryParse(
             values['spatial_depth'] ?? values['orbit_radius'] ?? '') ??
         1.0;
+    final liveSpaceSpeed = ((double.tryParse(values['live_space_speed'] ?? '') ??
+                1.0)
+            .clamp(0.75, 1.25) * 100)
+        .roundToDouble() /
+        100;
     return AppSettings(
       minimumDurationSeconds:
           int.tryParse(values['minimum_duration_seconds'] ?? '') ?? 30,
@@ -5283,6 +5323,7 @@ class SongRepository {
       liveSpaceWidth: double.tryParse(values['live_space_width'] ?? '') ?? 0.75,
       liveSpaceDepth: double.tryParse(values['live_space_depth'] ?? '') ?? 0.55,
       liveSpacePreset: liveSpacePreset,
+      liveSpaceSpeed: liveSpaceSpeed,
       warmth:
           double.tryParse(values['warmth'] ?? values['warmth_db'] ?? '') ?? 0,
       carSeatPosition: seat,
@@ -5312,6 +5353,7 @@ class SongRepository {
         'pan_width': settings.panWidth.toString(),
         'live_space_width': settings.liveSpaceWidth.toString(),
         'live_space_depth': settings.liveSpaceDepth.toString(),
+        'live_space_speed': settings.liveSpaceSpeed.toStringAsFixed(2),
         'live_space_preset': settings.liveSpacePreset.name,
         'warmth': settings.warmth.toString(),
         'warmth_db': settings.warmth.toString(),
@@ -5325,8 +5367,6 @@ class SongRepository {
 ## File: `lib/data/spatial_audio_engine.dart`
 
 ```dart
-import 'dart:math';
-
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import '../domain/spatial_audio.dart';
@@ -5357,6 +5397,25 @@ class SpatialAudioEngine {
   OutputProfile get profile => _profile;
   SpatialPattern get pattern => _pattern;
   double get phase => _phase.phase;
+
+  double targetVoiceVolume({
+    required double baseVolume,
+    required double phase,
+    required double depth,
+  }) =>
+      spatialVoiceTargetVolume(
+        baseVolume: baseVolume,
+        eightDEnabled: _enabled,
+        liveSpaceEnabled: _liveSpaceEnabled,
+        phase: phase,
+        depth: depth,
+        profile: _profile,
+        pattern: _pattern,
+        warmthDb: _warmthDb,
+        liveSpaceWidth: _liveSpaceWidth,
+        liveSpaceDepth: _liveSpaceDepth,
+        liveSpacePreset: _liveSpacePreset,
+      );
 
   void setWarmth(double warmthDb) {
     _warmthDb = warmthDb.clamp(-3.0, 3.0);
@@ -5561,16 +5620,19 @@ class SpatialAudioEngine {
     final roomSize =
         (preset.spatialDepth * 0.7 + 0.2 + 0.05 * coordinates.elevation)
             .clamp(0.0, 1.0);
-    final warmthGain = pow(10.0, ((_warmthDb + preset.warmthDb) / 20.0)).clamp(
-      0.7,
-      1.4,
+    final effectiveVolume = spatialVoiceTargetVolume(
+      baseVolume: volume,
+      eightDEnabled: true,
+      liveSpaceEnabled: false,
+      phase: phase,
+      depth: normalizedDepth,
+      profile: _profile,
+      pattern: _pattern,
+      warmthDb: _warmthDb,
+      liveSpaceWidth: _liveSpaceWidth,
+      liveSpaceDepth: _liveSpaceDepth,
+      liveSpacePreset: _liveSpacePreset,
     );
-    final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
-    final distanceGain = 1.0 +
-        (0.06 * coordinates.frontBack * normalizedDepth) -
-        (0.04 * coordinates.elevation);
-    final effectiveVolume =
-        (volume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
 
     final previous = _voiceDspStates[handle.id];
     final lowPassChanged =
@@ -5653,10 +5715,19 @@ class SpatialAudioEngine {
     // Keep wide stereo pan for stage without collapsing the field
     _soloud.setPanAbsolute(handle, 1.0, 1.0);
 
-    // Headroom compensation without 8D warmthDb or oppositeFloor interference
-    final headroomGain =
-        pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
-    final effectiveVolume = (volume * headroomGain).clamp(0.0, 1.0);
+    final effectiveVolume = spatialVoiceTargetVolume(
+      baseVolume: volume,
+      eightDEnabled: false,
+      liveSpaceEnabled: true,
+      phase: 0.0,
+      depth: _liveSpaceDepth,
+      profile: _profile,
+      pattern: _pattern,
+      warmthDb: _warmthDb,
+      liveSpaceWidth: _liveSpaceWidth,
+      liveSpaceDepth: _liveSpaceDepth,
+      liveSpacePreset: _liveSpacePreset,
+    );
 
     final previous = _voiceDspStates[handle.id];
     final liveTuningChanged = force ||
@@ -5953,6 +6024,7 @@ class AppSettings {
     this.liveSpaceWidth = 0.75,
     this.liveSpaceDepth = 0.55,
     this.liveSpacePreset = LiveSpaceRoomPreset.liveHall,
+    this.liveSpaceSpeed = 1.0,
     this.warmth = 0.0,
     this.carSeatPosition = CarSeatPosition.center,
     this.autoSuggestProfile = false,
@@ -5979,6 +6051,7 @@ class AppSettings {
   final double liveSpaceWidth;
   final double liveSpaceDepth;
   final LiveSpaceRoomPreset liveSpacePreset;
+  final double liveSpaceSpeed;
   final double warmth;
   final CarSeatPosition carSeatPosition;
   final bool autoSuggestProfile;
@@ -6004,6 +6077,7 @@ class AppSettings {
     double? liveSpaceWidth,
     double? liveSpaceDepth,
     LiveSpaceRoomPreset? liveSpacePreset,
+    double? liveSpaceSpeed,
     double? warmth,
     CarSeatPosition? carSeatPosition,
     bool? autoSuggestProfile,
@@ -6031,6 +6105,7 @@ class AppSettings {
         liveSpaceWidth: liveSpaceWidth ?? this.liveSpaceWidth,
         liveSpaceDepth: liveSpaceDepth ?? this.liveSpaceDepth,
         liveSpacePreset: liveSpacePreset ?? this.liveSpacePreset,
+        liveSpaceSpeed: liveSpaceSpeed ?? this.liveSpaceSpeed,
         warmth: warmth ?? this.warmth,
         carSeatPosition: carSeatPosition ?? this.carSeatPosition,
         autoSuggestProfile: autoSuggestProfile ?? this.autoSuggestProfile,
@@ -6552,6 +6627,109 @@ class SleepTimer {
 ```dart
 import 'dart:convert';
 
+final filenameIdSuffixRegex = RegExp(r'\s*\[[a-zA-Z0-9_-]{11}\]$');
+
+String normalizeVietnameseSearch(String input) {
+  final normalized = input
+      .toLowerCase()
+      .replaceAll('đ', 'd')
+      .replaceAll('à', 'a')
+      .replaceAll('á', 'a')
+      .replaceAll('ả', 'a')
+      .replaceAll('ã', 'a')
+      .replaceAll('ạ', 'a')
+      .replaceAll('â', 'a')
+      .replaceAll('ầ', 'a')
+      .replaceAll('ấ', 'a')
+      .replaceAll('ẩ', 'a')
+      .replaceAll('ẫ', 'a')
+      .replaceAll('ậ', 'a')
+      .replaceAll('ă', 'a')
+      .replaceAll('ằ', 'a')
+      .replaceAll('ắ', 'a')
+      .replaceAll('ẳ', 'a')
+      .replaceAll('ẵ', 'a')
+      .replaceAll('ặ', 'a')
+      .replaceAll('è', 'e')
+      .replaceAll('é', 'e')
+      .replaceAll('ẻ', 'e')
+      .replaceAll('ẽ', 'e')
+      .replaceAll('ẹ', 'e')
+      .replaceAll('ê', 'e')
+      .replaceAll('ề', 'e')
+      .replaceAll('ế', 'e')
+      .replaceAll('ể', 'e')
+      .replaceAll('ễ', 'e')
+      .replaceAll('ệ', 'e')
+      .replaceAll('ì', 'i')
+      .replaceAll('í', 'i')
+      .replaceAll('ỉ', 'i')
+      .replaceAll('ĩ', 'i')
+      .replaceAll('ị', 'i')
+      .replaceAll('ò', 'o')
+      .replaceAll('ó', 'o')
+      .replaceAll('ỏ', 'o')
+      .replaceAll('õ', 'o')
+      .replaceAll('ọ', 'o')
+      .replaceAll('ô', 'o')
+      .replaceAll('ồ', 'o')
+      .replaceAll('ố', 'o')
+      .replaceAll('ổ', 'o')
+      .replaceAll('ỗ', 'o')
+      .replaceAll('ộ', 'o')
+      .replaceAll('ơ', 'o')
+      .replaceAll('ờ', 'o')
+      .replaceAll('ớ', 'o')
+      .replaceAll('ở', 'o')
+      .replaceAll('ỡ', 'o')
+      .replaceAll('ợ', 'o')
+      .replaceAll('ù', 'u')
+      .replaceAll('ú', 'u')
+      .replaceAll('ủ', 'u')
+      .replaceAll('ũ', 'u')
+      .replaceAll('ụ', 'u')
+      .replaceAll('ư', 'u')
+      .replaceAll('ừ', 'u')
+      .replaceAll('ứ', 'u')
+      .replaceAll('ử', 'u')
+      .replaceAll('ữ', 'u')
+      .replaceAll('ự', 'u')
+      .replaceAll('ỳ', 'y')
+      .replaceAll('ý', 'y')
+      .replaceAll('ỷ', 'y')
+      .replaceAll('ỹ', 'y')
+      .replaceAll('ỵ', 'y')
+      .replaceAll('đ', 'd')
+      .replaceAll(RegExp(r'[\u0300-\u036f]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return normalized;
+}
+
+({String artist, String title})? parseArtistTitleFromFilename(
+  String filenameStem,
+) {
+  final cleaned = filenameStem.replaceAll(filenameIdSuffixRegex, '').trim();
+  if (cleaned.isEmpty) return null;
+
+  final candidates = <({String separator, int index})>[];
+  for (final separator in [' - ', ' – ', ' — ']) {
+    final index = cleaned.indexOf(separator);
+    if (index >= 0) {
+      candidates.add((separator: separator, index: index));
+    }
+  }
+  if (candidates.isEmpty) return null;
+
+  candidates.sort((a, b) => a.index.compareTo(b.index));
+  final match = candidates.first;
+  final before = cleaned.substring(0, match.index).trim();
+  final after = cleaned.substring(match.index + match.separator.length).trim();
+  if (before.isEmpty || after.isEmpty) return null;
+  if (RegExp(r'^\d+$').hasMatch(before)) return null;
+  return (artist: before, title: after);
+}
+
 class Song {
   const Song({
     required this.id,
@@ -6661,7 +6839,14 @@ enum OutputProfile { auto, headphones, car, speaker, tws }
 
 enum CarSeatPosition { center, driver, passenger }
 
-enum LiveSpaceRoomPreset { smallClub, liveHall, openStage, underwater }
+enum LiveSpaceRoomPreset {
+  smallClub,
+  liveHall,
+  openStage,
+  slowedReverb,
+  nightcore,
+  underwater,
+}
 
 // Keep the dry filter chain attached so spatial-mode toggles only change
 // parameters. Set false to reduce idle DSP work at the cost of voice swaps.
@@ -6826,6 +7011,8 @@ class LiveSpaceAcoustics {
                   LiveSpaceRoomPreset.smallClub => -0.08,
                   LiveSpaceRoomPreset.liveHall => 0.0,
                   LiveSpaceRoomPreset.openStage => 0.08,
+                  LiveSpaceRoomPreset.slowedReverb => 0.10,
+                  LiveSpaceRoomPreset.nightcore => 0.0,
                   LiveSpaceRoomPreset.underwater => 0.0,
                 })
             .clamp(0.5, 1.2),
@@ -6836,12 +7023,16 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.smallClub => 0.58,
       LiveSpaceRoomPreset.liveHall => 0.76,
       LiveSpaceRoomPreset.openStage => 0.88,
+      LiveSpaceRoomPreset.slowedReverb => 0.92,
+      LiveSpaceRoomPreset.nightcore => 0.40,
       LiveSpaceRoomPreset.underwater => 0.35,
     };
     final roomWetScale = switch (room) {
       LiveSpaceRoomPreset.smallClub => 0.85,
       LiveSpaceRoomPreset.liveHall => 1.0,
       LiveSpaceRoomPreset.openStage => 1.12,
+      LiveSpaceRoomPreset.slowedReverb => 1.30,
+      LiveSpaceRoomPreset.nightcore => 0.55,
       LiveSpaceRoomPreset.underwater => 1.0,
     };
     final profileWet = isTws
@@ -6862,11 +7053,25 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.smallClub => isTws ? 0.38 : 0.32,
       LiveSpaceRoomPreset.liveHall => isTws ? 0.28 : 0.22,
       LiveSpaceRoomPreset.openStage => isTws ? 0.20 : 0.16,
+      LiveSpaceRoomPreset.slowedReverb => isTws ? 0.46 : 0.40,
+      LiveSpaceRoomPreset.nightcore => isTws ? 0.14 : 0.10,
       LiveSpaceRoomPreset.underwater => 0.9,
     };
     final stereoWidth = (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0);
-    final biquadFrequencyHz = 11500.0 - normalizedDepth * 2500.0;
-    final biquadWet = (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40);
+    final biquadFrequencyHz = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb => (9500.0 - normalizedDepth * 2500.0)
+          .clamp(7000.0, 9500.0),
+      LiveSpaceRoomPreset.nightcore => (16000.0 - normalizedDepth * 1500.0)
+          .clamp(14500.0, 16000.0),
+      _ => 11500.0 - normalizedDepth * 2500.0,
+    };
+    final biquadWet = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb =>
+        (0.30 + normalizedDepth * 0.20).clamp(0.30, 0.50),
+      LiveSpaceRoomPreset.nightcore =>
+        (0.12 + normalizedDepth * 0.08).clamp(0.12, 0.20),
+      _ => (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40),
+    };
     const echoWet = 0.08;
     final eqBands = isCar
         ? const [0.90, 0.94, 0.98, 1.0, 1.02, 1.05, 1.10, 1.15]
@@ -6897,6 +7102,8 @@ class LiveSpaceAcoustics {
                 LiveSpaceRoomPreset.smallClub => -0.08,
                 LiveSpaceRoomPreset.liveHall => 0.0,
                 LiveSpaceRoomPreset.openStage => 0.08,
+                LiveSpaceRoomPreset.slowedReverb => 0.10,
+                LiveSpaceRoomPreset.nightcore => 0.0,
                 LiveSpaceRoomPreset.underwater => 0.0,
               })
           .clamp(0.5, 1.2),
@@ -6943,6 +7150,46 @@ class SpatialCoordinates {
   final double frontBack;
   final double elevation;
   final double rearness;
+}
+
+double spatialVoiceTargetVolume({
+  required double baseVolume,
+  required bool eightDEnabled,
+  required bool liveSpaceEnabled,
+  required double phase,
+  required double depth,
+  required OutputProfile profile,
+  required SpatialPattern pattern,
+  required double warmthDb,
+  required double liveSpaceWidth,
+  required double liveSpaceDepth,
+  required LiveSpaceRoomPreset liveSpacePreset,
+}) {
+  if (!eightDEnabled && !liveSpaceEnabled) {
+    return baseVolume.clamp(0.0, 1.0);
+  }
+  if (liveSpaceEnabled) {
+    final acoustics = LiveSpaceAcoustics.forProfile(
+      profile,
+      room: liveSpacePreset,
+      width: liveSpaceWidth,
+      depth: liveSpaceDepth,
+    );
+    final headroomGain =
+        pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
+    return (baseVolume * headroomGain).clamp(0.0, 1.0);
+  }
+
+  final preset = SpatialPresetCatalog.forProfile(profile, pattern: pattern);
+  final coordinates = spatialCoordinatesFor(pattern, phase);
+  final warmthGain = pow(10.0, ((warmthDb + preset.warmthDb) / 20.0)).clamp(
+    0.7,
+    1.4,
+  );
+  final headroomGain = pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0);
+  final distanceGain =
+      1.0 + (0.06 * coordinates.frontBack * depth) - (0.04 * coordinates.elevation);
+  return (baseVolume * warmthGain * headroomGain * distanceGain).clamp(0.0, 1.0);
 }
 
 SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {
@@ -12944,6 +13191,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   Set<String> _moodFilter = {};
   Set<String> _moodFilterView = const {};
   List<Song>? _visibleSongsCache;
+  final Map<int, String> _normalizedSongSearchCache = {};
   double _totalLeastPlayedWeight = 0;
   late final SleepTimer _sleepTimer;
   Timer? _stateSaveTimer;
@@ -12997,6 +13245,16 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     return notice;
   }
 
+  String _normalizedSongSearchText(Song song) {
+    final cached = _normalizedSongSearchCache[song.id];
+    if (cached != null) return cached;
+    final value = normalizeVietnameseSearch(
+      '${song.title} ${song.artist} ${song.album} ${song.moodTags.join(' ')}',
+    );
+    _normalizedSongSearchCache[song.id] = value;
+    return value;
+  }
+
   List<Song> get visibleSongs {
     final cached = _visibleSongsCache;
     if (cached != null) return cached;
@@ -13018,16 +13276,13 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         ..sort((a, b) => a.artist.compareTo(b.artist)),
       LibraryTab.all => _songs,
     };
-    final query = _searchQuery.trim().toLowerCase();
+    final query = normalizeVietnameseSearch(_searchQuery);
     if (query.isNotEmpty) {
       result = result
-          .where(
-            (song) =>
-                song.title.toLowerCase().contains(query) ||
-                song.artist.toLowerCase().contains(query) ||
-                song.album.toLowerCase().contains(query) ||
-                song.moodTags.any((tag) => tag.toLowerCase().contains(query)),
-          )
+          .where((song) {
+            final normalizedText = _normalizedSongSearchText(song);
+            return normalizedText.contains(query);
+          })
           .toList(growable: false);
     }
     _visibleSongsCache = List.unmodifiable(result);
@@ -13052,6 +13307,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         carSeatPosition: _settings.carSeatPosition,
         liveSpaceWidth: _settings.liveSpaceWidth,
         liveSpaceDepth: _settings.liveSpaceDepth,
+        liveSpaceSpeed: _settings.liveSpaceSpeed,
         liveSpacePreset: _settings.liveSpacePreset,
       );
       await _playerManager.setSpatialMode(
@@ -13125,6 +13381,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         carSeatPosition: _settings.carSeatPosition,
         liveSpaceWidth: _settings.liveSpaceWidth,
         liveSpaceDepth: _settings.liveSpaceDepth,
+        liveSpaceSpeed: _settings.liveSpaceSpeed,
         liveSpacePreset: _settings.liveSpacePreset,
       );
       await _playerManager.setCrossfadeDuration(
@@ -13218,6 +13475,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         !normalized.liveSpaceDepth.isFinite ||
         normalized.liveSpaceDepth < 0 ||
         normalized.liveSpaceDepth > 1 ||
+        !normalized.liveSpaceSpeed.isFinite ||
+        normalized.liveSpaceSpeed < 0.75 ||
+        normalized.liveSpaceSpeed > 1.25 ||
         normalized.crossfadeSeconds < 0 ||
         normalized.crossfadeSeconds > 12) {
       throw ArgumentError('Audio settings are outside supported limits.');
@@ -13235,6 +13495,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       carSeatPosition: normalized.carSeatPosition,
       liveSpaceWidth: normalized.liveSpaceWidth,
       liveSpaceDepth: normalized.liveSpaceDepth,
+      liveSpaceSpeed: normalized.liveSpaceSpeed,
       liveSpacePreset: normalized.liveSpacePreset,
     );
     await _playerManager.setSpatialMode(
@@ -13666,6 +13927,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   void _invalidateVisibleSongs() {
     _visibleSongsCache = null;
+    _normalizedSongSearchCache.clear();
   }
 }
 ```
@@ -14530,6 +14792,8 @@ String _liveSpacePresetLabel(
       LiveSpaceRoomPreset.smallClub => l10n.spaceLiveSmallClub,
       LiveSpaceRoomPreset.liveHall => l10n.spaceLiveHall,
       LiveSpaceRoomPreset.openStage => l10n.spaceLiveOpenStage,
+      LiveSpaceRoomPreset.slowedReverb => 'Slowed + Reverb',
+      LiveSpaceRoomPreset.nightcore => 'Nightcore',
       LiveSpaceRoomPreset.underwater => l10n.spaceLiveUnderwater,
     };
 
@@ -15909,12 +16173,14 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
         context: context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, setDialogState) {
-            final query = searchController.text.trim().toLowerCase();
+            final query = normalizeVietnameseSearch(searchController.text);
             final visibleSongs = controller.songs.where((song) {
-              return query.isEmpty ||
-                  song.title.toLowerCase().contains(query) ||
-                  song.artist.toLowerCase().contains(query) ||
-                  song.album.toLowerCase().contains(query);
+              if (query.isEmpty) return true;
+              return [
+                song.title,
+                song.artist,
+                song.album,
+              ].any((value) => normalizeVietnameseSearch(value).contains(query));
             }).toList(growable: false);
             final allVisibleSelected = visibleSongs.isNotEmpty &&
                 visibleSongs.every((song) => selected.contains(song.id));
@@ -16967,12 +17233,14 @@ Future<void> _bulkEditSongs(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final query = searchController.text.trim().toLowerCase();
+          final query = normalizeVietnameseSearch(searchController.text);
           final visibleSongs = controller.songs.where((song) {
-            return query.isEmpty ||
-                song.title.toLowerCase().contains(query) ||
-                song.artist.toLowerCase().contains(query) ||
-                song.album.toLowerCase().contains(query);
+            if (query.isEmpty) return true;
+            return [
+              song.title,
+              song.artist,
+              song.album,
+            ].any((value) => normalizeVietnameseSearch(value).contains(query));
           }).toList(growable: false);
           final allVisibleSelected = visibleSongs.isNotEmpty &&
               visibleSongs.every((song) => selectedSongIds.contains(song.id));
@@ -20059,6 +20327,7 @@ import 'dart:math';
 
 import 'package:eight_d_pulse_player/core/app_constants.dart';
 import 'package:eight_d_pulse_player/domain/app_settings.dart';
+import 'package:eight_d_pulse_player/domain/song.dart';
 import 'package:eight_d_pulse_player/domain/spatial_audio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -20550,6 +20819,142 @@ void main() {
           closeTo(-20.0 * log(2.0 + deep.reverbWet) / ln10, 1e-9),
         );
       }
+    });
+  });
+
+  group('spatialVoiceTargetVolume', () {
+    test('matches 8D gain math and clamps to the playback range', () {
+      final preset = SpatialPresetCatalog.forProfile(
+        OutputProfile.headphones,
+        pattern: SpatialPattern.orbit,
+      );
+      final expected = (1.0 *
+              pow(10.0, ((0.0 + preset.warmthDb) / 20.0)).clamp(0.7, 1.4) *
+              pow(10.0, (preset.headroomDb / 20.0)).clamp(0.1, 1.0) *
+              (1.0 +
+                  0.06 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).frontBack * 0.5 -
+                  0.04 * spatialCoordinatesFor(SpatialPattern.orbit, 0.0).elevation))
+          .clamp(0.0, 1.0);
+
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 1.0,
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.5,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        closeTo(expected, 1e-9),
+      );
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 3.0,
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.0,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        1.0,
+      );
+    });
+
+    test('uses live space headroom for SPACE mode and clamps safely', () {
+      final acoustics = LiveSpaceAcoustics.forProfile(
+        OutputProfile.headphones,
+        room: LiveSpaceRoomPreset.liveHall,
+        width: 0.75,
+        depth: 0.55,
+      );
+      final expectedHeadroom =
+          pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);
+
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 0.8,
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          phase: 0.0,
+          depth: 0.5,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        closeTo((0.8 * expectedHeadroom).clamp(0.0, 1.0), 1e-9),
+      );
+    });
+
+    test('keeps the default path at base volume when both modes are off', () {
+      expect(
+        spatialVoiceTargetVolume(
+          baseVolume: 0.4,
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          phase: 0.0,
+          depth: 0.0,
+          profile: OutputProfile.headphones,
+          pattern: SpatialPattern.orbit,
+          warmthDb: 0.0,
+          liveSpaceWidth: 0.75,
+          liveSpaceDepth: 0.55,
+          liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+        ),
+        0.4,
+      );
+    });
+  });
+
+  group('filename parsing and normalization', () {
+    test('parses artist-title pairs from filenames and ignores numeric prefixes', () {
+      expect(parseArtistTitleFromFilename('Artist - Song Title'), isNotNull);
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.artist, 'Artist');
+      expect(parseArtistTitleFromFilename('Artist - Song Title')!.title, 'Song Title');
+
+      expect(parseArtistTitleFromFilename('Artist – Song Title'), isNotNull);
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.artist, 'Artist');
+      expect(parseArtistTitleFromFilename('Artist – Song Title')!.title, 'Song Title');
+
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]'),
+        isNotNull,
+      );
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.artist,
+        'Artist',
+      );
+      expect(
+        parseArtistTitleFromFilename('Artist — Song Title [abcdefghijk]')!.title,
+        'Song Title',
+      );
+
+      expect(parseArtistTitleFromFilename('01 - Song Title'), isNull);
+      expect(parseArtistTitleFromFilename('Only Title'), isNull);
+      expect(parseArtistTitleFromFilename('Artist - '), isNull);
+    });
+
+    test('normalizes Vietnamese text for search while preserving tag matches', () {
+      expect(normalizeVietnameseSearch('Sơn Tùng M-TP'), 'son tung m-tp');
+      expect(normalizeVietnameseSearch('Buồn'), 'buon');
+      expect(normalizeVietnameseSearch('Đường về nhà'), 'duong ve nha');
+      expect(
+        normalizeVietnameseSearch('S\u0301o n\u0300'),
+        'so n',
+      );
+      expect(normalizeVietnameseSearch('  Buồn   '), 'buon');
     });
   });
 }

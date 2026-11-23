@@ -764,6 +764,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get spacePatternWildBreeze => 'Hyper 3D';
 
   @override
+  String get spacePatternFsz => 'fsz';
+
+  @override
   String get spaceLiveSmallClub => 'Small club';
 
   @override

@@ -682,4 +682,158 @@ class SpatialAudioProcessorTest {
             underFeet380 > overhead380 * 1.5,
         )
     }
+
+    @Test
+    fun fszDirectorIntelligentlyOrchestratesAllScenesWithAntiRapAndDropGuardrails() {
+        val dt = 256.0 / 48000.0
+        val director = FszMusicDirector()
+
+        fun feedBlocks(
+            seconds: Double,
+            mid: Float,
+            side: Float,
+            sub: Float,
+            vocal: Float,
+            high: Float,
+        ) {
+            val steps = (seconds / dt).toInt()
+            for (i in 0 until steps) {
+                director.analyzeBlock(mid, side, sub, vocal, high, dt)
+            }
+        }
+
+        // 1. Warm-up guard (first 3.0s stays calmly in CORE_6D to learn baseline).
+        feedBlocks(2.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
+        assertEquals("Warm-up must stay grounded in CORE_6D", FszScene.CORE_6D, director.activeScene)
+        feedBlocks(3.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
+
+        // 2. Quiet instrumental breakdown -> triggers VOID_PULL (far-horizon orbit).
+        feedBlocks(2.8, mid = 0.07f, side = 0.06f, sub = 0.01f, vocal = 0.01f, high = 0.015f)
+        assertEquals("Quiet breakdown must trigger VOID_PULL", FszScene.VOID_PULL, director.activeScene)
+        assertTrue("VOID_PULL weight must rise substantially (wVoid=${director.wVoid})", director.wVoid > 0.55)
+
+        // 3. Sudden Drop surge while inside VOID_PULL -> emergency release straight back to CORE_6D!
+        feedBlocks(0.4, mid = 0.36f, side = 0.24f, sub = 0.24f, vocal = 0.08f, high = 0.12f)
+        assertEquals("Drop surge must immediately cancel VOID_PULL to CORE_6D", FszScene.CORE_6D, director.activeScene)
+        assertTrue("Drop punch envelope must activate", director.dropPunchEnv > 0.4)
+
+        // 3b. Soft intimate vocal verse -> triggers WHISPER_RUSH (NOT VOID_PULL!).
+        director.reset()
+        feedBlocks(5.5, mid = 0.22f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
+        feedBlocks(2.8, mid = 0.15f, side = 0.03f, sub = 0.02f, vocal = 0.11f, high = 0.02f)
+        assertEquals(
+            "Soft intimate centered vocal must trigger WHISPER_RUSH instead of VOID_PULL",
+            FszScene.WHISPER_RUSH,
+            director.activeScene,
+        )
+
+        // 4. Anti-Rap Veto: sustained rapid-fire vocal bursts (6 syllables/sec) MUST NEVER trigger DUAL_REAR_GHOST!
+        director.reset()
+        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.05f, high = 0.05f)
+        val rapSteps = (4.0 / dt).toInt()
+        for (i in 0 until rapSteps) {
+            val t = i * dt
+            val syllableOn = (t % 0.16) < 0.035 // ~6.25 rapid staccato syllables/sec
+            val voc = if (syllableOn) 0.26f else 0.015f
+            director.analyzeBlock(
+                rawMidRms = 0.22f,
+                rawSideRms = 0.05f,
+                rawSubRms = 0.07f,
+                rawVocalRms = voc,
+                rawHighRms = 0.06f,
+                dtSeconds = dt,
+            )
+            assertTrue(
+                "Fast-flow rap (rate=${director.vocalOnsetRateHz}, sustain=${director.vocalSustain}) must NEVER trigger DUAL_REAR_GHOST",
+                director.activeScene != FszScene.DUAL_REAR_GHOST,
+            )
+        }
+
+        // 5. Sustained emotional soaring vocal -> triggers DUAL_REAR_GHOST cleanly!
+        director.reset()
+        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
+        feedBlocks(2.5, mid = 0.24f, side = 0.04f, sub = 0.03f, vocal = 0.19f, high = 0.03f)
+        assertEquals(
+            "Sustained centered lyrical vocal must trigger DUAL_REAR_GHOST",
+            FszScene.DUAL_REAR_GHOST,
+            director.activeScene,
+        )
+
+        // 6. Rising rhythmic Build-up -> triggers MIRAGE_SPIN with accelerated speed multiplier!
+        director.reset()
+        feedBlocks(5.5, mid = 0.16f, side = 0.12f, sub = 0.04f, vocal = 0.03f, high = 0.02f)
+        val buildSteps = (3.5 / dt).toInt()
+        var hitMirage = false
+        for (i in 0 until buildSteps) {
+            val t = i * dt
+            val prog = (t / 3.5).toFloat()
+            val snareOn = (t % 0.20) < 0.03 // 5 Hz driving snare/hi-hat build-up
+            val hi = (0.04f + 0.12f * prog) * (if (snareOn) 2.2f else 0.55f)
+            val sub = if ((t % 0.40) < 0.04) 0.14f else 0.03f
+            val mid = 0.17f + 0.12f * prog
+            director.analyzeBlock(
+                rawMidRms = mid,
+                rawSideRms = 0.13f,
+                rawSubRms = sub,
+                rawVocalRms = 0.03f,
+                rawHighRms = hi,
+                dtSeconds = dt,
+            )
+            if (director.activeScene == FszScene.MIRAGE_SPIN) {
+                hitMirage = true
+            }
+        }
+        assertTrue("Rising rhythmic build-up must trigger MIRAGE_SPIN", hitMirage)
+        assertTrue("MIRAGE_SPIN must accelerate speed multiplier above 1.25x", director.speedMultiplier > 1.25)
+
+        // 7. End-to-end SpatialAudioProcessor audio processing in FSZ mode (bounded, finite, stereo active).
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.TWS,
+                spatialPattern = SpatialPatternKind.FSZ,
+                orbitSpeedSeconds = 7,
+                spatialDepth = 0.38,
+                panWidth = 1.0,
+            ),
+        )
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        // Stream 10 seconds of rich sustained vocal audio -> must trigger DUAL_REAR_GHOST and produce clean bounded output!
+        var maxSample = 0f
+        var sawDualGhost = false
+        val chunkFrames = 4800 // 0.1s per chunk
+        for (chunk in 0 until 100) {
+            val buf = ByteBuffer.allocateDirect(chunkFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            val isWarmup = chunk < 45
+            for (f in 0 until chunkFrames) {
+                val t = (chunk * chunkFrames + f) / 48000.0
+                if (isWarmup) {
+                    val bass = (sin(2.0 * PI * 90.0 * t) * 0.22).toFloat()
+                    val wideGtr = (sin(2.0 * PI * 600.0 * t) * 0.18).toFloat()
+                    buf.putFloat(bass + wideGtr)
+                    buf.putFloat(bass - wideGtr)
+                } else {
+                    // Clean sustained 900 Hz center vocal note at balanced chorus loudness.
+                    val voc = (sin(2.0 * PI * 900.0 * t) * 0.30).toFloat()
+                    buf.putFloat(voc)
+                    buf.putFloat(voc)
+                }
+            }
+            buf.flip()
+            processor.queueInput(buf)
+            val out = readFloatStereo(processor.output)
+            for (s in out) {
+                assertTrue("FSZ output sample must stay finite", s.isFinite())
+                val a = abs(s)
+                if (a > maxSample) maxSample = a
+            }
+            if (processor.fszDirector.activeScene == FszScene.DUAL_REAR_GHOST) {
+                sawDualGhost = true
+            }
+        }
+        assertTrue("End-to-end FSZ processor must stay safely soft-limited (max=$maxSample)", maxSample <= 1.0f && maxSample > 0.05f)
+        assertTrue("End-to-end FSZ audio stream must autonomously enter DUAL_REAR_GHOST on sustained vocal", sawDualGhost)
+    }
 }

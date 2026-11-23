@@ -1200,6 +1200,7 @@ String _spatialPatternLabel(AppLocalizations l10n, SpatialPattern pattern) =>
       SpatialPattern.sway => l10n.spacePatternSway,
       SpatialPattern.studioStage => l10n.spacePatternStudioStage,
       SpatialPattern.wildBreeze => l10n.spacePatternWildBreeze,
+      SpatialPattern.fsz => l10n.spacePatternFsz,
     };
 
 String _liveSpacePresetLabel(
@@ -1894,9 +1895,13 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                   children: [
                     for (final pattern in SpatialPattern.values)
                       ChoiceChip(
-                        avatar: pattern == SpatialPattern.wildBreeze
-                            ? const Icon(Icons.auto_awesome_rounded, size: 16)
-                            : null,
+                        avatar: switch (pattern) {
+                          SpatialPattern.wildBreeze =>
+                            const Icon(Icons.auto_awesome_rounded, size: 16),
+                          SpatialPattern.fsz =>
+                            const Icon(Icons.graphic_eq_rounded, size: 16),
+                          _ => null,
+                        },
                         label: Text(_spatialPatternLabel(l10n, pattern)),
                         selected: _settings.spatialPattern == pattern,
                         selectedColor: accent.withValues(alpha: 0.22),
@@ -1923,11 +1928,15 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                   label: l10n.spaceWidth,
                   value: _settings.panWidth,
                   min: _settings.outputProfile == OutputProfile.tws &&
-                          _settings.spatialPattern != SpatialPattern.wildBreeze
+                          _settings.spatialPattern !=
+                              SpatialPattern.wildBreeze &&
+                          _settings.spatialPattern != SpatialPattern.fsz
                       ? 0.15
                       : 0,
                   max: _settings.outputProfile == OutputProfile.tws &&
-                          _settings.spatialPattern != SpatialPattern.wildBreeze
+                          _settings.spatialPattern !=
+                              SpatialPattern.wildBreeze &&
+                          _settings.spatialPattern != SpatialPattern.fsz
                       ? 0.88
                       : 1,
                   divisions: 100,

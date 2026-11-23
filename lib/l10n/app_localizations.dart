@@ -1436,6 +1436,12 @@ abstract class AppLocalizations {
   /// **'Đổi gió'**
   String get spacePatternWildBreeze;
 
+  /// No description provided for @spacePatternFsz.
+  ///
+  /// In vi, this message translates to:
+  /// **'fsz'**
+  String get spacePatternFsz;
+
   /// No description provided for @spaceLiveSmallClub.
   ///
   /// In vi, this message translates to:

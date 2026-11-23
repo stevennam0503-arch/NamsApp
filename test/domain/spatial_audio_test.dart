@@ -189,7 +189,8 @@ void main() {
           OutputProfile.tws,
           pattern: pattern,
         );
-        if (pattern == SpatialPattern.wildBreeze) {
+        if (pattern == SpatialPattern.wildBreeze ||
+            pattern == SpatialPattern.fsz) {
           expect(preset.panWidth, 1.0);
           expect(preset.oppositeFloor, lessThanOrEqualTo(0.10));
           expect(preset.reverbWet, greaterThan(0.15));

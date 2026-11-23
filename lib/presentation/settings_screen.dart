@@ -471,6 +471,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       SpatialPattern.sway => l10n.spacePatternSway,
       SpatialPattern.studioStage => l10n.spacePatternStudioStage,
       SpatialPattern.wildBreeze => l10n.spacePatternWildBreeze,
+      SpatialPattern.fsz => l10n.spacePatternFsz,
     };
   }
 

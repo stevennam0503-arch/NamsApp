@@ -43,7 +43,8 @@ enum class SpatialPatternKind {
     DOME,
     FIGURE_EIGHT,
     SWAY,
-    STUDIO_STAGE;
+    STUDIO_STAGE,
+    WILD_BREEZE;
 
     companion object {
         fun fromWireName(raw: String?): SpatialPatternKind = when (raw) {
@@ -51,6 +52,7 @@ enum class SpatialPatternKind {
             "figureEight" -> FIGURE_EIGHT
             "sway" -> SWAY
             "studioStage" -> STUDIO_STAGE
+            "wildBreeze" -> WILD_BREEZE
             else -> ORBIT
         }
     }
@@ -169,20 +171,13 @@ data class SpatialConfigSnapshot(
 }
 
 /**
- * Zero-allocation Media3 [BaseAudioProcessor] implementing NamsApp's studio-grade
- * True Binaural 8D engine (Bass-Anchor 120 Hz crossover, Mid/Side stage projection,
- * Woodworth ITD fractional delay, asymmetric per-ear skull shadow, Blauert pinna
- * elevation/front-back EQ, 4-tap directional Early Reflections) and Live Space
- * acoustic rooms (Biquad low-pass + Jezar's Freeverb).
- *
- * Design guarantees:
- * - Zero heap allocations in [queueInput].
- * - Lock-free config updates via [@Volatile] [SpatialConfigSnapshot].
- * - Hot sample loop runs in native C++17 `-O3 -ffast-math` on Android with an
- *   equivalent pure-Kotlin fallback for Windows JVM unit tests.
- * - Bit-exact bulk ByteBuffer pass-through when OFF (~0% DSP CPU) while keeping
- *   the AudioTrack open so OFF <-> 8D <-> SPACE toggles execute in 0ms with a
- *   click-free 20ms parameter crossfade (and 300ms sweep for Underwater).
+ * Zero-allocation Media3 [BaseAudioProcessor] implementing:
+ * - Standard Studio True Binaural 8D (5 smooth patterns for long listening),
+ * - "Đổi gió" (`WILD_BREEZE`) Full-Topping 3-Band Hyper-Binaural 3D (chest-anchored
+ *   sub-bass, living 3D helix vocal/body with whisper-close ILD/ITD/skull-shadow &
+ *   proximity surge, independent counter-orbiting >4.2 kHz Air halo, 8-tap cinema ER,
+ *   and dynamic hall-swell velvet Freeverb),
+ * - Live Space 6 acoustic rooms (Biquad low-pass + Jezar's Freeverb).
  */
 @OptIn(UnstableApi::class)
 class SpatialAudioProcessor : BaseAudioProcessor() {
@@ -196,6 +191,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         private const val HALF_PI = PI * 0.5
         private const val INV_SQRT2 = 0.70710678f
         private val ASIN_088 = asin(0.88)
+        private val ASIN_095 = asin(0.95)
 
         // Jezar's Freeverb constants (calibrated at 44100 Hz, matching SoLoud FreeverbFilter).
         private const val NUM_COMBS = 8
@@ -211,13 +207,12 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         private val COMB_TUNINGS_44K = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617)
         private val ALLPASS_TUNINGS_44K = intArrayOf(556, 441, 341, 225)
 
-        // Binaural ITD & Early Reflection ring-buffer sizes (power of two).
         private const val ITD_BUF_SIZE = 128
         private const val ITD_MASK = ITD_BUF_SIZE - 1
         private const val ER_BUF_SIZE = 4096
         private const val ER_MASK = ER_BUF_SIZE - 1
-        private val ER_MS_L = doubleArrayOf(7.3, 13.7, 21.1, 29.3)
-        private val ER_MS_R = doubleArrayOf(8.9, 15.1, 23.3, 31.7)
+        private val ER_MS_L = doubleArrayOf(7.3, 13.7, 21.1, 29.3, 6.1, 11.3, 33.7, 43.9)
+        private val ER_MS_R = doubleArrayOf(8.9, 15.1, 23.3, 31.7, 7.1, 12.7, 35.3, 46.1)
     }
 
     @Volatile
@@ -245,48 +240,42 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private val apIdxL = IntArray(NUM_ALLPASS)
     private val apIdxR = IntArray(NUM_ALLPASS)
 
-    // Binaural 8D fallback state (Kotlin JVM tests).
+    // Binaural & Hyper-3D fallback state (Kotlin JVM tests).
     private var bassLpL: Float = 0f
     private var bassLpR: Float = 0f
     private var bassAlpha: Float = 0.01559f
+    private var hyperBassAlpha: Float = 0.01430f
+    private var airLpL: Float = 0f
+    private var airLpR: Float = 0f
+    private var airAlpha: Float = 0.4229f
     private val itdBufL = FloatArray(ITD_BUF_SIZE)
     private val itdBufR = FloatArray(ITD_BUF_SIZE)
     private var itdWriteIdx: Int = 0
+    private val airItdBufL = FloatArray(ITD_BUF_SIZE)
+    private val airItdBufR = FloatArray(ITD_BUF_SIZE)
+    private var airItdWriteIdx: Int = 0
     private val erBufL = FloatArray(ER_BUF_SIZE)
     private val erBufR = FloatArray(ER_BUF_SIZE)
     private var erWriteIdx: Int = 0
     private var erLpL: Float = 0f
     private var erLpR: Float = 0f
     private var erAirAlpha: Float = 0.57f
-    private val erTapL = intArrayOf(350, 658, 1013, 1406)
-    private val erTapR = intArrayOf(427, 725, 1118, 1522)
+    private val erTapL = intArrayOf(350, 658, 1013, 1406, 293, 542, 1618, 2107)
+    private val erTapR = intArrayOf(427, 725, 1118, 1522, 341, 610, 1694, 2213)
 
-    // Per-ear Biquad Direct Form II Transposed state (Head-Shadow / Live Space LPF).
-    private var b0L: Float = 1f
-    private var b1L: Float = 0f
-    private var b2L: Float = 0f
-    private var a1L: Float = 0f
-    private var a2L: Float = 0f
-    private var b0R: Float = 1f
-    private var b1R: Float = 0f
-    private var b2R: Float = 0f
-    private var a1R: Float = 0f
-    private var a2R: Float = 0f
-    private var z1L: Float = 0f
-    private var z2L: Float = 0f
-    private var z1R: Float = 0f
-    private var z2R: Float = 0f
+    // Per-ear Biquad Direct Form II Transposed state.
+    private var b0L: Float = 1f; private var b1L: Float = 0f; private var b2L: Float = 0f
+    private var a1L: Float = 0f; private var a2L: Float = 0f
+    private var b0R: Float = 1f; private var b1R: Float = 0f; private var b2R: Float = 0f
+    private var a1R: Float = 0f; private var a2R: Float = 0f
+    private var z1L: Float = 0f; private var z2L: Float = 0f
+    private var z1R: Float = 0f; private var z2R: Float = 0f
 
     // Blauert Pinna Peaking EQ Biquad state.
-    private var pb0: Float = 1f
-    private var pb1: Float = 0f
-    private var pb2: Float = 0f
-    private var pa1: Float = 0f
-    private var pa2: Float = 0f
-    private var pz1L: Float = 0f
-    private var pz2L: Float = 0f
-    private var pz1R: Float = 0f
-    private var pz2R: Float = 0f
+    private var pb0: Float = 1f; private var pb1: Float = 0f; private var pb2: Float = 0f
+    private var pa1: Float = 0f; private var pa2: Float = 0f
+    private var pz1L: Float = 0f; private var pz2L: Float = 0f
+    private var pz1R: Float = 0f; private var pz2R: Float = 0f
 
     // Continuous sample-domain 8D phase and smoothed runtime DSP state.
     private var phaseRad: Double = 0.0
@@ -294,6 +283,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var curPanL: Float = 1f
     private var curPanR: Float = 1f
     private var curVoiceGain: Float = 1f
+    private var curBassGain: Float = 1f
     private var curBiquadWetL: Float = 0f
     private var curBiquadWetR: Float = 0f
     private var curReverbWet: Float = 0f
@@ -304,15 +294,19 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var curDamp: Float = 0.5f
     private var curWidth: Float = 1.0f
 
-    // Smoothed Binaural 8D runtime parameters.
+    // Smoothed Binaural & Hyper-3D runtime parameters.
     private var curSideScale: Float = 1.0f
     private var curItdL: Float = 0f
     private var curItdR: Float = 0f
     private var curErWet: Float = 0f
+    private var curAirPanL: Float = INV_SQRT2
+    private var curAirPanR: Float = INV_SQRT2
+    private var curAirItdL: Float = 0f
+    private var curAirItdR: Float = 0f
     private var curPinnaFreqLogHz: Double = ln(3200.0)
     private var curPinnaQ: Double = 1.2
     private var curPinnaGainDb: Double = 0.0
-    private var lastBinauralMode: Boolean = false
+    private var lastDspMode: Int = NativeSpatialDsp.MODE_LIVE_SPACE
 
     private var prevActive: Boolean = false
     private var prevUnderwater: Boolean = false
@@ -323,6 +317,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var tgtPanL: Float = 1f
     private var tgtPanR: Float = 1f
     private var tgtVoiceGain: Float = 1f
+    private var tgtBassGain: Float = 1f
     private var tgtBiquadWetL: Float = 0f
     private var tgtBiquadWetR: Float = 0f
     private var tgtReverbWet: Float = 0f
@@ -336,6 +331,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var tgtItdL: Float = 0f
     private var tgtItdR: Float = 0f
     private var tgtErWet: Float = 0f
+    private var tgtAirPanL: Float = INV_SQRT2
+    private var tgtAirPanR: Float = INV_SQRT2
+    private var tgtAirItdL: Float = 0f
+    private var tgtAirItdR: Float = 0f
     private var tgtPinnaFreqHz: Double = 3200.0
     private var tgtPinnaQ: Double = 1.2
     private var tgtPinnaGainDb: Double = 0.0
@@ -372,8 +371,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
 
         bassAlpha = (1.0 - exp(-TWO_PI * 120.0 / sampleRate.toDouble())).toFloat()
+        hyperBassAlpha = (1.0 - exp(-TWO_PI * 110.0 / sampleRate.toDouble())).toFloat()
+        airAlpha = (1.0 - exp(-TWO_PI * 4200.0 / sampleRate.toDouble())).toFloat()
         erAirAlpha = (1.0 - exp(-TWO_PI * 6500.0 / sampleRate.toDouble())).toFloat()
-        for (i in 0 until 4) {
+        for (i in 0 until 8) {
             erTapL[i] = (ER_MS_L[i] * 0.001 * sampleRate).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
             erTapR[i] = (ER_MS_R[i] * 0.001 * sampleRate).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
         }
@@ -414,8 +415,16 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         spatialBlend = 0f
         prevActive = false
         prevUnderwater = false
-        lastBinauralMode = false
+        lastDspMode = NativeSpatialDsp.MODE_LIVE_SPACE
         underwaterGlideRemainingFrames = 0
+    }
+
+    private fun resolveDspMode(cfg: SpatialConfigSnapshot): Int = when {
+        cfg.liveSpaceEnabled -> NativeSpatialDsp.MODE_LIVE_SPACE
+        cfg.eightDEnabled && cfg.spatialPattern == SpatialPatternKind.WILD_BREEZE ->
+            NativeSpatialDsp.MODE_HYPER_3D
+        cfg.eightDEnabled -> NativeSpatialDsp.MODE_BINAURAL_8D
+        else -> NativeSpatialDsp.MODE_LIVE_SPACE
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -440,7 +449,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             spatialBlend = 0f
             prevActive = false
             prevUnderwater = false
-            lastBinauralMode = false
+            lastDspMode = NativeSpatialDsp.MODE_LIVE_SPACE
             underwaterGlideRemainingFrames = 0
             if (!dspStateCleared) {
                 clearDspDelayLines()
@@ -456,7 +465,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 out.flip()
                 return
             }
-            // Mono input -> stereo pass-through copy.
             val out = replaceOutputBuffer(totalFrames * 2 * bytesPerSample)
             if (isFloatPcm) {
                 var i = 0
@@ -483,23 +491,17 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         dspStateCleared = false
 
         val nowUnderwater = cfg.liveSpaceEnabled && cfg.liveSpacePreset == SpatialLiveRoomPreset.UNDERWATER
-        val runBinaural = if (targetActive) {
-            cfg.eightDEnabled && !cfg.liveSpaceEnabled
-        } else {
-            lastBinauralMode
-        }
+        val dspMode = if (targetActive) resolveDspMode(cfg) else lastDspMode
         if (targetActive) {
-            lastBinauralMode = runBinaural
+            lastDspMode = dspMode
         }
 
         if (targetActive && !prevActive) {
-            // Entering active DSP from OFF: snap internal filter/pan targets immediately
-            // so the 20ms master blend fades directly into the target timbre (except
-            // Underwater, which sweeps smoothly from 16 kHz down over 300ms).
             evaluateTargets(cfg)
             curPanL = tgtPanL
             curPanR = tgtPanR
             curVoiceGain = tgtVoiceGain
+            curBassGain = tgtBassGain
             curReverbWet = tgtReverbWet
             curRoomSize = tgtRoomSize
             curDamp = tgtDamp
@@ -509,6 +511,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             curItdL = tgtItdL
             curItdR = tgtItdR
             curErWet = tgtErWet
+            curAirPanL = tgtAirPanL
+            curAirPanR = tgtAirPanR
+            curAirItdL = tgtAirItdL
+            curAirItdR = tgtAirItdR
             curPinnaFreqLogHz = ln(clampCutoffHz(tgtPinnaFreqHz))
             curPinnaQ = tgtPinnaQ
             curPinnaGainDb = tgtPinnaGainDb
@@ -555,14 +561,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 evaluateTargets(cfg)
             }
 
-            // Advance 8D phase accurately by sample count (compensated for playbackSpeed so
-            // wall-clock orbit period remains equal to orbitSpeedSeconds).
             if (cfg.eightDEnabled && !cfg.liveSpaceEnabled) {
                 val safeSpeed = cfg.playbackSpeed.coerceIn(0.5, 1.25)
                 val period = max(1.0, effRotationSeconds)
                 val deltaPhase = (TWO_PI * blockFrames.toDouble()) / (sampleRate.toDouble() * period * safeSpeed)
-                phaseRad = (phaseRad + deltaPhase) % TWO_PI
-                if (phaseRad < 0.0) phaseRad += TWO_PI
+                // Keep 4*pi cycle so half-speed breathing (sin(p * 0.5)) & 1.5x air helix are 100% seamless!
+                val wrapPeriod = 4.0 * PI
+                phaseRad = (phaseRad + deltaPhase) % wrapPeriod
+                if (phaseRad < 0.0) phaseRad += wrapPeriod
             }
 
             val targetBlend = if (targetActive) 1f else 0f
@@ -584,6 +590,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val startPanL = curPanL
             val startPanR = curPanR
             val startGain = curVoiceGain
+            val startBassGain = curBassGain
             val startBqWetL = curBiquadWetL
             val startBqWetR = curBiquadWetR
             val startRvWet = curReverbWet
@@ -591,10 +598,15 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val startItdL = curItdL
             val startItdR = curItdR
             val startErWet = curErWet
+            val startAirPanL = curAirPanL
+            val startAirPanR = curAirPanR
+            val startAirItdL = curAirItdL
+            val startAirItdR = curAirItdR
 
             val endPanL = if (targetActive) curPanL + (tgtPanL - curPanL) * fastAlpha else curPanL
             val endPanR = if (targetActive) curPanR + (tgtPanR - curPanR) * fastAlpha else curPanR
             val endGain = if (targetActive) curVoiceGain + (tgtVoiceGain - curVoiceGain) * fastAlpha else curVoiceGain
+            val endBassGain = if (targetActive) curBassGain + (tgtBassGain - curBassGain) * fastAlpha else curBassGain
             val rawEndBqWetL = if (targetActive) curBiquadWetL + (tgtBiquadWetL - curBiquadWetL) * biquadAlpha.toFloat() else curBiquadWetL
             val rawEndBqWetR = if (targetActive) curBiquadWetR + (tgtBiquadWetR - curBiquadWetR) * biquadAlpha.toFloat() else curBiquadWetR
             val rawEndRvWet = if (targetActive) curReverbWet + (tgtReverbWet - curReverbWet) * fastAlpha else curReverbWet
@@ -606,6 +618,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val endItdR = if (targetActive) curItdR + (tgtItdR - curItdR) * fastAlpha else curItdR
             val rawEndErWet = if (targetActive) curErWet + (tgtErWet - curErWet) * fastAlpha else curErWet
             val endErWet = if (targetActive && tgtErWet == 0f && rawEndErWet < 1e-4f) 0f else rawEndErWet
+            val endAirPanL = if (targetActive) curAirPanL + (tgtAirPanL - curAirPanL) * fastAlpha else curAirPanL
+            val endAirPanR = if (targetActive) curAirPanR + (tgtAirPanR - curAirPanR) * fastAlpha else curAirPanR
+            val endAirItdL = if (targetActive) curAirItdL + (tgtAirItdL - curAirItdL) * fastAlpha else curAirItdL
+            val endAirItdR = if (targetActive) curAirItdR + (tgtAirItdR - curAirItdR) * fastAlpha else curAirItdR
 
             if (targetActive) {
                 val targetLogHzL = ln(clampCutoffHz(tgtCutoffHzL))
@@ -616,7 +632,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 curRoomSize += (tgtRoomSize - curRoomSize) * fastAlpha
                 curDamp += (tgtDamp - curDamp) * fastAlpha
                 curWidth += (tgtWidth - curWidth) * fastAlpha
-                if (runBinaural) {
+                if (dspMode >= NativeSpatialDsp.MODE_BINAURAL_8D) {
                     curPinnaFreqLogHz += (ln(clampCutoffHz(tgtPinnaFreqHz)) - curPinnaFreqLogHz) * fastAlpha
                     curPinnaQ += (tgtPinnaQ - curPinnaQ) * fastAlpha
                     curPinnaGainDb += (tgtPinnaGainDb - curPinnaGainDb) * fastAlpha
@@ -624,7 +640,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             }
 
             updateBiquadCoefficientsL(exp(curCutoffLogHzL), curResonance)
-            if (runBinaural) {
+            if (dspMode >= NativeSpatialDsp.MODE_BINAURAL_8D) {
                 updateBiquadCoefficientsR(exp(curCutoffLogHzR), curResonance)
                 updatePinnaCoefficients(exp(curPinnaFreqLogHz), curPinnaQ, curPinnaGainDb)
             } else {
@@ -635,6 +651,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val panLStep = (endPanL - startPanL) / blockFrames
             val panRStep = (endPanR - startPanR) / blockFrames
             val gainStep = (endGain - startGain) / blockFrames
+            val bassGainStep = (endBassGain - startBassGain) / blockFrames
             val bqWetLStep = (endBqWetL - startBqWetL) / blockFrames
             val bqWetRStep = (endBqWetR - startBqWetR) / blockFrames
             val rvWetStep = (endRvWet - startRvWet) / blockFrames
@@ -642,6 +659,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val itdLStep = (endItdL - startItdL) / blockFrames
             val itdRStep = (endItdR - startItdR) / blockFrames
             val erWetStep = (endErWet - startErWet) / blockFrames
+            val airPanLStep = (endAirPanL - startAirPanL) / blockFrames
+            val airPanRStep = (endAirPanR - startAirPanR) / blockFrames
+            val airItdLStep = (endAirItdL - startAirItdL) / blockFrames
+            val airItdRStep = (endAirItdR - startAirItdR) / blockFrames
 
             if (useCpp) {
                 val inPos = inputBuffer.position()
@@ -655,47 +676,27 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                     frames = blockFrames,
                     isFloatPcm = isFloatPcm,
                     isMono = inputChannels == 1,
-                    runBinaural = runBinaural,
-                    b0L = b0L,
-                    b1L = b1L,
-                    b2L = b2L,
-                    a1L = a1L,
-                    a2L = a2L,
-                    b0R = b0R,
-                    b1R = b1R,
-                    b2R = b2R,
-                    a1R = a1R,
-                    a2R = a2R,
-                    pb0 = pb0,
-                    pb1 = pb1,
-                    pb2 = pb2,
-                    pa1 = pa1,
-                    pa2 = pa2,
-                    startBlend = startBlend,
-                    blendStep = blendStep,
-                    startPanL = startPanL,
-                    panLStep = panLStep,
-                    startPanR = startPanR,
-                    panRStep = panRStep,
-                    startGain = startGain,
-                    gainStep = gainStep,
-                    startBqWetL = startBqWetL,
-                    bqWetLStep = bqWetLStep,
-                    startBqWetR = startBqWetR,
-                    bqWetRStep = bqWetRStep,
-                    startRvWet = startRvWet,
-                    rvWetStep = rvWetStep,
-                    startSideScale = startSideScale,
-                    sideScaleStep = sideScaleStep,
-                    startItdL = startItdL,
-                    itdLStep = itdLStep,
-                    startItdR = startItdR,
-                    itdRStep = itdRStep,
-                    startErWet = startErWet,
-                    erWetStep = erWetStep,
-                    roomSize = curRoomSize,
-                    damp = curDamp,
-                    width = curWidth,
+                    dspMode = dspMode,
+                    b0L = b0L, b1L = b1L, b2L = b2L, a1L = a1L, a2L = a2L,
+                    b0R = b0R, b1R = b1R, b2R = b2R, a1R = a1R, a2R = a2R,
+                    pb0 = pb0, pb1 = pb1, pb2 = pb2, pa1 = pa1, pa2 = pa2,
+                    startBlend = startBlend, blendStep = blendStep,
+                    startPanL = startPanL, panLStep = panLStep,
+                    startPanR = startPanR, panRStep = panRStep,
+                    startGain = startGain, gainStep = gainStep,
+                    startBassGain = startBassGain, bassGainStep = bassGainStep,
+                    startBqWetL = startBqWetL, bqWetLStep = bqWetLStep,
+                    startBqWetR = startBqWetR, bqWetRStep = bqWetRStep,
+                    startRvWet = startRvWet, rvWetStep = rvWetStep,
+                    startSideScale = startSideScale, sideScaleStep = sideScaleStep,
+                    startItdL = startItdL, itdLStep = itdLStep,
+                    startItdR = startItdR, itdRStep = itdRStep,
+                    startErWet = startErWet, erWetStep = erWetStep,
+                    startAirPanL = startAirPanL, airPanLStep = airPanLStep,
+                    startAirPanR = startAirPanR, airPanRStep = airPanRStep,
+                    startAirItdL = startAirItdL, airItdLStep = airItdLStep,
+                    startAirItdR = startAirItdR, airItdRStep = airItdRStep,
+                    roomSize = curRoomSize, damp = curDamp, width = curWidth,
                 )
                 inputBuffer.position(inPos + blockFrames * frameBytesIn)
                 out.position(outPos + blockFrames * frameBytesOut)
@@ -704,6 +705,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 curPanL = endPanL
                 curPanR = endPanR
                 curVoiceGain = endGain
+                curBassGain = endBassGain
                 curBiquadWetL = endBqWetL
                 curBiquadWetR = endBqWetR
                 curReverbWet = endRvWet
@@ -711,6 +713,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 curItdL = endItdL
                 curItdR = endItdR
                 curErWet = endErWet
+                curAirPanL = endAirPanL
+                curAirPanR = endAirPanR
+                curAirItdL = endAirItdL
+                curAirItdR = endAirItdR
                 framesProcessed += blockFrames
                 continue
             }
@@ -726,6 +732,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             var pL = startPanL
             var pR = startPanR
             var gain = startGain
+            var bassGain = startBassGain
             var bqWetL = startBqWetL
             var bqWetR = startBqWetR
             var rvWet = startRvWet
@@ -733,6 +740,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             var itdL = startItdL
             var itdR = startItdR
             var erWet = startErWet
+            var airPL = startAirPanL
+            var airPR = startAirPanR
+            var airItdL = startAirItdL
+            var airItdR = startAirItdR
 
             val lb0L = b0L; val lb1L = b1L; val lb2L = b2L; val la1L = a1L; val la2L = a2L
             val lb0R = b0R; val lb1R = b1R; val lb2R = b2R; val la1R = a1R; val la2R = a2R
@@ -740,13 +751,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             var lz1L = z1L; var lz2L = z2L; var lz1R = z1R; var lz2R = z2R
             var lpz1L = pz1L; var lpz2L = pz2L; var lpz1R = pz1R; var lpz2R = pz2R
             var lbassLpL = bassLpL; var lbassLpR = bassLpR
-            val lbassAlpha = bassAlpha
+            val lbassAlpha = if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) hyperBassAlpha else bassAlpha
+            var lairLpL = airLpL; var lairLpR = airLpR
+            val lairAlpha = airAlpha
             var lerLpL = erLpL; var lerLpR = erLpR
             val lerAirAlpha = erAirAlpha
             var lItdW = itdWriteIdx
+            var lAirItdW = airItdWriteIdx
             var lErW = erWriteIdx
             val erL0 = erTapL[0]; val erL1 = erTapL[1]; val erL2 = erTapL[2]; val erL3 = erTapL[3]
+            val erL4 = erTapL[4]; val erL5 = erTapL[5]; val erL6 = erTapL[6]; val erL7 = erTapL[7]
             val erR0 = erTapR[0]; val erR1 = erTapR[1]; val erR2 = erTapR[2]; val erR3 = erTapR[3]
+            val erR4 = erTapR[4]; val erR5 = erTapR[5]; val erR6 = erTapR[6]; val erR7 = erTapR[7]
 
             val cBufL = combBufL; val cBufR = combBufR
             val cIdxL = combIdxL; val cIdxR = combIdxR
@@ -773,7 +789,102 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 val revFeedL: Float
                 val revFeedR: Float
 
-                if (runBinaural) {
+                if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) {
+                    lbassLpL += lbassAlpha * (inL - lbassLpL)
+                    lbassLpR += lbassAlpha * (inR - lbassLpR)
+                    val aboveBassL = inL - lbassLpL
+                    val aboveBassR = inR - lbassLpR
+
+                    lairLpL += lairAlpha * (aboveBassL - lairLpL)
+                    lairLpR += lairAlpha * (aboveBassR - lairLpR)
+                    val bodyL = lairLpL
+                    val bodyR = lairLpR
+                    val airL = aboveBassL - lairLpL
+                    val airR = aboveBassR - lairLpR
+
+                    val bassCenter = 0.5f * (lbassLpL + lbassLpR)
+                    val anchBassL = (lbassLpL + (bassCenter - lbassLpL) * 0.88f) * INV_SQRT2 * bassGain * 1.15f
+                    val anchBassR = (lbassLpR + (bassCenter - lbassLpR) * 0.88f) * INV_SQRT2 * bassGain * 1.15f
+
+                    val midB = 0.5f * (bodyL + bodyR)
+                    val sideB = 0.5f * (bodyL - bodyR) * sideScale
+                    val panBodyL = (midB + sideB) * pL * gain
+                    val panBodyR = (midB - sideB) * pR * gain
+
+                    itdBufL[lItdW] = panBodyL
+                    itdBufR[lItdW] = panBodyR
+                    val delBodyL = readFractionalDelay(itdBufL, lItdW, itdL)
+                    val delBodyR = readFractionalDelay(itdBufR, lItdW, itdR)
+                    lItdW = (lItdW + 1) and ITD_MASK
+
+                    val yL = lb0L * delBodyL + lz1L
+                    lz1L = lb1L * delBodyL - la1L * yL + lz2L
+                    lz2L = lb2L * delBodyL - la2L * yL
+
+                    val yR = lb0R * delBodyR + lz1R
+                    lz1R = lb1R * delBodyR - la1R * yR + lz2R
+                    lz2R = lb2R * delBodyR - la2R * yR
+
+                    val shBodyL = delBodyL + (yL - delBodyL) * bqWetL
+                    val shBodyR = delBodyR + (yR - delBodyR) * bqWetR
+
+                    val midA = 0.5f * (airL + airR)
+                    val sideA = 0.5f * (airL - airR) * 1.25f
+                    val panAirL = (midA + sideA) * airPL * bassGain * 1.20f
+                    val panAirR = (midA - sideA) * airPR * bassGain * 1.20f
+
+                    airItdBufL[lAirItdW] = panAirL
+                    airItdBufR[lAirItdW] = panAirR
+                    val delAirL = readFractionalDelay(airItdBufL, lAirItdW, airItdL)
+                    val delAirR = readFractionalDelay(airItdBufR, lAirItdW, airItdR)
+                    lAirItdW = (lAirItdW + 1) and ITD_MASK
+
+                    val upperL = shBodyL + delAirL
+                    val upperR = shBodyR + delAirR
+
+                    val pinL = lpb0 * upperL + lpz1L
+                    lpz1L = lpb1 * upperL - lpa1 * pinL + lpz2L
+                    lpz2L = lpb2 * upperL - lpa2 * pinL
+
+                    val pinR = lpb0 * upperR + lpz1R
+                    lpz1R = lpb1 * upperR - lpa1 * pinR + lpz2R
+                    lpz2R = lpb2 * upperR - lpa2 * pinR
+
+                    erBufL[lErW] = pinL
+                    erBufR[lErW] = pinR
+                    var erOutL = 0f
+                    var erOutR = 0f
+                    if (erWet > 1e-4f) {
+                        val rawErL =
+                            erBufL[(lErW - erL4) and ER_MASK] * 0.34f +
+                                erBufL[(lErW - erL0) and ER_MASK] * -0.30f +
+                                erBufR[(lErW - erL5) and ER_MASK] * 0.27f +
+                                erBufR[(lErW - erL1) and ER_MASK] * -0.24f +
+                                erBufL[(lErW - erL2) and ER_MASK] * 0.21f +
+                                erBufR[(lErW - erL3) and ER_MASK] * -0.18f +
+                                erBufL[(lErW - erL6) and ER_MASK] * 0.15f +
+                                erBufR[(lErW - erL7) and ER_MASK] * -0.12f
+                        val rawErR =
+                            erBufR[(lErW - erR4) and ER_MASK] * 0.34f +
+                                erBufR[(lErW - erR0) and ER_MASK] * -0.30f +
+                                erBufL[(lErW - erR5) and ER_MASK] * 0.27f +
+                                erBufL[(lErW - erR1) and ER_MASK] * -0.24f +
+                                erBufR[(lErW - erR2) and ER_MASK] * 0.21f +
+                                erBufL[(lErW - erR3) and ER_MASK] * -0.18f +
+                                erBufR[(lErW - erR6) and ER_MASK] * 0.15f +
+                                erBufL[(lErW - erR7) and ER_MASK] * -0.12f
+                        lerLpL += lerAirAlpha * (rawErL - lerLpL)
+                        lerLpR += lerAirAlpha * (rawErR - lerLpR)
+                        erOutL = lerLpL * erWet
+                        erOutR = lerLpR * erWet
+                    }
+                    lErW = (lErW + 1) and ER_MASK
+
+                    directL = pinL + anchBassL + erOutL
+                    directR = pinR + anchBassR + erOutR
+                    revFeedL = pinL
+                    revFeedR = pinR
+                } else if (dspMode == NativeSpatialDsp.MODE_BINAURAL_8D) {
                     lbassLpL += lbassAlpha * (inL - lbassLpL)
                     lbassLpR += lbassAlpha * (inR - lbassLpR)
                     val highL = inL - lbassLpL
@@ -941,11 +1052,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 bqWetL += bqWetLStep
                 bqWetR += bqWetRStep
                 rvWet += rvWetStep
-                if (runBinaural) {
+                if (dspMode >= NativeSpatialDsp.MODE_BINAURAL_8D) {
                     sideScale += sideScaleStep
                     itdL += itdLStep
                     itdR += itdRStep
                     erWet += erWetStep
+                }
+                if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) {
+                    bassGain += bassGainStep
+                    airPL += airPanLStep
+                    airPR += airPanRStep
+                    airItdL += airItdLStep
+                    airItdR += airItdRStep
                 }
                 f++
             }
@@ -954,7 +1072,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             z2L = flushDenormal(lz2L)
             z1R = flushDenormal(lz1R)
             z2R = flushDenormal(lz2R)
-            if (runBinaural) {
+            if (dspMode >= NativeSpatialDsp.MODE_BINAURAL_8D) {
                 bassLpL = flushDenormal(lbassLpL)
                 bassLpR = flushDenormal(lbassLpR)
                 pz1L = flushDenormal(lpz1L)
@@ -965,6 +1083,11 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 erLpR = flushDenormal(lerLpR)
                 itdWriteIdx = lItdW
                 erWriteIdx = lErW
+            }
+            if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) {
+                airLpL = flushDenormal(lairLpL)
+                airLpR = flushDenormal(lairLpR)
+                airItdWriteIdx = lAirItdW
             }
             if (runFreeverb) {
                 var c = 0
@@ -979,6 +1102,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             curPanL = endPanL
             curPanR = endPanR
             curVoiceGain = endGain
+            curBassGain = endBassGain
             curBiquadWetL = endBqWetL
             curBiquadWetR = endBqWetR
             curReverbWet = endRvWet
@@ -986,6 +1110,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             curItdL = endItdL
             curItdR = endItdR
             curErWet = endErWet
+            curAirPanL = endAirPanL
+            curAirPanR = endAirPanR
+            curAirItdL = endAirItdL
+            curAirItdR = endAirItdR
 
             framesProcessed += blockFrames
         }
@@ -1032,11 +1160,15 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         z1L = 0f; z2L = 0f; z1R = 0f; z2R = 0f
         pz1L = 0f; pz2L = 0f; pz1R = 0f; pz2R = 0f
         bassLpL = 0f; bassLpR = 0f
+        airLpL = 0f; airLpR = 0f
         erLpL = 0f; erLpR = 0f
         itdWriteIdx = 0
+        airItdWriteIdx = 0
         erWriteIdx = 0
         itdBufL.fill(0f)
         itdBufR.fill(0f)
+        airItdBufL.fill(0f)
+        airItdBufR.fill(0f)
         erBufL.fill(0f)
         erBufR.fill(0f)
         for (i in combBufL.indices) {
@@ -1059,20 +1191,19 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val active = cfg.isSpatialActive
         prevActive = active
         prevUnderwater = cfg.liveSpaceEnabled && cfg.liveSpacePreset == SpatialLiveRoomPreset.UNDERWATER
-        lastBinauralMode = cfg.eightDEnabled && !cfg.liveSpaceEnabled
+        lastDspMode = if (active) resolveDspMode(cfg) else NativeSpatialDsp.MODE_LIVE_SPACE
         underwaterGlideRemainingFrames = 0
         if (!active) {
             spatialBlend = 0f
-            curPanL = 1f
-            curPanR = 1f
-            curVoiceGain = 1f
-            curBiquadWetL = 0f
-            curBiquadWetR = 0f
+            curPanL = 1f; curPanR = 1f
+            curVoiceGain = 1f; curBassGain = 1f
+            curBiquadWetL = 0f; curBiquadWetR = 0f
             curReverbWet = 0f
             curSideScale = 1f
-            curItdL = 0f
-            curItdR = 0f
+            curItdL = 0f; curItdR = 0f
             curErWet = 0f
+            curAirPanL = INV_SQRT2; curAirPanR = INV_SQRT2
+            curAirItdL = 0f; curAirItdR = 0f
             curCutoffLogHzL = ln(clampCutoffHz(16000.0))
             curCutoffLogHzR = ln(clampCutoffHz(16000.0))
             curResonance = 0.707
@@ -1086,11 +1217,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         evaluateTargets(cfg)
         spatialBlend = 1f
-        curPanL = tgtPanL
-        curPanR = tgtPanR
-        curVoiceGain = tgtVoiceGain
-        curBiquadWetL = tgtBiquadWetL
-        curBiquadWetR = tgtBiquadWetR
+        curPanL = tgtPanL; curPanR = tgtPanR
+        curVoiceGain = tgtVoiceGain; curBassGain = tgtBassGain
+        curBiquadWetL = tgtBiquadWetL; curBiquadWetR = tgtBiquadWetR
         curReverbWet = tgtReverbWet
         curCutoffLogHzL = ln(clampCutoffHz(tgtCutoffHzL))
         curCutoffLogHzR = ln(clampCutoffHz(tgtCutoffHzR))
@@ -1099,9 +1228,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         curDamp = tgtDamp
         curWidth = tgtWidth
         curSideScale = tgtSideScale
-        curItdL = tgtItdL
-        curItdR = tgtItdR
+        curItdL = tgtItdL; curItdR = tgtItdR
         curErWet = tgtErWet
+        curAirPanL = tgtAirPanL; curAirPanR = tgtAirPanR
+        curAirItdL = tgtAirItdL; curAirItdR = tgtAirItdR
         curPinnaFreqLogHz = ln(clampCutoffHz(tgtPinnaFreqHz))
         curPinnaQ = tgtPinnaQ
         curPinnaGainDb = tgtPinnaGainDb
@@ -1114,8 +1244,205 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         if (cfg.liveSpaceEnabled) {
             evaluateLiveSpaceTargets(cfg)
         } else if (cfg.eightDEnabled) {
-            evaluateEightDTargets(cfg)
+            if (cfg.spatialPattern == SpatialPatternKind.WILD_BREEZE) {
+                evaluateWildBreezeTargets(cfg)
+            } else {
+                evaluateEightDTargets(cfg)
+            }
         }
+    }
+
+    /**
+     * "Đổi gió" (WILD_BREEZE) — Full-Topping 3-Band Hyper-Binaural 3D Engine.
+     * Unleashes whisper-close ILD/ITD, 3-band counter-orbiting Air Halo, extreme
+     * skull occlusion, Blauert dual-range pinna cues, proximity breathing, 8-tap
+     * cinema Early Reflections, and dynamic hall-swell velvet Freeverb (unlocked on TWS).
+     */
+    private fun evaluateWildBreezeTargets(cfg: SpatialConfigSnapshot) {
+        val profile = cfg.outputProfile
+        val isTws = profile == SpatialOutputProfile.TWS
+        val isSpeakerOrCar = profile == SpatialOutputProfile.CAR || profile == SpatialOutputProfile.SPEAKER
+        val depth = cfg.spatialDepth.coerceIn(0.0, 1.0)
+        val radiusFactor = cfg.orbitRadius.coerceIn(0.5, 2.0)
+
+        // Slightly brisker, living helical period.
+        effRotationSeconds = max(1.0, cfg.orbitSpeedSeconds.toDouble() * 0.92)
+
+        val p = phaseRad
+        // Deep side-dwell helix: lingers dramatically right beside each earlobe!
+        val xBody = (asin(0.95 * sin(p)) / ASIN_095).coerceIn(-1.0, 1.0)
+        val frontBackRaw = cos(p) * (0.85 + 0.15 * sin(p * 0.5))
+        val frontBack = frontBackRaw.coerceIn(-1.0, 1.0)
+        val rearness = ((1.0 - frontBackRaw) * 0.5).coerceIn(0.0, 1.0)
+        val centerArch = (1.0 - xBody * xBody).coerceIn(0.0, 1.0)
+        // Spirals overhead into a towering dome crest on alternating passes.
+        val elevation = (0.20 + 0.80 * (0.5 + 0.5 * sin(p * 1.5)) * (0.4 + 0.6 * centerArch))
+            .coerceIn(0.0, 1.0)
+
+        // 1. Extreme Whisper-Close Constant-Power ILD (unleashed even on TWS!).
+        val bias = if (profile == SpatialOutputProfile.CAR) {
+            when (cfg.carSeatPosition) {
+                SpatialCarSeat.CENTER -> 0.0
+                SpatialCarSeat.DRIVER -> -0.22
+                SpatialCarSeat.PASSENGER -> 0.22
+            }
+        } else {
+            0.0
+        }
+        val effPanWidth = (0.35 + 0.65 * cfg.panWidth).coerceIn(0.35, 1.0)
+        val normalizedPan = (bias + effPanWidth * xBody).coerceIn(-1.0, 1.0)
+        val absAz = abs(normalizedPan)
+        val oppositeFloor = when {
+            profile == SpatialOutputProfile.CAR -> 0.20
+            profile == SpatialOutputProfile.SPEAKER -> 0.14
+            isTws -> 0.08
+            else -> 0.055
+        }
+        val (panLeft, panRight) = constantPowerPair(normalizedPan, oppositeFloor)
+
+        // 2. Wide M/S Stage Bloom in Front/Overhead (1.42x wider than shoulders) ->
+        //    Smooth angular rotation at Hard Side (0.50x so guitars rotate, never vanish!).
+        val frontBloom = (1.0 - absAz) * (1.0 - 0.5 * rearness)
+        val sideScale = (0.50 + 0.92 * frontBloom * (0.5 + 0.5 * depth)).coerceIn(0.48, 1.44)
+
+        // 3. Near-Field Extreme Woodworth ITD (0.82ms Headphones / 0.72ms TWS; 0ms Speaker/Car).
+        val maxItdSec = when {
+            isSpeakerOrCar -> 0.0
+            isTws -> 0.00072
+            else -> 0.00082
+        }
+        val azRad = absAz * HALF_PI
+        val woodworthNorm = (azRad + sin(azRad)) / (HALF_PI + 1.0)
+        val itdSamples = (woodworthNorm * maxItdSec * (0.65 + 0.35 * depth) * sampleRate.toDouble()).toFloat()
+        val itdLeft = if (normalizedPan > 0.0) itdSamples else 0f
+        val itdRight = if (normalizedPan < 0.0) itdSamples else 0f
+
+        // 4. Independent Counter-Orbiting Overhead Air Halo (> 4.2 kHz):
+        //    Orbits opposite to the vocal/body at 1.5x harmonic counter-phase!
+        val phaseAir = -1.5 * p + HALF_PI
+        val xAir = (asin(0.90 * sin(phaseAir)) / ASIN_088).coerceIn(-1.0, 1.0)
+        val airNormPan = (xAir * effPanWidth).coerceIn(-1.0, 1.0)
+        val (airPanL, airPanR) = constantPowerPair(airNormPan, if (isSpeakerOrCar) 0.28 else 0.14)
+        val airMaxItdSec = if (isSpeakerOrCar) 0.0 else 0.00046
+        val airAzRad = abs(airNormPan) * HALF_PI
+        val airWoodworth = (airAzRad + sin(airAzRad)) / (HALF_PI + 1.0)
+        val airItdSamples = (airWoodworth * airMaxItdSec * sampleRate.toDouble()).toFloat()
+        val airItdL = if (airNormPan > 0.0) airItdSamples else 0f
+        val airItdR = if (airNormPan < 0.0) airItdSamples else 0f
+
+        // 5. Extreme Per-Ear Contralateral Skull Occlusion:
+        //    Near ear stays razor-bright (16 kHz); far ear plunges down to ~1.7–2.2 kHz!
+        val leftShadow = normalizedPan.coerceIn(0.0, 1.0)
+        val rightShadow = (-normalizedPan).coerceIn(0.0, 1.0)
+        val rearNearCutoff = if (isSpeakerOrCar) 11500.0 else (9200.0 - depth * 2800.0)
+        val farShadowCutoff = when {
+            isSpeakerOrCar -> 6500.0 - depth * 1800.0
+            isTws -> 2600.0 - depth * 700.0
+            else -> 2300.0 - depth * 650.0
+        }
+        val rearBaseCutoff = 16000.0 - (16000.0 - rearNearCutoff) * rearness
+        val cutoffL = (rearBaseCutoff - (rearBaseCutoff - farShadowCutoff) * leftShadow)
+            .coerceIn(1450.0, 16000.0)
+        val cutoffR = (rearBaseCutoff - (rearBaseCutoff - farShadowCutoff) * rightShadow)
+            .coerceIn(1450.0, 16000.0)
+
+        val shadowPower = 0.55 + 0.45 * depth
+        val bqWetL = (0.94 * leftShadow * shadowPower + 0.72 * rearness * shadowPower).coerceIn(0.0, 0.96)
+        val bqWetR = (0.94 * rightShadow * shadowPower + 0.72 * rearness * shadowPower).coerceIn(0.0, 0.96)
+
+        // 6. Dual-Range Extreme Blauert Pinna HRTF Cue:
+        //    High overhead crest (+4.5 dB @ 8.2 kHz), deep rear notch (-5.0 dB @ 2.8 kHz),
+        //    intimate forward whisper presence (+1.8 dB @ 3.3 kHz).
+        val pinnaScale = if (isSpeakerOrCar) 0.40 else 1.0
+        val overheadWeight = ((elevation - 0.35) / 0.65).coerceIn(0.0, 1.0)
+        val pinnaFreqHz: Double
+        val pinnaQ: Double
+        val pinnaGainDb: Double
+        if (rearness > 0.48 && rearness >= overheadWeight) {
+            val amt = ((rearness - 0.48) / 0.52).coerceIn(0.0, 1.0)
+            pinnaFreqHz = 2800.0
+            pinnaQ = 1.25
+            pinnaGainDb = -5.0 * amt * (0.55 + 0.45 * depth) * pinnaScale
+        } else if (overheadWeight > 0.15) {
+            pinnaFreqHz = 8200.0
+            pinnaQ = 1.5
+            pinnaGainDb = 4.5 * overheadWeight * (0.55 + 0.45 * depth) * pinnaScale
+        } else {
+            val frontAmt = frontBack.coerceIn(0.0, 1.0)
+            pinnaFreqHz = 3300.0
+            pinnaQ = 1.1
+            pinnaGainDb = 1.8 * frontAmt * (0.5 + 0.5 * depth) * pinnaScale
+        }
+
+        // 7. Dynamic Close-Ear Whisper ↔ IMAX Cathedral Hall Swell!
+        //    When sweeping close beside either ear (earProximity -> 1), space tightens & voice surges +1.8 dB;
+        //    when arcing behind/above, space swells dramatically into an 8-tap cinema hall!
+        val earProximity = (absAz * (1.0 - 0.65 * rearness)).coerceIn(0.0, 1.0)
+        val spaceSwell = (0.40 + 0.60 * max(rearness, elevation * 0.85)).coerceIn(0.35, 1.0)
+
+        val erWet = when {
+            isSpeakerOrCar -> 0.04 * spaceSwell
+            isTws -> (0.12 + 0.14 * depth) * spaceSwell * (0.85 + 0.15 * radiusFactor)
+            else -> (0.14 + 0.17 * depth) * spaceSwell * (0.85 + 0.15 * radiusFactor)
+        }.coerceIn(0.0, 0.34)
+
+        val reverbWet = when {
+            profile == SpatialOutputProfile.CAR -> 0.08 + 0.08 * spaceSwell
+            isTws -> (0.12 + 0.22 * depth * spaceSwell) * (0.85 + 0.15 * radiusFactor)
+            else -> (0.14 + 0.26 * depth * spaceSwell) * (0.85 + 0.15 * radiusFactor)
+        }.coerceIn(0.0, 0.42)
+
+        val roomSize = (0.76 + 0.16 * depth + 0.05 * elevation).coerceIn(0.0, 0.96)
+        val damp = if (isTws) 0.36 else 0.28
+
+        // Steady base gain (anchors Chest Sub-Bass + Air Halo) vs. Dynamic Proximity Body Gain (+1.8 dB ear / -2.2 dB rear).
+        val warmthGain = 10.0.pow(cfg.warmthDb / 20.0).coerceIn(0.7, 1.4)
+        val headroomGain = 10.0.pow(-1.6 / 20.0)
+        val roomComp = 1.0 / (1.0 + 0.24 * erWet + 0.32 * reverbWet)
+        val steadyBaseGain = (warmthGain * headroomGain * roomComp).coerceIn(0.1, 0.95)
+        val proximityDb = (1.8 * earProximity - 2.2 * rearness) * (0.5 + 0.5 * depth)
+        val proximityGain = 10.0.pow(proximityDb / 20.0)
+        val bodyVoiceGain = (steadyBaseGain * proximityGain).coerceIn(0.1, 1.05)
+
+        tgtPanL = panLeft.toFloat()
+        tgtPanR = panRight.toFloat()
+        tgtVoiceGain = bodyVoiceGain.toFloat()
+        tgtBassGain = steadyBaseGain.toFloat()
+        tgtCutoffHzL = cutoffL
+        tgtCutoffHzR = cutoffR
+        tgtResonance = 0.68
+        tgtBiquadWetL = bqWetL.toFloat()
+        tgtBiquadWetR = bqWetR.toFloat()
+        tgtReverbWet = reverbWet.toFloat()
+        tgtRoomSize = roomSize.toFloat()
+        tgtDamp = damp.toFloat()
+        tgtWidth = 1.0f
+        tgtSideScale = sideScale.toFloat()
+        tgtItdL = itdLeft
+        tgtItdR = itdRight
+        tgtErWet = erWet.toFloat()
+        tgtAirPanL = airPanL.toFloat()
+        tgtAirPanR = airPanR.toFloat()
+        tgtAirItdL = airItdL
+        tgtAirItdR = airItdR
+        tgtPinnaFreqHz = pinnaFreqHz
+        tgtPinnaQ = pinnaQ
+        tgtPinnaGainDb = pinnaGainDb
+    }
+
+    private fun constantPowerPair(normalizedPan: Double, oppositeFloor: Double): Pair<Double, Double> {
+        val theta = ((normalizedPan.coerceIn(-1.0, 1.0) + 1.0) * 0.5) * HALF_PI
+        var panLeft = cos(theta)
+        var panRight = sin(theta)
+        val minFloor = oppositeFloor.coerceIn(0.0, 0.5)
+        if (abs(panLeft) < minFloor) panLeft = if (panLeft >= 0.0) minFloor else -minFloor
+        if (abs(panRight) < minFloor) panRight = if (panRight >= 0.0) minFloor else -minFloor
+        val mag = sqrt(panLeft * panLeft + panRight * panRight)
+        if (mag > 0.0) {
+            panLeft /= mag
+            panRight /= mag
+        }
+        return panLeft to panRight
     }
 
     private fun evaluateEightDTargets(cfg: SpatialConfigSnapshot) {
@@ -1124,7 +1451,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val isTws = profile == SpatialOutputProfile.TWS
         val isSpeakerOrCar = profile == SpatialOutputProfile.CAR || profile == SpatialOutputProfile.SPEAKER
 
-        // Base preset values matching SpatialPresetCatalog in lib/domain/spatial_audio.dart.
         val baseRot: Double
         val basePanWidth: Double
         val baseDepth: Double
@@ -1151,18 +1477,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             }
         }
 
-        // Pattern modifiers matching SpatialPresetCatalog.forProfile.
         val maxPatternReverb = if (isTws) 0.045 else 0.42
         val patRot: Double
         val patPanWidth: Double
         val patDepth: Double
         val patReverbWet: Double
         when (pattern) {
-            SpatialPatternKind.ORBIT -> {
-                patRot = baseRot
-                patPanWidth = basePanWidth
-                patDepth = baseDepth
-                patReverbWet = baseReverbWet
+            SpatialPatternKind.ORBIT, SpatialPatternKind.WILD_BREEZE -> {
+                patRot = baseRot; patPanWidth = basePanWidth; patDepth = baseDepth; patReverbWet = baseReverbWet
             }
             SpatialPatternKind.DOME -> {
                 patRot = baseRot
@@ -1199,11 +1521,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             (cfg.panWidth * widthScale).coerceIn(0.0, 1.0)
         }
 
-        // Spatial coordinates matching spatialCoordinatesFor(pattern, phase).
         val p = phaseRad
         val lateral = asin(0.88 * sin(p)) / ASIN_088
         val frontBackRaw = when (pattern) {
-            SpatialPatternKind.ORBIT -> cos(p)
+            SpatialPatternKind.ORBIT, SpatialPatternKind.WILD_BREEZE -> cos(p)
             SpatialPatternKind.DOME -> cos(p) * 0.9
             SpatialPatternKind.FIGURE_EIGHT -> sin(p * 2.0)
             SpatialPatternKind.SWAY -> 0.25 + 0.75 * cos(p)
@@ -1212,14 +1533,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val centerArch = (1.0 - lateral * lateral).coerceIn(0.0, 1.0)
         val elevation = when (pattern) {
             SpatialPatternKind.DOME -> (0.25 + 0.75 * centerArch).coerceIn(0.0, 1.0)
-            SpatialPatternKind.ORBIT ->
+            SpatialPatternKind.ORBIT, SpatialPatternKind.WILD_BREEZE ->
                 (0.15 + 0.55 * centerArch * (0.6 + 0.4 * frontBackRaw.coerceIn(0.0, 1.0))).coerceIn(0.0, 1.0)
             SpatialPatternKind.SWAY -> (0.2 + 0.65 * centerArch).coerceIn(0.0, 1.0)
             SpatialPatternKind.FIGURE_EIGHT -> (0.15 + 0.5 * centerArch).coerceIn(0.0, 1.0)
             SpatialPatternKind.STUDIO_STAGE -> (0.2 + 0.5 * centerArch).coerceIn(0.0, 1.0)
         }
         val x = when (pattern) {
-            SpatialPatternKind.ORBIT -> lateral
+            SpatialPatternKind.ORBIT, SpatialPatternKind.WILD_BREEZE -> lateral
             SpatialPatternKind.DOME -> lateral * 0.92
             SpatialPatternKind.FIGURE_EIGHT -> lateral
             SpatialPatternKind.SWAY -> lateral * 0.85
@@ -1230,7 +1551,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val depth = cfg.spatialDepth.coerceIn(0.0, 1.0)
         val radiusFactor = cfg.orbitRadius.coerceIn(0.5, 2.0)
 
-        // 1. Constant-power ILD pan with seat bias and opposing-ear floor.
         val bias = if (profile == SpatialOutputProfile.CAR) {
             when (cfg.carSeatPosition) {
                 SpatialCarSeat.CENTER -> 0.0
@@ -1242,40 +1562,22 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         val normalizedPan = (bias + effPanWidth * x).coerceIn(-1.0, 1.0)
         val absAz = abs(normalizedPan)
-        val theta = ((normalizedPan + 1.0) * 0.5) * HALF_PI
-        var panLeft = cos(theta)
-        var panRight = sin(theta)
-        val minFloor = oppositeFloor.coerceIn(0.0, 0.5)
-        if (abs(panLeft) < minFloor) panLeft = if (panLeft >= 0.0) minFloor else -minFloor
-        if (abs(panRight) < minFloor) panRight = if (panRight >= 0.0) minFloor else -minFloor
-        val mag = sqrt(panLeft * panLeft + panRight * panRight)
-        if (mag > 0.0) {
-            panLeft /= mag
-            panRight /= mag
-        }
+        val (panLeft, panRight) = constantPowerPair(normalizedPan, oppositeFloor)
 
-        // 2. Mid/Side Angular Stage Projection: preserves hard-panned stereo instruments
-        //    while smoothly rotating the virtual stage around the listener's head.
         val sideScale = (1.0 - 0.55 * absAz).coerceIn(0.45, 1.0)
 
-        // 3. True Woodworth Spherical-Head ITD (disabled on Speaker/Car to prevent crosstalk comb-filtering).
         val maxItdSec = when {
             isSpeakerOrCar -> 0.0
             isTws -> 0.00048
             else -> 0.00058
         }
         val azRad = absAz * HALF_PI
-        // Woodworth normalized shape: (|theta| + sin|theta|) / (pi/2 + 1) in [0, 1].
         val woodworthNorm = (azRad + sin(azRad)) / (HALF_PI + 1.0)
         val depthItdScale = 0.55 + 0.45 * depth
         val itdSamples = (woodworthNorm * maxItdSec * depthItdScale * sampleRate.toDouble()).toFloat()
-        // When source is RIGHT (normalizedPan > 0), LEFT ear is far -> delayed; and vice versa.
         val itdLeft = if (normalizedPan > 0.0) itdSamples else 0f
         val itdRight = if (normalizedPan < 0.0) itdSamples else 0f
 
-        // 4. Asymmetric Per-Ear Head-Shadow Biquad:
-        //    - Near ear stays sparkling bright (up to 18 kHz) in front, softens gently when behind.
-        //    - Far ear (contralateral to source) drops behind the skull shadow (~3.0–5.5 kHz).
         val leftShadow = normalizedPan.coerceIn(0.0, 1.0)
         val rightShadow = (-normalizedPan).coerceIn(0.0, 1.0)
         val highFreqCeiling = if (isSpeakerOrCar) 16500.0 else 16000.0
@@ -1301,7 +1603,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val bqWetR = (0.76 * rightShadow * shadowStrength + 0.58 * rearness * shadowStrength)
             .coerceIn(0.0, 0.90)
 
-        // 5. Blauert Pinna Directional Cue (Overhead Dome lift vs. Behind-head notch vs. Forward presence).
         val pinnaScale = if (isSpeakerOrCar) 0.35 else 1.0
         val domeOverheadWeight = if (pattern == SpatialPatternKind.DOME) {
             ((elevation - 0.25) / 0.75).coerceIn(0.0, 1.0)
@@ -1312,32 +1613,27 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val pinnaQ: Double
         val pinnaGainDb: Double
         if (domeOverheadWeight >= rearness && domeOverheadWeight > 0.12) {
-            // Overhead Blauert band: crisp lift near 7.8 kHz makes Dome float above the crown.
             pinnaFreqHz = 7800.0
             pinnaQ = 1.6
-            pinnaGainDb = (3.2 * domeOverheadWeight * (0.45 + 0.55 * depth) * pinnaScale)
+            pinnaGainDb = 3.2 * domeOverheadWeight * (0.45 + 0.55 * depth) * pinnaScale
         } else if (rearness > 0.35) {
-            // Rear Blauert band: gentle dip around 3.0 kHz solves front/back confusion.
             val rearAmt = ((rearness - 0.35) / 0.65).coerceIn(0.0, 1.0)
             pinnaFreqHz = 3000.0
             pinnaQ = 1.2
-            pinnaGainDb = (-3.0 * rearAmt * (0.45 + 0.55 * depth) * pinnaScale)
+            pinnaGainDb = -3.0 * rearAmt * (0.45 + 0.55 * depth) * pinnaScale
         } else {
-            // Forward presence cue when stage passes directly in front of the listener.
             val frontAmt = frontBack.coerceIn(0.0, 1.0)
             pinnaFreqHz = 3200.0
             pinnaQ = 1.1
-            pinnaGainDb = (1.1 * frontAmt * (0.4 + 0.6 * depth) * pinnaScale)
+            pinnaGainDb = 1.1 * frontAmt * (0.4 + 0.6 * depth) * pinnaScale
         }
 
-        // 6. 4-Tap Directional Early Reflections (externalizes sound into a studio room).
         val erWet = when {
             isSpeakerOrCar -> 0.0
             isTws -> (0.04 + 0.06 * depth + 0.02 * rearness) * (0.8 + 0.2 * radiusFactor)
             else -> (0.07 + 0.12 * depth + 0.04 * rearness) * (0.8 + 0.2 * radiusFactor)
         }.coerceIn(0.0, 0.26)
 
-        // Late Freeverb tail (subtle, clean, high-passed > 120 Hz in kernel).
         val archX = (1.0 - x * x).coerceIn(0.0, 1.0)
         val reverbWet = (
             (patReverbWet * (0.30 * (1.0 - rearness) + (0.85 + depth * 0.70) * rearness) +
@@ -1349,7 +1645,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val roomSize = (patDepth * 0.65 + 0.22 + 0.05 * elevation).coerceIn(0.0, 1.0)
         val damp = if (isTws) 0.75 else 0.52
 
-        // Loudness-matched gain compensation (accounts for ER + Reverb + headroom cleanly).
         val warmthGain = 10.0.pow((cfg.warmthDb + baseWarmthDb) / 20.0).coerceIn(0.7, 1.4)
         val headroomGain = 10.0.pow(baseHeadroomDb / 20.0).coerceIn(0.1, 1.0)
         val distanceGain = 1.0 + (0.055 * frontBack * depth) - (0.035 * elevation)
@@ -1359,6 +1654,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         tgtPanL = panLeft.toFloat()
         tgtPanR = panRight.toFloat()
         tgtVoiceGain = voiceGain.toFloat()
+        tgtBassGain = voiceGain.toFloat()
         tgtCutoffHzL = cutoffL
         tgtCutoffHzR = cutoffR
         tgtResonance = 0.65
@@ -1372,6 +1668,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         tgtItdL = itdLeft
         tgtItdR = itdRight
         tgtErWet = erWet.toFloat()
+        tgtAirPanL = INV_SQRT2
+        tgtAirPanR = INV_SQRT2
+        tgtAirItdL = 0f
+        tgtAirItdR = 0f
         tgtPinnaFreqHz = pinnaFreqHz
         tgtPinnaQ = pinnaQ
         tgtPinnaGainDb = pinnaGainDb
@@ -1391,6 +1691,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         tgtItdL = 0f
         tgtItdR = 0f
         tgtErWet = 0f
+        tgtAirPanL = INV_SQRT2
+        tgtAirPanR = INV_SQRT2
+        tgtAirItdL = 0f
+        tgtAirItdR = 0f
         tgtPinnaFreqHz = 3200.0
         tgtPinnaQ = 1.2
         tgtPinnaGainDb = 0.0
@@ -1399,7 +1703,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val reverbWet = 0.08 + depth * 0.12
             val freeverbPeakGain = 1.15 + 0.75 * reverbWet
             val gainDb = -20.0 * log10(freeverbPeakGain)
-            tgtVoiceGain = 10.0.pow(gainDb / 20.0).coerceIn(0.1, 1.0).toFloat()
+            val vGain = 10.0.pow(gainDb / 20.0).coerceIn(0.1, 1.0).toFloat()
+            tgtVoiceGain = vGain
+            tgtBassGain = vGain
             tgtReverbWet = reverbWet.coerceIn(0.0, 1.0).toFloat()
             tgtRoomSize = (0.42 + depth * 0.15).coerceIn(0.0, 1.0).toFloat()
             tgtDamp = (0.9 - depth * 0.1).coerceIn(0.0, 1.0).toFloat()
@@ -1510,7 +1816,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
         val cut = biquadFreqHz.coerceIn(10.0, 16000.0)
         val bqW = biquadWet.coerceIn(0.0, 1.0).toFloat()
-        tgtVoiceGain = 10.0.pow(gainDb / 20.0).coerceIn(0.1, 1.0).toFloat()
+        val vGain = 10.0.pow(gainDb / 20.0).coerceIn(0.1, 1.0).toFloat()
+        tgtVoiceGain = vGain
+        tgtBassGain = vGain
         tgtReverbWet = reverbWet.coerceIn(0.0, 1.0).toFloat()
         tgtRoomSize = roomSize.toFloat()
         tgtDamp = damp.toFloat()
@@ -1566,7 +1874,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         val safeFreq = clampCutoffHz(freqHz)
         val safeQ = q.coerceIn(0.4, 8.0)
-        val safeGain = gainDb.coerceIn(-6.0, 6.0)
+        val safeGain = gainDb.coerceIn(-6.5, 6.5)
         val amp = 10.0.pow(safeGain / 40.0)
         val omega = TWO_PI * safeFreq / sampleRate.toDouble()
         val cosW = cos(omega)
@@ -1592,9 +1900,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private fun softLimit(x: Float): Float {
         if (!x.isFinite()) return 0f
         val ax = abs(x)
-        if (ax <= 0.95f) return x
-        val excess = ax - 0.95f
-        val limited = 0.95f + 0.05f * (excess / (0.05f + excess))
+        if (ax <= 0.94f) return x
+        val excess = ax - 0.94f
+        val limited = 0.94f + 0.06f * (excess / (0.06f + excess))
         return if (x >= 0f) limited else -limited
     }
 

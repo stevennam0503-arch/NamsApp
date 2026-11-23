@@ -761,6 +761,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get spacePatternStudioStage => 'Studio stage';
 
   @override
+  String get spacePatternWildBreeze => 'Hyper 3D';
+
+  @override
   String get spaceLiveSmallClub => 'Small club';
 
   @override

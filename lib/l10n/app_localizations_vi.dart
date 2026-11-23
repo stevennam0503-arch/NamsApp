@@ -760,6 +760,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get spacePatternStudioStage => 'Sân khấu';
 
   @override
+  String get spacePatternWildBreeze => 'Đổi gió';
+
+  @override
   String get spaceLiveSmallClub => 'Club nhỏ';
 
   @override

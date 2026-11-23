@@ -641,6 +641,7 @@ class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
                   SpatialPattern.figureEight => l10n.spacePatternFigureEight,
                   SpatialPattern.sway => l10n.spacePatternSway,
                   SpatialPattern.studioStage => l10n.spacePatternStudioStage,
+                  SpatialPattern.wildBreeze => l10n.spacePatternWildBreeze,
                 },
                 onChanged: (value) => _updateDraft(
                   (current) => current.copyWith(spatialPattern: value),

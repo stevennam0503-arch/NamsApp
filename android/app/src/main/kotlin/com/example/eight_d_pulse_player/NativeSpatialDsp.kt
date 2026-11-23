@@ -9,6 +9,10 @@ import java.nio.ByteBuffer
  * [SpatialAudioProcessor] falls back to its equivalent pure-Kotlin loop.
  */
 object NativeSpatialDsp {
+    const val MODE_LIVE_SPACE = 0
+    const val MODE_BINAURAL_8D = 1
+    const val MODE_HYPER_3D = 2
+
     val isAvailable: Boolean = try {
         System.loadLibrary("nams_spatial_dsp")
         true
@@ -29,7 +33,7 @@ object NativeSpatialDsp {
         frames: Int,
         isFloatPcm: Boolean,
         isMono: Boolean,
-        runBinaural: Boolean,
+        dspMode: Int,
         b0L: Float,
         b1L: Float,
         b2L: Float,
@@ -53,6 +57,8 @@ object NativeSpatialDsp {
         panRStep: Float,
         startGain: Float,
         gainStep: Float,
+        startBassGain: Float,
+        bassGainStep: Float,
         startBqWetL: Float,
         bqWetLStep: Float,
         startBqWetR: Float,
@@ -67,6 +73,14 @@ object NativeSpatialDsp {
         itdRStep: Float,
         startErWet: Float,
         erWetStep: Float,
+        startAirPanL: Float,
+        airPanLStep: Float,
+        startAirPanR: Float,
+        airPanRStep: Float,
+        startAirItdL: Float,
+        airItdLStep: Float,
+        startAirItdR: Float,
+        airItdRStep: Float,
         roomSize: Float,
         damp: Float,
         width: Float,

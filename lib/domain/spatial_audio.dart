@@ -1,6 +1,6 @@
 import 'dart:math';
 
-enum SpatialPattern { orbit, dome, figureEight, sway, studioStage }
+enum SpatialPattern { orbit, dome, figureEight, sway, studioStage, wildBreeze }
 
 enum OutputProfile { auto, headphones, car, speaker, tws }
 
@@ -535,6 +535,7 @@ SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {
     SpatialPattern.figureEight => sin(phase * 2.0),
     SpatialPattern.sway => 0.25 + 0.75 * cos(phase),
     SpatialPattern.studioStage => 0.45 + 0.55 * cos(phase),
+    SpatialPattern.wildBreeze => cos(phase) * (0.85 + 0.15 * sin(phase * 0.5)),
   };
   final centerArch = (1.0 - lateral * lateral).clamp(0.0, 1.0);
   final elevation = switch (pattern) {
@@ -545,6 +546,9 @@ SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {
     SpatialPattern.sway => (0.2 + 0.65 * centerArch).clamp(0.0, 1.0),
     SpatialPattern.figureEight => (0.15 + 0.5 * centerArch).clamp(0.0, 1.0),
     SpatialPattern.studioStage => (0.2 + 0.5 * centerArch).clamp(0.0, 1.0),
+    SpatialPattern.wildBreeze =>
+      (0.20 + 0.80 * (0.5 + 0.5 * sin(phase * 1.5)) * (0.4 + 0.6 * centerArch))
+          .clamp(0.0, 1.0),
   };
   final x = switch (pattern) {
     SpatialPattern.orbit => lateral,
@@ -552,6 +556,7 @@ SpatialCoordinates spatialCoordinatesFor(SpatialPattern pattern, double phase) {
     SpatialPattern.figureEight => lateral,
     SpatialPattern.sway => lateral * 0.85,
     SpatialPattern.studioStage => lateral * 0.78,
+    SpatialPattern.wildBreeze => asin(0.95 * sin(phase)) / asin(0.95),
   };
 
   return SpatialCoordinates(
@@ -812,6 +817,15 @@ class SpatialPresetCatalog {
           reverbWet: (base.reverbWet * 0.8)
               .clamp(0.0, profile == OutputProfile.tws ? 0.045 : 0.5),
           lowPassCutoffHz: (base.lowPassCutoffHz * 0.98).clamp(500.0, 18000.0),
+        );
+      case SpatialPattern.wildBreeze:
+        return base.copyWith(
+          rotationSeconds: (base.rotationSeconds * 0.92).clamp(4.5, 30.0),
+          panWidth: 1.0,
+          spatialDepth: 1.0,
+          reverbWet: profile == OutputProfile.car ? 0.14 : 0.28,
+          lowPassCutoffHz: 18000.0,
+          oppositeFloor: profile == OutputProfile.car ? 0.20 : 0.06,
         );
     }
   }

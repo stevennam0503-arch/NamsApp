@@ -1430,6 +1430,12 @@ abstract class AppLocalizations {
   /// **'Sân khấu'**
   String get spacePatternStudioStage;
 
+  /// No description provided for @spacePatternWildBreeze.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đổi gió'**
+  String get spacePatternWildBreeze;
+
   /// No description provided for @spaceLiveSmallClub.
   ///
   /// In vi, this message translates to:

@@ -608,4 +608,55 @@ class SpatialAudioProcessorTest {
             domeAvg > rearAvg * 1.45,
         )
     }
+
+    @Test
+    fun wildBreezeHyper3DSplitsThreeBandsCounterOrbitsAndUnlocksTws() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.TWS,
+                spatialPattern = SpatialPatternKind.WILD_BREEZE,
+                orbitSpeedSeconds = 60,
+                spatialDepth = 1.0,
+                panWidth = 1.0,
+            ),
+        )
+
+        // Choose phase = 0.5*pi -> xBody = +1.0 (Body swings HARD RIGHT),
+        // while phaseAir = -1.5*(0.5*pi) + 0.5*pi = -0.25*pi -> xAir < 0 (Air counter-orbits LEFT!).
+        val testPhase = PI * 0.5
+
+        // Band 1: 50 Hz Sub-bass stays solidly chest-anchored near center.
+        processor.setPhaseForTest(testPhase)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 50.0, amplitude = 0.5f))
+        val (subL, subR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        val subRatio = minOf(subL, subR) / maxOf(subL, subR)
+        assertTrue(
+            "WildBreeze 50Hz sub-bass must stay chest-anchored near center (subL=$subL, subR=$subR, ratio=$subRatio)",
+            subRatio > 0.72,
+        )
+
+        // Band 2: 900 Hz Vocal/Body swings EXTREME RIGHT even on TWS (unlocked ASMR contrast!).
+        processor.setPhaseForTest(testPhase)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 900.0, amplitude = 0.5f))
+        val (bodyL, bodyR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        assertTrue(
+            "WildBreeze 900Hz body must swing strongly RIGHT even on TWS (bodyL=$bodyL, bodyR=$bodyR)",
+            bodyR > bodyL * 2.8,
+        )
+
+        // Band 3: 9000 Hz Air/Hi-hat counter-orbits LEFT while body is on the RIGHT!
+        processor.setPhaseForTest(testPhase)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 9000.0, amplitude = 0.4f))
+        val (airL, airR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        assertTrue(
+            "WildBreeze 9kHz air halo must counter-orbit to the LEFT ear while body is RIGHT (airL=$airL, airR=$airR)",
+            airL > airR * 1.5,
+        )
+    }
 }

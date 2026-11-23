@@ -1199,6 +1199,7 @@ String _spatialPatternLabel(AppLocalizations l10n, SpatialPattern pattern) =>
       SpatialPattern.figureEight => l10n.spacePatternFigureEight,
       SpatialPattern.sway => l10n.spacePatternSway,
       SpatialPattern.studioStage => l10n.spacePatternStudioStage,
+      SpatialPattern.wildBreeze => l10n.spacePatternWildBreeze,
     };
 
 String _liveSpacePresetLabel(
@@ -1893,6 +1894,9 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                   children: [
                     for (final pattern in SpatialPattern.values)
                       ChoiceChip(
+                        avatar: pattern == SpatialPattern.wildBreeze
+                            ? const Icon(Icons.auto_awesome_rounded, size: 16)
+                            : null,
                         label: Text(_spatialPatternLabel(l10n, pattern)),
                         selected: _settings.spatialPattern == pattern,
                         selectedColor: accent.withValues(alpha: 0.22),

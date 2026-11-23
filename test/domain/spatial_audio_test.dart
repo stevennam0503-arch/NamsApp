@@ -189,6 +189,12 @@ void main() {
           OutputProfile.tws,
           pattern: pattern,
         );
+        if (pattern == SpatialPattern.wildBreeze) {
+          expect(preset.panWidth, 1.0);
+          expect(preset.oppositeFloor, lessThanOrEqualTo(0.10));
+          expect(preset.reverbWet, greaterThan(0.15));
+          continue;
+        }
         expect(
           preset.panWidth,
           closeTo(tws.panWidth * expectedWidthScales[pattern]!, 1e-9),

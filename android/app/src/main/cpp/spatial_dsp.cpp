@@ -17,6 +17,12 @@ constexpr float kOffsetRoom = 0.7f;
 constexpr float kAllpassFeedback = 0.5f;
 constexpr int kStereoSpread44k = 23;
 constexpr float kInv32768 = 1.0f / 32768.0f;
+constexpr float kInvSqrt2 = 0.70710678f;
+
+constexpr int kItdBufSize = 128;
+constexpr int kItdMask = kItdBufSize - 1;
+constexpr int kErBufSize = 4096;
+constexpr int kErMask = kErBufSize - 1;
 
 constexpr int kCombTunings44k[kNumCombs] = {
     1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617,
@@ -45,10 +51,23 @@ inline int16_t floatToPcm16(float x) noexcept {
     return static_cast<int16_t>(v);
 }
 
+inline float readFractionalDelay(
+    const float* __restrict buf,
+    int writeIdx,
+    float delaySamples
+) noexcept {
+    const float d = std::clamp(delaySamples, 0.0f, static_cast<float>(kItdBufSize - 3));
+    const int intD = static_cast<int>(d);
+    const float frac = d - static_cast<float>(intD);
+    const int idx0 = (writeIdx - intD) & kItdMask;
+    const int idx1 = (writeIdx - intD - 1) & kItdMask;
+    return buf[idx0] + (buf[idx1] - buf[idx0]) * frac;
+}
+
 struct SpatialDspCore {
     int configuredRate = 0;
 
-    // Flat contiguous delay memory for superior L1 cache locality.
+    // Flat contiguous delay memory for Jezar's Freeverb (superior L1 cache locality).
     std::vector<float> combMemL;
     std::vector<float> combMemR;
     std::vector<float> apMemL;
@@ -72,11 +91,38 @@ struct SpatialDspCore {
     int apLenR[kNumAllpass] = {};
     int apIdxR[kNumAllpass] = {};
 
-    // Biquad Direct Form II Transposed state.
+    // Per-ear Biquad Direct Form II Transposed state (Head-Shadow / Live Space LPF).
     float z1L = 0.0f;
     float z2L = 0.0f;
     float z1R = 0.0f;
     float z2R = 0.0f;
+
+    // Studio Binaural 8D state:
+    // 1. Complementary 120 Hz Bass-Anchor 1-pole LP state.
+    float bassLpL = 0.0f;
+    float bassLpR = 0.0f;
+    float bassAlpha = 0.01559f;
+
+    // 2. Woodworth ITD fractional delay lines (0..0.65ms).
+    float itdBufL[kItdBufSize] = {};
+    float itdBufR[kItdBufSize] = {};
+    int itdWriteIdx = 0;
+
+    // 3. Blauert Pinna elevation / front-back Peaking EQ state.
+    float pz1L = 0.0f;
+    float pz2L = 0.0f;
+    float pz1R = 0.0f;
+    float pz2R = 0.0f;
+
+    // 4. 4-Tap Directional Early Reflections (prime ms, alternating polarity, cross-walled).
+    float erBufL[kErBufSize] = {};
+    float erBufR[kErBufSize] = {};
+    int erWriteIdx = 0;
+    float erLpL = 0.0f;
+    float erLpR = 0.0f;
+    float erAirAlpha = 0.57f;
+    int erTapL[4] = {350, 658, 1013, 1406};
+    int erTapR[4] = {427, 725, 1118, 1522};
 
     void configure(int sampleRate) {
         if (sampleRate <= 0) return;
@@ -117,6 +163,26 @@ struct SpatialDspCore {
         combMemR.assign(static_cast<size_t>(totalCombR), 0.0f);
         apMemL.assign(static_cast<size_t>(totalApL), 0.0f);
         apMemR.assign(static_cast<size_t>(totalApR), 0.0f);
+
+        constexpr double kTwoPi = 6.283185307179586;
+        bassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 120.0 / static_cast<double>(sampleRate)));
+        erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6500.0 / static_cast<double>(sampleRate)));
+
+        constexpr double kErMsL[4] = {7.3, 13.7, 21.1, 29.3};
+        constexpr double kErMsR[4] = {8.9, 15.1, 23.3, 31.7};
+        for (int i = 0; i < 4; ++i) {
+            erTapL[i] = std::clamp(
+                static_cast<int>(std::lround(kErMsL[i] * 0.001 * sampleRate)),
+                1,
+                kErBufSize - 2
+            );
+            erTapR[i] = std::clamp(
+                static_cast<int>(std::lround(kErMsR[i] * 0.001 * sampleRate)),
+                1,
+                kErBufSize - 2
+            );
+        }
+
         configuredRate = sampleRate;
         clear();
     }
@@ -126,6 +192,20 @@ struct SpatialDspCore {
         z2L = 0.0f;
         z1R = 0.0f;
         z2R = 0.0f;
+        bassLpL = 0.0f;
+        bassLpR = 0.0f;
+        pz1L = 0.0f;
+        pz2L = 0.0f;
+        pz1R = 0.0f;
+        pz2R = 0.0f;
+        erLpL = 0.0f;
+        erLpR = 0.0f;
+        itdWriteIdx = 0;
+        erWriteIdx = 0;
+        std::memset(itdBufL, 0, sizeof(itdBufL));
+        std::memset(itdBufR, 0, sizeof(itdBufR));
+        std::memset(erBufL, 0, sizeof(erBufL));
+        std::memset(erBufR, 0, sizeof(erBufR));
         if (!combMemL.empty()) {
             std::memset(combMemL.data(), 0, combMemL.size() * sizeof(float));
             std::memset(combMemR.data(), 0, combMemR.size() * sizeof(float));
@@ -146,18 +226,25 @@ struct SpatialDspCore {
         }
     }
 
-    template <bool IsFloat, bool IsMono, bool RunFreeverb>
+    template <bool IsFloat, bool IsMono, bool RunBinaural, bool RunFreeverb>
     void processLoop(
         const uint8_t* __restrict inPtr,
         uint8_t* __restrict outPtr,
         int frames,
-        float b0, float b1, float b2, float a1, float a2,
+        float b0L, float b1L, float b2L, float a1L, float a2L,
+        float b0R, float b1R, float b2R, float a1R, float a2R,
+        float pb0, float pb1, float pb2, float pa1, float pa2,
         float startBlend, float blendStep,
         float startPanL, float panLStep,
         float startPanR, float panRStep,
         float startGain, float gainStep,
-        float startBqWet, float bqWetStep,
+        float startBqWetL, float bqWetLStep,
+        float startBqWetR, float bqWetRStep,
         float startRvWet, float rvWetStep,
+        float startSideScale, float sideScaleStep,
+        float startItdL, float itdLStep,
+        float startItdR, float itdRStep,
+        float startErWet, float erWetStep,
         float feedback, float damp1, float damp2,
         float wet1, float wet2
     ) noexcept {
@@ -166,12 +253,41 @@ struct SpatialDspCore {
         float lz1R = z1R;
         float lz2R = z2R;
 
+        float lbassLpL = bassLpL;
+        float lbassLpR = bassLpR;
+        const float lbassAlpha = bassAlpha;
+
+        float lpz1L = pz1L;
+        float lpz2L = pz2L;
+        float lpz1R = pz1R;
+        float lpz2R = pz2R;
+
+        float lerLpL = erLpL;
+        float lerLpR = erLpR;
+        const float lerAirAlpha = erAirAlpha;
+        int lItdW = itdWriteIdx;
+        int lErW = erWriteIdx;
+
+        const int erL0 = erTapL[0];
+        const int erL1 = erTapL[1];
+        const int erL2 = erTapL[2];
+        const int erL3 = erTapL[3];
+        const int erR0 = erTapR[0];
+        const int erR1 = erTapR[1];
+        const int erR2 = erTapR[2];
+        const int erR3 = erTapR[3];
+
         float blend = startBlend;
         float pL = startPanL;
         float pR = startPanR;
         float gain = startGain;
-        float bqWet = startBqWet;
+        float bqWetL = startBqWetL;
+        float bqWetR = startBqWetR;
         float rvWet = startRvWet;
+        float sideScale = startSideScale;
+        float itdL = startItdL;
+        float itdR = startItdR;
+        float erWet = startErWet;
 
         float* __restrict cMemL = combMemL.data();
         float* __restrict cMemR = combMemR.data();
@@ -204,27 +320,107 @@ struct SpatialDspCore {
                 }
             }
 
-            // 1. Pan + headroom / distance gain.
-            const float xL = inL * pL * gain;
-            const float xR = inR * pR * gain;
+            float directL;
+            float directR;
+            float revFeedL;
+            float revFeedR;
 
-            // 2. Biquad Low-Pass (Direct Form II Transposed) + biquadWet mix.
-            const float yL = b0 * xL + lz1L;
-            lz1L = b1 * xL - a1 * yL + lz2L;
-            lz2L = b2 * xL - a2 * yL;
+            if constexpr (RunBinaural) {
+                // 1. Complementary 120 Hz Bass-Anchor Crossover (0 dB flat sum).
+                lbassLpL += lbassAlpha * (inL - lbassLpL);
+                lbassLpR += lbassAlpha * (inR - lbassLpR);
+                const float highL = inL - lbassLpL;
+                const float highR = inR - lbassLpR;
+                const float bassCenter = 0.5f * (lbassLpL + lbassLpR);
+                const float anchBassL = (lbassLpL + (bassCenter - lbassLpL) * 0.80f) * kInvSqrt2 * gain;
+                const float anchBassR = (lbassLpR + (bassCenter - lbassLpR) * 0.80f) * kInvSqrt2 * gain;
 
-            const float yR = b0 * xR + lz1R;
-            lz1R = b1 * xR - a1 * yR + lz2R;
-            lz2R = b2 * xR - a2 * yR;
+                // 2. Mid/Side Angular Stereo Stage Projection (preserves hard-panned instruments).
+                const float midH = 0.5f * (highL + highR);
+                const float sideH = 0.5f * (highL - highR) * sideScale;
+                const float panLIn = (midH + sideH) * pL * gain;
+                const float panRIn = (midH - sideH) * pR * gain;
 
-            const float afterBqL = xL + (yL - xL) * bqWet;
-            const float afterBqR = xR + (yR - xR) * bqWet;
+                // 3. True Woodworth ITD Fractional Delay Line (far ear delayed 0..0.58ms).
+                itdBufL[lItdW] = panLIn;
+                itdBufR[lItdW] = panRIn;
+                const float delL = readFractionalDelay(itdBufL, lItdW, itdL);
+                const float delR = readFractionalDelay(itdBufR, lItdW, itdR);
+                lItdW = (lItdW + 1) & kItdMask;
 
-            // 3. Jezar's Freeverb (8 parallel LP-comb + 4 series allpass per channel).
+                // 4. Asymmetric Per-Ear Head-Shadow Biquad (near ear bright, far ear skull-shadowed).
+                const float yL = b0L * delL + lz1L;
+                lz1L = b1L * delL - a1L * yL + lz2L;
+                lz2L = b2L * delL - a2L * yL;
+
+                const float yR = b0R * delR + lz1R;
+                lz1R = b1R * delR - a1R * yR + lz2R;
+                lz2R = b2R * delR - a2R * yR;
+
+                const float shL = delL + (yL - delL) * bqWetL;
+                const float shR = delR + (yR - delR) * bqWetR;
+
+                // 5. Blauert Pinna Elevation / Front-Back Peaking EQ.
+                const float pinL = pb0 * shL + lpz1L;
+                lpz1L = pb1 * shL - pa1 * pinL + lpz2L;
+                lpz2L = pb2 * shL - pa2 * pinL;
+
+                const float pinR = pb0 * shR + lpz1R;
+                lpz1R = pb1 * shR - pa1 * pinR + lpz2R;
+                lpz2R = pb2 * shR - pa2 * pinR;
+
+                // 6. 4-Tap Stereo Directional Early Reflections (high-passed > 120 Hz for clarity).
+                erBufL[lErW] = pinL;
+                erBufR[lErW] = pinR;
+                float erOutL = 0.0f;
+                float erOutR = 0.0f;
+                if (erWet > 1e-4f) {
+                    const float rawErL =
+                        erBufL[(lErW - erL0) & kErMask] * 0.46f +
+                        erBufR[(lErW - erL1) & kErMask] * -0.34f +
+                        erBufL[(lErW - erL2) & kErMask] * 0.26f +
+                        erBufR[(lErW - erL3) & kErMask] * -0.20f;
+                    const float rawErR =
+                        erBufR[(lErW - erR0) & kErMask] * 0.46f +
+                        erBufL[(lErW - erR1) & kErMask] * -0.34f +
+                        erBufR[(lErW - erR2) & kErMask] * 0.26f +
+                        erBufL[(lErW - erR3) & kErMask] * -0.20f;
+                    lerLpL += lerAirAlpha * (rawErL - lerLpL);
+                    lerLpR += lerAirAlpha * (rawErR - lerLpR);
+                    erOutL = lerLpL * erWet;
+                    erOutR = lerLpR * erWet;
+                }
+                lErW = (lErW + 1) & kErMask;
+
+                directL = pinL + anchBassL + erOutL;
+                directR = pinR + anchBassR + erOutR;
+                // Keep sub-bass out of Freeverb for tight, studio-clean low end.
+                revFeedL = pinL;
+                revFeedR = pinR;
+            } else {
+                // Live Space exact path (untouched acoustic signature).
+                const float xL = inL * pL * gain;
+                const float xR = inR * pR * gain;
+
+                const float yL = b0L * xL + lz1L;
+                lz1L = b1L * xL - a1L * yL + lz2L;
+                lz2L = b2L * xL - a2L * yL;
+
+                const float yR = b0R * xR + lz1R;
+                lz1R = b1R * xR - a1R * yR + lz2R;
+                lz2R = b2R * xR - a2R * yR;
+
+                directL = xL + (yL - xL) * bqWetL;
+                directR = xR + (yR - xR) * bqWetR;
+                revFeedL = directL;
+                revFeedR = directR;
+            }
+
+            // Jezar's Freeverb (8 parallel LP-comb + 4 series allpass per channel).
             float procL;
             float procR;
             if constexpr (RunFreeverb) {
-                const float revIn = (afterBqL + afterBqR) * kFixedGain;
+                const float revIn = (revFeedL + revFeedR) * kFixedGain;
                 float accL = 0.0f;
                 float accR = 0.0f;
 
@@ -273,14 +469,14 @@ struct SpatialDspCore {
                 const float revOutL = apL * wet1 + apR * wet2;
                 const float revOutR = apR * wet1 + apL * wet2;
 
-                procL = afterBqL + (revOutL - afterBqL) * rvWet;
-                procR = afterBqR + (revOutR - afterBqR) * rvWet;
+                procL = directL + (revOutL - directL) * rvWet;
+                procR = directR + (revOutR - directR) * rvWet;
             } else {
-                procL = afterBqL;
-                procR = afterBqR;
+                procL = directL;
+                procR = directR;
             }
 
-            // 4. Master dry/wet blend + transparent soft limiter.
+            // Master dry/wet blend + transparent soft limiter.
             const float finalL = softLimit(inL + (procL - inL) * blend);
             const float finalR = softLimit(inR + (procR - inR) * blend);
 
@@ -296,18 +492,108 @@ struct SpatialDspCore {
             pL += panLStep;
             pR += panRStep;
             gain += gainStep;
-            bqWet += bqWetStep;
+            bqWetL += bqWetLStep;
+            bqWetR += bqWetRStep;
             rvWet += rvWetStep;
+            if constexpr (RunBinaural) {
+                sideScale += sideScaleStep;
+                itdL += itdLStep;
+                itdR += itdRStep;
+                erWet += erWetStep;
+            }
         }
 
         z1L = flushDenormal(lz1L);
         z2L = flushDenormal(lz2L);
         z1R = flushDenormal(lz1R);
         z2R = flushDenormal(lz2R);
+        if constexpr (RunBinaural) {
+            bassLpL = flushDenormal(lbassLpL);
+            bassLpR = flushDenormal(lbassLpR);
+            pz1L = flushDenormal(lpz1L);
+            pz2L = flushDenormal(lpz2L);
+            pz1R = flushDenormal(lpz1R);
+            pz2R = flushDenormal(lpz2R);
+            erLpL = flushDenormal(lerLpL);
+            erLpR = flushDenormal(lerLpR);
+            itdWriteIdx = lItdW;
+            erWriteIdx = lErW;
+        }
         if constexpr (RunFreeverb) {
             for (int c = 0; c < kNumCombs; ++c) {
                 combStoreL[c] = flushDenormal(combStoreL[c]);
                 combStoreR[c] = flushDenormal(combStoreR[c]);
+            }
+        }
+    }
+
+    template <bool IsFloat, bool IsMono>
+    void dispatchBinauralAndReverb(
+        bool runBinaural,
+        bool runFreeverb,
+        const uint8_t* __restrict inPtr,
+        uint8_t* __restrict outPtr,
+        int frames,
+        float b0L, float b1L, float b2L, float a1L, float a2L,
+        float b0R, float b1R, float b2R, float a1R, float a2R,
+        float pb0, float pb1, float pb2, float pa1, float pa2,
+        float startBlend, float blendStep,
+        float startPanL, float panLStep,
+        float startPanR, float panRStep,
+        float startGain, float gainStep,
+        float startBqWetL, float bqWetLStep,
+        float startBqWetR, float bqWetRStep,
+        float startRvWet, float rvWetStep,
+        float startSideScale, float sideScaleStep,
+        float startItdL, float itdLStep,
+        float startItdR, float itdRStep,
+        float startErWet, float erWetStep,
+        float feedback, float damp1, float damp2,
+        float wet1, float wet2
+    ) noexcept {
+        if (runBinaural) {
+            if (runFreeverb) {
+                processLoop<IsFloat, IsMono, true, true>(
+                    inPtr, outPtr, frames,
+                    b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                    pb0, pb1, pb2, pa1, pa2,
+                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                    startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                    startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                    startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                    feedback, damp1, damp2, wet1, wet2);
+            } else {
+                processLoop<IsFloat, IsMono, true, false>(
+                    inPtr, outPtr, frames,
+                    b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                    pb0, pb1, pb2, pa1, pa2,
+                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                    startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                    startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                    startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                    feedback, damp1, damp2, wet1, wet2);
+            }
+        } else {
+            if (runFreeverb) {
+                processLoop<IsFloat, IsMono, false, true>(
+                    inPtr, outPtr, frames,
+                    b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                    pb0, pb1, pb2, pa1, pa2,
+                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                    startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                    startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                    startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                    feedback, damp1, damp2, wet1, wet2);
+            } else {
+                processLoop<IsFloat, IsMono, false, false>(
+                    inPtr, outPtr, frames,
+                    b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                    pb0, pb1, pb2, pa1, pa2,
+                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                    startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                    startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                    startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                    feedback, damp1, damp2, wet1, wet2);
             }
         }
     }
@@ -372,11 +658,22 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
     jint frames,
     jboolean isFloatPcm,
     jboolean isMono,
-    jfloat b0,
-    jfloat b1,
-    jfloat b2,
-    jfloat a1,
-    jfloat a2,
+    jboolean runBinaural,
+    jfloat b0L,
+    jfloat b1L,
+    jfloat b2L,
+    jfloat a1L,
+    jfloat a2L,
+    jfloat b0R,
+    jfloat b1R,
+    jfloat b2R,
+    jfloat a1R,
+    jfloat a2R,
+    jfloat pb0,
+    jfloat pb1,
+    jfloat pb2,
+    jfloat pa1,
+    jfloat pa2,
     jfloat startBlend,
     jfloat blendStep,
     jfloat startPanL,
@@ -385,10 +682,20 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
     jfloat panRStep,
     jfloat startGain,
     jfloat gainStep,
-    jfloat startBqWet,
-    jfloat bqWetStep,
+    jfloat startBqWetL,
+    jfloat bqWetLStep,
+    jfloat startBqWetR,
+    jfloat bqWetRStep,
     jfloat startRvWet,
     jfloat rvWetStep,
+    jfloat startSideScale,
+    jfloat sideScaleStep,
+    jfloat startItdL,
+    jfloat itdLStep,
+    jfloat startItdR,
+    jfloat itdRStep,
+    jfloat startErWet,
+    jfloat erWetStep,
     jfloat roomSize,
     jfloat damp,
     jfloat width
@@ -411,66 +718,51 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
 
     const float endRvWet = startRvWet + rvWetStep * static_cast<float>(frames);
     const bool runFreeverb = (startRvWet > 1e-4f || endRvWet > 1e-4f);
+    const bool binaural = (runBinaural != JNI_FALSE);
 
     if (isFloatPcm) {
         if (isMono) {
-            if (runFreeverb) {
-                core->processLoop<true, true, true>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            } else {
-                core->processLoop<true, true, false>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            }
+            core->dispatchBinauralAndReverb<true, true>(
+                binaural, runFreeverb, inPtr, outPtr, frames,
+                b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                pb0, pb1, pb2, pa1, pa2,
+                startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                feedback, damp1, damp2, wet1, wet2);
         } else {
-            if (runFreeverb) {
-                core->processLoop<true, false, true>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            } else {
-                core->processLoop<true, false, false>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            }
+            core->dispatchBinauralAndReverb<true, false>(
+                binaural, runFreeverb, inPtr, outPtr, frames,
+                b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                pb0, pb1, pb2, pa1, pa2,
+                startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                feedback, damp1, damp2, wet1, wet2);
         }
     } else {
         if (isMono) {
-            if (runFreeverb) {
-                core->processLoop<false, true, true>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            } else {
-                core->processLoop<false, true, false>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            }
+            core->dispatchBinauralAndReverb<false, true>(
+                binaural, runFreeverb, inPtr, outPtr, frames,
+                b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                pb0, pb1, pb2, pa1, pa2,
+                startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                feedback, damp1, damp2, wet1, wet2);
         } else {
-            if (runFreeverb) {
-                core->processLoop<false, false, true>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            } else {
-                core->processLoop<false, false, false>(
-                    inPtr, outPtr, frames, b0, b1, b2, a1, a2,
-                    startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
-                    startGain, gainStep, startBqWet, bqWetStep, startRvWet, rvWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
-            }
+            core->dispatchBinauralAndReverb<false, false>(
+                binaural, runFreeverb, inPtr, outPtr, frames,
+                b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
+                pb0, pb1, pb2, pa1, pa2,
+                startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
+                startGain, gainStep, startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
+                startRvWet, rvWetStep, startSideScale, sideScaleStep,
+                startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
+                feedback, damp1, damp2, wet1, wet2);
         }
     }
 }

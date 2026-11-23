@@ -389,4 +389,223 @@ class SpatialAudioProcessorTest {
         assertTrue("Deck A (OFF) must remain bright at 6kHz (rmsA=$rmsA)", rmsA > 0.30)
         assertTrue("Deck B (Underwater) must attenuate 6kHz independently (rmsB=$rmsB)", rmsB < rmsA * 0.25)
     }
+
+    private fun measureStereoRms(samples: FloatArray, skipFrames: Int = 256): Pair<Double, Double> {
+        var sumL = 0.0
+        var sumR = 0.0
+        var count = 0
+        var f = skipFrames
+        val totalFrames = samples.size / 2
+        while (f < totalFrames) {
+            val l = samples[f * 2]
+            val r = samples[f * 2 + 1]
+            sumL += l * l
+            sumR += r * r
+            count++
+            f++
+        }
+        return sqrt(sumL / count) to sqrt(sumR / count)
+    }
+
+    @Test
+    fun trueBinauralBassAnchorKeepsSubBassCenteredWhileMidrangeOrbits() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.ORBIT,
+                orbitSpeedSeconds = 60,
+                spatialDepth = 1.0,
+                panWidth = 1.0,
+            ),
+        )
+
+        // Park at hard right (sin(pi/2) = +1.0).
+        processor.setPhaseForTest(PI * 0.5)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 50.0, amplitude = 0.5f))
+        val (subL, subR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        val subBalance = minOf(subL, subR) / maxOf(subL, subR)
+        assertTrue(
+            "50 Hz sub-bass must stay solidly anchored near center (subL=$subL, subR=$subR, ratio=$subBalance)",
+            subBalance > 0.72,
+        )
+
+        processor.setPhaseForTest(PI * 0.5)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 1200.0, amplitude = 0.5f))
+        val (midL, midR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        assertTrue(
+            "1.2 kHz midrange must orbit strongly to the right ear (midL=$midL, midR=$midR)",
+            midR > midL * 2.0,
+        )
+    }
+
+    @Test
+    fun trueBinauralItdDelaysFarEarOnHeadphonesAndDisablesOnSpeakerCar() {
+        fun measureImpulsePeakIndices(profile: SpatialOutputProfile): Pair<Int, Int> {
+            val processor = SpatialAudioProcessor()
+            processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+            processor.updateConfig(
+                SpatialConfigSnapshot(
+                    eightDEnabled = true,
+                    outputProfile = profile,
+                    spatialPattern = SpatialPatternKind.ORBIT,
+                    orbitSpeedSeconds = 60,
+                    spatialDepth = 1.0,
+                    panWidth = 1.0,
+                ),
+            )
+            // Park hard right -> Left ear is far ear and must be delayed by Woodworth ITD.
+            processor.setPhaseForTest(PI * 0.5)
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+            val frames = 512
+            val impulse = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (i in 0 until frames) {
+                val v = if (i == 64) 0.8f else 0.0f
+                impulse.putFloat(v)
+                impulse.putFloat(v)
+            }
+            impulse.flip()
+
+            processor.queueInput(impulse)
+            val out = readFloatStereo(processor.output)
+            var peakIdxL = 0
+            var peakValL = -1f
+            var peakIdxR = 0
+            var peakValR = -1f
+            // Search first 120 samples (before Early Reflections arrive at ~350 samples).
+            for (f in 60 until 120) {
+                val aL = abs(out[f * 2])
+                val aR = abs(out[f * 2 + 1])
+                if (aL > peakValL) {
+                    peakValL = aL
+                    peakIdxL = f
+                }
+                if (aR > peakValR) {
+                    peakValR = aR
+                    peakIdxR = f
+                }
+            }
+            return peakIdxL to peakIdxR
+        }
+
+        val (hpL, hpR) = measureImpulsePeakIndices(SpatialOutputProfile.HEADPHONES)
+        val hpDelaySamples = hpL - hpR
+        assertTrue(
+            "Headphones hard-right must delay far Left ear by ~0.3-0.65ms (15..32 samples at 48kHz), got $hpDelaySamples (L=$hpL, R=$hpR)",
+            hpDelaySamples in 15..32,
+        )
+
+        val (spkL, spkR) = measureImpulsePeakIndices(SpatialOutputProfile.SPEAKER)
+        assertTrue(
+            "Speaker profile must disable synthetic ITD (only <=2 samples biquad group delay allowed), got diff=${abs(spkL - spkR)}",
+            abs(spkL - spkR) <= 2,
+        )
+
+        val (carL, carR) = measureImpulsePeakIndices(SpatialOutputProfile.CAR)
+        assertTrue(
+            "Car profile must disable synthetic ITD (only <=2 samples biquad group delay allowed), got diff=${abs(carL - carR)}",
+            abs(carL - carR) <= 2,
+        )
+    }
+
+    @Test
+    fun trueBinauralAsymmetricHeadShadowAndCrossfeedWorkTogether() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.ORBIT,
+                orbitSpeedSeconds = 60,
+                spatialDepth = 1.0,
+                panWidth = 1.0,
+            ),
+        )
+
+        // 1. Asymmetric head-shadow: park hard LEFT (phase = 3*pi/2).
+        //    Near (Left) ear stays bright at 10 kHz; far (Right) ear is skull-shadowed.
+        processor.setPhaseForTest(PI * 1.5)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 500.0, amplitude = 0.5f))
+        val (midL, midR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+
+        processor.setPhaseForTest(PI * 1.5)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 10000.0, amplitude = 0.5f))
+        val (hiL, hiR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+
+        val nearBrightness = hiL / midL
+        val farBrightness = hiR / midR
+        assertTrue(
+            "Far (Right) ear must be significantly darker at 10kHz than near (Left) ear (near=$nearBrightness, far=$farBrightness)",
+            farBrightness < nearBrightness * 0.60,
+        )
+
+        // 2. Stereo stage rotation (Mid/Side): 100% hard-left guitar while orbit is hard RIGHT
+        //    must still project substantial rotated energy into the Right ear (never muted out!).
+        processor.setPhaseForTest(PI * 0.5)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        val hardLeftGuitar = ByteBuffer.allocateDirect(4096 * 2 * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until 4096) {
+            val s = (sin(2.0 * PI * 1000.0 * i / 48000.0) * 0.6).toFloat()
+            hardLeftGuitar.putFloat(s)
+            hardLeftGuitar.putFloat(0.0f)
+        }
+        hardLeftGuitar.flip()
+        processor.queueInput(hardLeftGuitar)
+        val (_, guitarRightRms) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        assertTrue(
+            "Hard-left instrument must rotate into Right ear instead of vanishing (rmsR=$guitarRightRms)",
+            guitarRightRms > 0.08,
+        )
+    }
+
+    @Test
+    fun trueBinauralPinnaDifferentiatesDomeOverheadFromRear() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+
+        // Dome overhead apex (phase = 0 -> elevation = 1.0, Blauert +3.2 dB @ 7.8 kHz).
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.DOME,
+                orbitSpeedSeconds = 60,
+                spatialDepth = 1.0,
+            ),
+        )
+        processor.setPhaseForTest(0.0)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 7800.0, amplitude = 0.4f))
+        val (domeL, domeR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+
+        // Orbit behind head (phase = pi -> rearness = 1.0, rear shadow + rear Blauert notch).
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.ORBIT,
+                orbitSpeedSeconds = 60,
+                spatialDepth = 1.0,
+            ),
+        )
+        processor.setPhaseForTest(PI)
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(makeSineFloat(4096, freqHz = 7800.0, amplitude = 0.4f))
+        val (rearL, rearR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+
+        val domeAvg = (domeL + domeR) * 0.5
+        val rearAvg = (rearL + rearR) * 0.5
+        assertTrue(
+            "Dome overhead must exhibit a distinctly brighter 7.8 kHz Blauert pinna cue than Orbit rear (dome=$domeAvg, rear=$rearAvg)",
+            domeAvg > rearAvg * 1.45,
+        )
+    }
 }

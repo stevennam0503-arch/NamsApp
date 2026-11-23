@@ -1922,8 +1922,14 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                 _SpaceSlider(
                   label: l10n.spaceWidth,
                   value: _settings.panWidth,
-                  min: _settings.outputProfile == OutputProfile.tws ? 0.15 : 0,
-                  max: _settings.outputProfile == OutputProfile.tws ? 0.88 : 1,
+                  min: _settings.outputProfile == OutputProfile.tws &&
+                          _settings.spatialPattern != SpatialPattern.wildBreeze
+                      ? 0.15
+                      : 0,
+                  max: _settings.outputProfile == OutputProfile.tws &&
+                          _settings.spatialPattern != SpatialPattern.wildBreeze
+                      ? 0.88
+                      : 1,
                   divisions: 100,
                   onChanged: (value) => _update(
                     (settings) => settings.copyWith(panWidth: value),

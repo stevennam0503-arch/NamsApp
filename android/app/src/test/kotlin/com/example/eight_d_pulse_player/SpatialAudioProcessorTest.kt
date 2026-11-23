@@ -610,53 +610,76 @@ class SpatialAudioProcessorTest {
     }
 
     @Test
-    fun wildBreezeHyper3DSplitsThreeBandsCounterOrbitsAndUnlocksTws() {
+    fun wildBreezeHyper3DDeliversAllSixDistinctDirectionsDryAndExtremeOnTws() {
         val processor = SpatialAudioProcessor()
         processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        // Even with TWS default spatialDepth = 0.38 and panWidth = 0.78, WildBreeze unleashes full 6-direction HRTF!
         processor.updateConfig(
             SpatialConfigSnapshot(
                 eightDEnabled = true,
                 outputProfile = SpatialOutputProfile.TWS,
                 spatialPattern = SpatialPatternKind.WILD_BREEZE,
                 orbitSpeedSeconds = 60,
-                spatialDepth = 1.0,
-                panWidth = 1.0,
+                spatialDepth = 0.38,
+                panWidth = 0.78,
             ),
         )
 
-        // Choose phase = 0.5*pi -> xBody = +1.0 (Body swings HARD RIGHT),
-        // while phaseAir = -1.5*(0.5*pi) + 0.5*pi = -0.25*pi -> xAir < 0 (Air counter-orbits LEFT!).
-        val testPhase = PI * 0.5
-
-        // Band 1: 50 Hz Sub-bass stays solidly chest-anchored near center.
-        processor.setPhaseForTest(testPhase)
+        // 1. HARD RIGHT (u = 0.5*pi): extreme Virtual-Barbershop separation (> 20 dB!) & near-field ITD.
+        processor.setPhaseForTest(PI * 0.5)
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        processor.queueInput(makeSineFloat(4096, freqHz = 50.0, amplitude = 0.5f))
-        val (subL, subR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
-        val subRatio = minOf(subL, subR) / maxOf(subL, subR)
+        processor.queueInput(makeSineFloat(4096, freqHz = 2000.0, amplitude = 0.45f))
+        val (rightSideL, rightSideR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
         assertTrue(
-            "WildBreeze 50Hz sub-bass must stay chest-anchored near center (subL=$subL, subR=$subR, ratio=$subRatio)",
-            subRatio > 0.72,
+            "Hard Right must deliver extreme ASMR ear separation even on TWS (L=$rightSideL, R=$rightSideR)",
+            rightSideR > rightSideL * 10.0,
         )
 
-        // Band 2: 900 Hz Vocal/Body swings EXTREME RIGHT even on TWS (unlocked ASMR contrast!).
-        processor.setPhaseForTest(testPhase)
+        // 2. HARD LEFT (u = 1.5*pi): mirror extreme separation on Left ear.
+        processor.setPhaseForTest(PI * 1.5)
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        processor.queueInput(makeSineFloat(4096, freqHz = 900.0, amplitude = 0.5f))
-        val (bodyL, bodyR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        processor.queueInput(makeSineFloat(4096, freqHz = 2000.0, amplitude = 0.45f))
+        val (leftSideL, leftSideR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
         assertTrue(
-            "WildBreeze 900Hz body must swing strongly RIGHT even on TWS (bodyL=$bodyL, bodyR=$bodyR)",
-            bodyR > bodyL * 2.8,
+            "Hard Left must deliver extreme ASMR ear separation even on TWS (L=$leftSideL, R=$leftSideR)",
+            leftSideL > leftSideR * 10.0,
         )
 
-        // Band 3: 9000 Hz Air/Hi-hat counter-orbits LEFT while body is on the RIGHT!
-        processor.setPhaseForTest(testPhase)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        processor.queueInput(makeSineFloat(4096, freqHz = 9000.0, amplitude = 0.4f))
-        val (airL, airR) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+        // 3. FRONT (u = 0) vs BEHIND NECK (u = pi): dramatic front/back contrast at 2.6 kHz & 8 kHz!
+        fun measureAtPhase(phase: Double, freqHz: Double): Double {
+            processor.setPhaseForTest(phase)
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            processor.queueInput(makeSineFloat(4096, freqHz = freqHz, amplitude = 0.4f))
+            val (l, r) = measureStereoRms(readFloatStereo(processor.output), skipFrames = 1024)
+            return (l + r) * 0.5
+        }
+
+        val front2k6 = measureAtPhase(0.0, 2600.0)
+        val back2k6 = measureAtPhase(PI, 2600.0)
+        val front8k = measureAtPhase(0.0, 8000.0)
+        val back8k = measureAtPhase(PI, 8000.0)
         assertTrue(
-            "WildBreeze 9kHz air halo must counter-orbit to the LEFT ear while body is RIGHT (airL=$airL, airR=$airR)",
-            airL > airR * 1.5,
+            "Front must be dramatically more present than Behind Neck at 2.6 kHz (front=$front2k6, back=$back2k6)",
+            front2k6 > back2k6 * 2.0,
+        )
+        assertTrue(
+            "Behind Neck must heavily attenuate 8 kHz compared to Front (front=$front8k, back=$back8k)",
+            front8k > back8k * 2.5,
+        )
+
+        // 4. OVERHEAD CROWN (u = 2*pi) vs DEEP UNDER FEET (u = 3*pi):
+        //    Overhead lifts 9 kHz zenith peak while Under-Feet boosts heavy 380 Hz torso/floor resonance!
+        val overhead9k = measureAtPhase(2.0 * PI, 9000.0)
+        val underFeet9k = measureAtPhase(3.0 * PI, 9000.0)
+        val overhead380 = measureAtPhase(2.0 * PI, 380.0)
+        val underFeet380 = measureAtPhase(3.0 * PI, 380.0)
+        assertTrue(
+            "Overhead crown must soar at 9 kHz vs Under-Feet (overhead=$overhead9k, underFeet=$underFeet9k)",
+            overhead9k > underFeet9k * 2.5,
+        )
+        assertTrue(
+            "Under-Feet must carry heavy 380 Hz chest/floor weight vs Overhead (underFeet=$underFeet380, overhead=$overhead380)",
+            underFeet380 > overhead380 * 1.5,
         )
     }
 }

@@ -14,7 +14,8 @@ const String media3EventChannelName =
 /// Stage 1 provides single-deck PCM playback, built-in Sonic speed/pitch,
 /// and 2-slot `[current, next]` gapless pre-buffering with a locally anchored
 /// monotonic position clock (zero periodic MethodChannel polling).
-class Media3AudioEngineAdapter implements AudioEngineAdapter {
+class Media3AudioEngineAdapter
+    implements AudioEngineAdapter, FszDirectorControl {
   Media3AudioEngineAdapter({
     MethodChannel? methodChannel,
     EventChannel? eventChannel,
@@ -354,6 +355,27 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
   }
 
   @override
+  Future<void> setFszLockedScene(String? scene) async {
+    if (!_initialized) await initialize();
+    await _methodChannel.invokeMethod<void>(
+      'setFszLockedScene',
+      {'scene': scene},
+    );
+  }
+
+  @override
+  Future<void> setFszTelemetryEnabled(bool enabled) async {
+    if (!_initialized) {
+      if (!enabled) return;
+      await initialize();
+    }
+    await _methodChannel.invokeMethod<void>(
+      'setFszTelemetryEnabled',
+      {'enabled': enabled},
+    );
+  }
+
+  @override
   Future<void> releaseResources() async {
     final wasInitialized = _initialized;
     _initialized = false;
@@ -492,6 +514,31 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
             !_clockRunning) {
           _events.add(AudioPositionSyncEvent(after));
         }
+      case 'fszTelemetry':
+        final activeScene = map['activeScene'] as String? ?? 'core';
+        final lockedScene = map['lockedScene'] as String?;
+        final beatPulse = (map['beatPulse'] as num?)?.toDouble() ?? 0.0;
+        final rawWeights = map['weights'];
+        final weights = <String, double>{};
+        if (rawWeights is Map) {
+          for (final entry in rawWeights.entries) {
+            final k = entry.key;
+            final v = entry.value;
+            if (k is String && v is num && v.isFinite) {
+              weights[k] = v.toDouble().clamp(0.0, 1.0);
+            }
+          }
+        }
+        _events.add(
+          AudioFszTelemetryEvent(
+            FszDirectorTelemetry(
+              activeScene: activeScene,
+              lockedScene: lockedScene,
+              weights: weights,
+              beatPulse: beatPulse.clamp(0.0, 1.0),
+            ),
+          ),
+        );
     }
   }
 }

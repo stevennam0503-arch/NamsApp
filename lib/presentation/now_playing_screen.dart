@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../data/audio_engine_adapter.dart';
 import '../data/lyrics_repository.dart';
 import '../domain/app_settings.dart';
 import '../domain/lyric_line.dart';
@@ -1753,6 +1754,27 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
     unawaited(widget.controller.previewSpatialSettings(nextSettings));
   }
 
+  Future<void> _openFszDirectorDeck() async {
+    await HapticFeedback.mediumImpact();
+    if (!mounted) return;
+    if (_settings.spatialPattern != SpatialPattern.fsz ||
+        !_settings.eightDEnabled) {
+      _update(
+        (settings) => settings.copyWith(
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+          spatialPattern: SpatialPattern.fsz,
+        ),
+      );
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _FszDirectorDeckSheet(controller: widget.controller),
+    );
+  }
+
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
@@ -1894,24 +1916,81 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                   runSpacing: 8,
                   children: [
                     for (final pattern in SpatialPattern.values)
-                      ChoiceChip(
-                        avatar: switch (pattern) {
-                          SpatialPattern.wildBreeze =>
-                            const Icon(Icons.auto_awesome_rounded, size: 16),
-                          SpatialPattern.fsz =>
-                            const Icon(Icons.graphic_eq_rounded, size: 16),
-                          _ => null,
-                        },
-                        label: Text(_spatialPatternLabel(l10n, pattern)),
-                        selected: _settings.spatialPattern == pattern,
-                        selectedColor: accent.withValues(alpha: 0.22),
-                        onSelected: (_) => _update(
-                          (settings) =>
-                              settings.copyWith(spatialPattern: pattern),
+                      if (pattern == SpatialPattern.fsz)
+                        GestureDetector(
+                          onLongPress: _openFszDirectorDeck,
+                          child: ValueListenableBuilder<FszDirectorTelemetry>(
+                            valueListenable:
+                                widget.controller.fszTelemetryListenable,
+                            builder: (context, telemetry, _) {
+                              final isLocked = telemetry.lockedScene != null;
+                              return ChoiceChip(
+                                avatar: Icon(
+                                  isLocked
+                                      ? Icons.lock_rounded
+                                      : Icons.graphic_eq_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(_spatialPatternLabel(l10n, pattern)),
+                                selected: _settings.spatialPattern == pattern,
+                                selectedColor: accent.withValues(alpha: 0.22),
+                                onSelected: (_) => _update(
+                                  (settings) => settings.copyWith(
+                                    spatialPattern: pattern,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        )
+                      else
+                        ChoiceChip(
+                          avatar: pattern == SpatialPattern.wildBreeze
+                              ? const Icon(Icons.auto_awesome_rounded, size: 16)
+                              : null,
+                          label: Text(_spatialPatternLabel(l10n, pattern)),
+                          selected: _settings.spatialPattern == pattern,
+                          selectedColor: accent.withValues(alpha: 0.22),
+                          onSelected: (_) => _update(
+                            (settings) =>
+                                settings.copyWith(spatialPattern: pattern),
+                          ),
                         ),
-                      ),
                   ],
                 ),
+                if (_settings.spatialPattern == SpatialPattern.fsz) ...[
+                  const SizedBox(height: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _openFszDirectorDeck,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.tune_rounded,
+                            size: 15,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Giữ đè fsz hoặc chạm đây để soi & nghe thử 7 chiêu Đạo diễn',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: accent),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 _SpaceSlider(
                   label: l10n.orbitSpeed,
@@ -2381,4 +2460,407 @@ class _SpaceSlider extends StatelessWidget {
           ],
         ),
       );
+}
+
+class _FszEffectDescriptor {
+  const _FszEffectDescriptor({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+}
+
+const List<_FszEffectDescriptor> _fszEffectsCatalog = [
+  _FszEffectDescriptor(
+    id: 'whisper',
+    title: 'Dí sát thì thầm',
+    subtitle: 'ASMR khô ráo sát thái dương',
+    icon: Icons.hearing_rounded,
+    color: Color(0xFF43E0D3),
+  ),
+  _FszEffectDescriptor(
+    id: 'hollowTwin',
+    title: 'Tách đôi rỗng tâm',
+    subtitle: 'Đứng yên 8D · 2 giọng sau gáy',
+    icon: Icons.people_alt_rounded,
+    color: Color(0xFF7CE8FF),
+  ),
+  _FszEffectDescriptor(
+    id: 'abyss',
+    title: 'Hố đen hút xa',
+    subtitle: 'Rút bass vào xa rồi bung mạnh',
+    icon: Icons.cyclone_rounded,
+    color: Color(0xFF8C9EFF),
+  ),
+  _FszEffectDescriptor(
+    id: 'doppler',
+    title: 'Xoáy Doppler ngược',
+    subtitle: 'Vút méo cao độ + bóng xoay ngược',
+    icon: Icons.tornado_rounded,
+    color: Color(0xFFFFB74D),
+  ),
+  _FszEffectDescriptor(
+    id: 'beatGravity',
+    title: 'Nhịp đập theo Bass',
+    subtitle: 'Vòm cao + sub phập phồng theo kick',
+    icon: Icons.graphic_eq_rounded,
+    color: Color(0xFFFF6E91),
+  ),
+  _FszEffectDescriptor(
+    id: 'shards',
+    title: 'Mảnh vang quay tròn',
+    subtitle: 'Cắt đuôi giọng nảy Trái → Gáy → Phải',
+    icon: Icons.auto_awesome_rounded,
+    color: Color(0xFF69F0AE),
+  ),
+  _FszEffectDescriptor(
+    id: 'halo',
+    title: 'Thoát khỏi hộp sọ',
+    subtitle: 'Khử crosstalk đẩy nhạc rộng ngoài đầu',
+    icon: Icons.blur_circular_rounded,
+    color: Color(0xFFCE93D8),
+  ),
+];
+
+class _FszDirectorDeckSheet extends StatefulWidget {
+  const _FszDirectorDeckSheet({required this.controller});
+
+  final MusicController controller;
+
+  @override
+  State<_FszDirectorDeckSheet> createState() => _FszDirectorDeckSheetState();
+}
+
+class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.controller.setFszTelemetryEnabled(true));
+  }
+
+  @override
+  void dispose() {
+    unawaited(widget.controller.setFszTelemetryEnabled(false));
+    super.dispose();
+  }
+
+  String _sceneDisplayName(String sceneId) {
+    if (sceneId == 'core') return 'Nền 6D Cốt lõi';
+    for (final item in _fszEffectsCatalog) {
+      if (item.id == sceneId) return item.title;
+    }
+    return sceneId;
+  }
+
+  Future<void> _selectScene(String? sceneId) async {
+    await HapticFeedback.selectionClick();
+    await widget.controller.setFszLockedScene(sceneId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    const accent = Color(0xFF43E0D3);
+    return SafeArea(
+      child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+        ),
+        decoration: BoxDecoration(
+          color: colorScheme.surface.withValues(alpha: 0.98),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          border: Border.all(color: accent.withValues(alpha: 0.34)),
+        ),
+        child: ValueListenableBuilder<FszDirectorTelemetry>(
+          valueListenable: widget.controller.fszTelemetryListenable,
+          builder: (context, telemetry, _) {
+            final isAuto = telemetry.lockedScene == null;
+            final beatGlow = telemetry.beatPulse.clamp(0.0, 1.0);
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: colorScheme.onSurfaceVariant
+                            .withValues(alpha: 0.42),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 120),
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: accent.withValues(
+                            alpha: (0.55 + 0.45 * beatGlow).clamp(0.0, 1.0),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: accent.withValues(
+                                alpha: (0.25 + 0.55 * beatGlow).clamp(0.0, 1.0),
+                              ),
+                              blurRadius: 6 + 10 * beatGlow,
+                              spreadRadius: 1 + 2 * beatGlow,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Đạo diễn fsz · 7 Hiệu ứng',
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isAuto ? accent : const Color(0xFFFFB74D))
+                              .withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: (isAuto ? accent : const Color(0xFFFFB74D))
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Text(
+                          isAuto ? 'TỰ ĐỘNG' : 'KHÓA THỬ',
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: isAuto
+                                        ? accent
+                                        : const Color(0xFFFFB74D),
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.6,
+                                  ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Đang chạy: ${_sceneDisplayName(telemetry.activeScene)}',
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        avatar: Icon(
+                          isAuto
+                              ? Icons.auto_mode_rounded
+                              : Icons.lock_open_rounded,
+                          size: 16,
+                        ),
+                        label: const Text('Tự động'),
+                        selected: isAuto,
+                        selectedColor: accent.withValues(alpha: 0.22),
+                        side: BorderSide(
+                          color: isAuto ? accent : colorScheme.outlineVariant,
+                        ),
+                        onSelected: (_) => _selectScene(null),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const gap = 10.0;
+                      final tileWidth = (constraints.maxWidth - gap) * 0.5;
+                      return Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (final item in _fszEffectsCatalog)
+                            _buildEffectTile(
+                              context,
+                              item: item,
+                              width: tileWidth,
+                              weight: telemetry.weightOf(item.id),
+                              isActive: telemetry.activeScene == item.id,
+                              isLocked: telemetry.lockedScene == item.id,
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Chạm 1 ô để khóa nghe thử ngay chiêu đó · Chạm lại (hoặc chọn Tự động) để giao lại cho Đạo diễn tự biến hóa theo nhạc.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant
+                              .withValues(alpha: 0.85),
+                        ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEffectTile(
+    BuildContext context, {
+    required _FszEffectDescriptor item,
+    required double width,
+    required double weight,
+    required bool isActive,
+    required bool isLocked,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final glowLevel = (isActive || isLocked)
+        ? weight.clamp(0.45, 1.0)
+        : weight.clamp(0.0, 1.0);
+    final lit = isActive || isLocked || weight > 0.14;
+    final percent = (weight * 100).round().clamp(0, 100);
+
+    return SizedBox(
+      width: width,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _selectScene(isLocked ? null : item.id),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            decoration: BoxDecoration(
+              color: lit
+                  ? item.color.withValues(alpha: 0.10 + 0.14 * glowLevel)
+                  : colorScheme.surfaceContainerHighest.withValues(alpha: 0.36),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: lit
+                    ? item.color.withValues(alpha: 0.45 + 0.50 * glowLevel)
+                    : colorScheme.outlineVariant.withValues(alpha: 0.45),
+                width: lit ? 1.45 : 0.9,
+              ),
+              boxShadow: lit
+                  ? [
+                      BoxShadow(
+                        color: item.color.withValues(alpha: 0.24 * glowLevel),
+                        blurRadius: 14,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      item.icon,
+                      size: 19,
+                      color: lit ? item.color : colorScheme.onSurfaceVariant,
+                    ),
+                    const Spacer(),
+                    if (isLocked)
+                      Icon(
+                        Icons.lock_rounded,
+                        size: 14,
+                        color: item.color,
+                      )
+                    else if (isActive)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: item.color,
+                        ),
+                      ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '$percent%',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: lit
+                                ? item.color
+                                : colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.72),
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: lit
+                            ? colorScheme.onSurface
+                            : colorScheme.onSurface.withValues(alpha: 0.88),
+                      ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  item.subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 11.2,
+                        height: 1.25,
+                        color: colorScheme.onSurfaceVariant
+                            .withValues(alpha: lit ? 0.95 : 0.72),
+                      ),
+                ),
+                const SizedBox(height: 9),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 4,
+                    width: double.infinity,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.30),
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: weight.clamp(0.0, 1.0),
+                      child: ColoredBox(color: item.color),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

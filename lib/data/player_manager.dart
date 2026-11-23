@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import '../core/app_constants.dart';
@@ -264,6 +265,31 @@ class PlayerManager {
   String get audioEngineName => _adapter?.engineName ?? 'soloud';
   bool get isAudioOffloadActive => _audioOffloadActive;
   String get audioOffloadReason => _audioOffloadReason;
+  final ValueNotifier<FszDirectorTelemetry> _fszTelemetry =
+      ValueNotifier<FszDirectorTelemetry>(const FszDirectorTelemetry());
+  ValueListenable<FszDirectorTelemetry> get fszTelemetryListenable =>
+      _fszTelemetry;
+
+  Future<void> setFszLockedScene(String? scene) async {
+    final adapter = _adapter;
+    if (adapter != null && adapter is FszDirectorControl) {
+      await (adapter as FszDirectorControl).setFszLockedScene(scene);
+    }
+    final cur = _fszTelemetry.value;
+    _fszTelemetry.value = FszDirectorTelemetry(
+      activeScene: scene ?? cur.activeScene,
+      lockedScene: scene,
+      weights: cur.weights,
+      beatPulse: cur.beatPulse,
+    );
+  }
+
+  Future<void> setFszTelemetryEnabled(bool enabled) async {
+    final adapter = _adapter;
+    if (adapter != null && adapter is FszDirectorControl) {
+      await (adapter as FszDirectorControl).setFszTelemetryEnabled(enabled);
+    }
+  }
   bool get usesEventDrivenBackground =>
       _adapter?.capabilities.pushesTrackCompletionEvents ?? false;
   bool get hasScheduledPositionTimer => _positionTimer != null;
@@ -630,6 +656,8 @@ class PlayerManager {
       case AudioPositionSyncEvent(:final position):
         _position = _boundedPosition(position);
         _publishPosition();
+      case AudioFszTelemetryEvent(:final telemetry):
+        _fszTelemetry.value = telemetry;
     }
   }
 

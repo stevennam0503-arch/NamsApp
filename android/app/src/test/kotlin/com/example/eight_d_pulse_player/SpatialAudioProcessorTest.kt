@@ -707,27 +707,27 @@ class SpatialAudioProcessorTest {
         assertEquals("Warm-up must stay grounded in CORE_6D", FszScene.CORE_6D, director.activeScene)
         feedBlocks(3.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
 
-        // 2. Quiet instrumental breakdown -> triggers VOID_PULL (far-horizon orbit).
+        // 2. Quiet instrumental breakdown -> triggers ABYSS_VACUUM (black-hole pull).
         feedBlocks(2.8, mid = 0.07f, side = 0.06f, sub = 0.01f, vocal = 0.01f, high = 0.015f)
-        assertEquals("Quiet breakdown must trigger VOID_PULL", FszScene.VOID_PULL, director.activeScene)
-        assertTrue("VOID_PULL weight must rise substantially (wVoid=${director.wVoid})", director.wVoid > 0.55)
+        assertEquals("Quiet breakdown must trigger ABYSS_VACUUM", FszScene.ABYSS_VACUUM, director.activeScene)
+        assertTrue("ABYSS_VACUUM weight must rise substantially (wAbyss=${director.wAbyss})", director.wAbyss > 0.55)
 
-        // 3. Sudden Drop surge while inside VOID_PULL -> emergency release straight back to CORE_6D!
+        // 3. Sudden Drop surge while inside ABYSS_VACUUM -> emergency release straight back to CORE_6D!
         feedBlocks(0.4, mid = 0.36f, side = 0.24f, sub = 0.24f, vocal = 0.08f, high = 0.12f)
-        assertEquals("Drop surge must immediately cancel VOID_PULL to CORE_6D", FszScene.CORE_6D, director.activeScene)
+        assertEquals("Drop surge must immediately cancel ABYSS_VACUUM to CORE_6D", FszScene.CORE_6D, director.activeScene)
         assertTrue("Drop punch envelope must activate", director.dropPunchEnv > 0.4)
 
-        // 3b. Soft intimate vocal verse -> triggers WHISPER_RUSH (NOT VOID_PULL!).
+        // 3b. Soft intimate vocal verse -> triggers WHISPER_RUSH (NOT ABYSS_VACUUM!).
         director.reset()
         feedBlocks(5.5, mid = 0.22f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
         feedBlocks(2.8, mid = 0.15f, side = 0.03f, sub = 0.02f, vocal = 0.11f, high = 0.02f)
         assertEquals(
-            "Soft intimate centered vocal must trigger WHISPER_RUSH instead of VOID_PULL",
+            "Soft intimate centered vocal must trigger WHISPER_RUSH instead of ABYSS_VACUUM",
             FszScene.WHISPER_RUSH,
             director.activeScene,
         )
 
-        // 4. Anti-Rap Veto: sustained rapid-fire vocal bursts (6 syllables/sec) MUST NEVER trigger DUAL_REAR_GHOST!
+        // 4. Anti-Rap Veto: sustained rapid-fire vocal bursts (6 syllables/sec) MUST NEVER trigger HOLLOW_TWIN!
         director.reset()
         feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.05f, high = 0.05f)
         val rapSteps = (4.0 / dt).toInt()
@@ -744,30 +744,30 @@ class SpatialAudioProcessorTest {
                 dtSeconds = dt,
             )
             assertTrue(
-                "Fast-flow rap (rate=${director.vocalOnsetRateHz}, sustain=${director.vocalSustain}) must NEVER trigger DUAL_REAR_GHOST",
-                director.activeScene != FszScene.DUAL_REAR_GHOST,
+                "Fast-flow rap (rate=${director.vocalOnsetRateHz}, sustain=${director.vocalSustain}) must NEVER trigger HOLLOW_TWIN",
+                director.activeScene != FszScene.HOLLOW_TWIN,
             )
         }
 
-        // 5. Sustained emotional soaring vocal -> triggers DUAL_REAR_GHOST AND freezes 8D orbit!
+        // 5. Sustained emotional soaring vocal -> triggers HOLLOW_TWIN AND freezes 8D orbit!
         director.reset()
         feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
         feedBlocks(3.5, mid = 0.24f, side = 0.04f, sub = 0.03f, vocal = 0.19f, high = 0.03f)
         assertEquals(
-            "Sustained centered lyrical vocal must trigger DUAL_REAR_GHOST",
-            FszScene.DUAL_REAR_GHOST,
+            "Sustained centered lyrical vocal must trigger HOLLOW_TWIN",
+            FszScene.HOLLOW_TWIN,
             director.activeScene,
         )
         assertTrue(
-            "DUAL_REAR_GHOST must brake/freeze 8D spin (speedMultiplier=${director.speedMultiplier})",
+            "HOLLOW_TWIN must brake/freeze 8D spin (speedMultiplier=${director.speedMultiplier})",
             director.speedMultiplier < 0.30,
         )
 
-        // 6. Rising rhythmic Build-up -> triggers MIRAGE_SPIN with lightning whip-speed multiplier (> 2.2x)!
+        // 6. Rising rhythmic Build-up -> triggers DOPPLER_VORTEX with lightning whip-speed multiplier (> 2.2x)!
         director.reset()
         feedBlocks(5.5, mid = 0.16f, side = 0.12f, sub = 0.04f, vocal = 0.03f, high = 0.02f)
         val buildSteps = (3.5 / dt).toInt()
-        var hitMirage = false
+        var hitDoppler = false
         for (i in 0 until buildSteps) {
             val t = i * dt
             val prog = (t / 3.5).toFloat()
@@ -783,15 +783,72 @@ class SpatialAudioProcessorTest {
                 rawHighRms = hi,
                 dtSeconds = dt,
             )
-            if (director.activeScene == FszScene.MIRAGE_SPIN) {
-                hitMirage = true
+            if (director.activeScene == FszScene.DOPPLER_VORTEX) {
+                hitDoppler = true
             }
         }
-        assertTrue("Rising rhythmic build-up must trigger MIRAGE_SPIN", hitMirage)
+        assertTrue("Rising rhythmic build-up must trigger DOPPLER_VORTEX", hitDoppler)
         assertTrue(
-            "MIRAGE_SPIN must accelerate to vivid whip speed > 2.2x (got=${director.speedMultiplier})",
+            "DOPPLER_VORTEX must accelerate to vivid whip speed > 2.2x (got=${director.speedMultiplier})",
             director.speedMultiplier > 2.2,
         )
+
+        // 6b. Driving steady 4-on-the-floor kick groove -> triggers BEAT_GRAVITY!
+        director.reset()
+        feedBlocks(5.5, mid = 0.18f, side = 0.12f, sub = 0.06f, vocal = 0.03f, high = 0.03f)
+        var hitGravity = false
+        val grooveSteps = (3.5 / dt).toInt()
+        for (i in 0 until grooveSteps) {
+            val t = i * dt
+            val kickOn = (t % 0.48) < 0.045 // ~125 BPM punchy kick
+            director.analyzeBlock(
+                rawMidRms = 0.21f,
+                rawSideRms = 0.12f,
+                rawSubRms = if (kickOn) 0.18f else 0.04f,
+                rawVocalRms = 0.03f,
+                rawHighRms = 0.03f,
+                dtSeconds = dt,
+            )
+            if (director.activeScene == FszScene.BEAT_GRAVITY) hitGravity = true
+        }
+        assertTrue("Steady driving kick groove must trigger BEAT_GRAVITY", hitGravity)
+
+        // 6c. Wide stereo lush instrumental chorus -> triggers OUT_OF_HEAD_HALO!
+        director.reset()
+        feedBlocks(5.5, mid = 0.20f, side = 0.10f, sub = 0.06f, vocal = 0.03f, high = 0.04f)
+        feedBlocks(3.5, mid = 0.14f, side = 0.15f, sub = 0.05f, vocal = 0.02f, high = 0.04f)
+        assertEquals(
+            "Wide lush stereo instrumental passage must trigger OUT_OF_HEAD_HALO",
+            FszScene.OUT_OF_HEAD_HALO,
+            director.activeScene,
+        )
+
+        // 6d. Expressive phrased vocal (2 Hz syllables with gaps) -> triggers ORBIT_SHARDS!
+        director.reset()
+        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.07f, vocal = 0.03f, high = 0.04f)
+        var hitShards = false
+        val shardSteps = (4.0 / dt).toInt()
+        for (i in 0 until shardSteps) {
+            val t = i * dt
+            val phraseOn = (t % 0.55) < 0.24 // ~1.8 Hz expressive vocal phrases with natural air gaps
+            director.analyzeBlock(
+                rawMidRms = 0.20f,
+                rawSideRms = 0.06f,
+                rawSubRms = 0.04f,
+                rawVocalRms = if (phraseOn) 0.18f else 0.02f,
+                rawHighRms = 0.03f,
+                dtSeconds = dt,
+            )
+            if (director.activeScene == FszScene.ORBIT_SHARDS) hitShards = true
+        }
+        assertTrue("Expressive phrased vocals with gaps must trigger ORBIT_SHARDS", hitShards)
+
+        // 6e. Manual audition lock overrides Auto immediately and cleanly releases on null!
+        director.lockedScene = FszScene.OUT_OF_HEAD_HALO
+        feedBlocks(1.2, mid = 0.20f, side = 0.05f, sub = 0.05f, vocal = 0.05f, high = 0.03f)
+        assertEquals(FszScene.OUT_OF_HEAD_HALO, director.activeScene)
+        assertTrue("Locked scene weight must converge quickly > 0.90 (got=${director.wHalo})", director.wHalo > 0.90)
+        director.lockedScene = null
 
         // 7. End-to-end SpatialAudioProcessor audio processing in FSZ mode (bounded, finite, stereo active).
         val processor = SpatialAudioProcessor()
@@ -807,9 +864,9 @@ class SpatialAudioProcessorTest {
             ),
         )
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        // Stream 10 seconds of rich sustained vocal audio -> must trigger DUAL_REAR_GHOST and produce clean bounded output!
+        // Stream 10 seconds of rich sustained vocal audio -> must trigger HOLLOW_TWIN and produce clean bounded output!
         var maxSample = 0f
-        var sawDualGhost = false
+        var sawHollowTwin = false
         val chunkFrames = 4800 // 0.1s per chunk
         for (chunk in 0 until 100) {
             val buf = ByteBuffer.allocateDirect(chunkFrames * 2 * 4).order(ByteOrder.nativeOrder())
@@ -836,11 +893,339 @@ class SpatialAudioProcessorTest {
                 val a = abs(s)
                 if (a > maxSample) maxSample = a
             }
-            if (processor.fszDirector.activeScene == FszScene.DUAL_REAR_GHOST) {
-                sawDualGhost = true
+            if (processor.fszDirector.activeScene == FszScene.HOLLOW_TWIN) {
+                sawHollowTwin = true
             }
         }
         assertTrue("End-to-end FSZ processor must stay safely soft-limited (max=$maxSample)", maxSample <= 1.0f && maxSample > 0.05f)
-        assertTrue("End-to-end FSZ audio stream must autonomously enter DUAL_REAR_GHOST on sustained vocal", sawDualGhost)
+        assertTrue("End-to-end FSZ audio stream must autonomously enter HOLLOW_TWIN on sustained vocal", sawHollowTwin)
+    }
+
+    @Test
+    fun fszAllSevenEffectsProduceDistinctPsychoacousticSignaturesAndBalancedLoudness() {
+        val sr = 48000
+        fun makeProcessorLockedTo(scene: FszScene): SpatialAudioProcessor {
+            val p = SpatialAudioProcessor()
+            p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            p.updateConfig(
+                SpatialConfigSnapshot(
+                    eightDEnabled = true,
+                    outputProfile = SpatialOutputProfile.HEADPHONES,
+                    spatialPattern = SpatialPatternKind.FSZ,
+                    orbitSpeedSeconds = 6,
+                    spatialDepth = 0.80,
+                    panWidth = 1.0,
+                ),
+            )
+            p.setFszLockedScene(scene)
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            return p
+        }
+
+        // Helper: run 2.0s of realistic stereo music (sub 65 Hz + center vocal 1.1 kHz + stereo guitar 600 Hz + air 9 kHz)
+        // and measure steady-state RMS + Mid/Side ratio + peak across every single scene!
+        val rmsByScene = mutableMapOf<FszScene, Double>()
+        val sideMidByScene = mutableMapOf<FszScene, Double>()
+        for (scene in FszScene.entries) {
+            val p = makeProcessorLockedTo(scene)
+            var sumSq = 0.0
+            var sumMidSq = 0.0
+            var sumSideSq = 0.0
+            var count = 0
+            var peak = 0f
+            val chunkFrames = 4800
+            for (chunk in 0 until 20) {
+                val buf = ByteBuffer.allocateDirect(chunkFrames * 2 * 4).order(ByteOrder.nativeOrder())
+                for (f in 0 until chunkFrames) {
+                    val t = (chunk * chunkFrames + f).toDouble() / sr
+                    val kickEnv = if ((t % 0.5) < 0.08) 1.0 else 0.25
+                    val sub = sin(2.0 * PI * 65.0 * t) * 0.20 * kickEnv
+                    val voc = sin(2.0 * PI * 1100.0 * t) * 0.22
+                    val gtrL = sin(2.0 * PI * 600.0 * t) * 0.14
+                    val gtrR = sin(2.0 * PI * 750.0 * t + 1.1) * 0.14
+                    val air = sin(2.0 * PI * 9000.0 * t) * 0.08
+                    buf.putFloat((sub + voc + gtrL + air).toFloat())
+                    buf.putFloat((sub + voc + gtrR + air).toFloat())
+                }
+                buf.flip()
+                p.queueInput(buf)
+                val out = readFloatStereo(p.output)
+                if (chunk >= 10) { // second half = settled steady state
+                    var i = 0
+                    while (i < out.size) {
+                        val l = out[i]
+                        val r = out[i + 1]
+                        assertTrue("Finite output for $scene", l.isFinite() && r.isFinite())
+                        peak = max(peak, max(abs(l), abs(r)))
+                        val m = 0.5 * (l + r)
+                        val s = 0.5 * (l - r)
+                        sumSq += 0.5 * (l * l + r * r)
+                        sumMidSq += m * m
+                        sumSideSq += s * s
+                        count++
+                        i += 2
+                    }
+                }
+            }
+            assertTrue("Peak bounded <= 1.0 for $scene (peak=$peak)", peak <= 1.0f)
+            val rms = sqrt(sumSq / count)
+            val sideToMid = sqrt(sumSideSq / count) / max(1e-6, sqrt(sumMidSq / count))
+            rmsByScene[scene] = rms
+            sideMidByScene[scene] = sideToMid
+            println("FSZ_AUDIT scene=${scene.wireName} rms=${"%.4f".format(rms)} side/mid=${"%.3f".format(sideToMid)} peak=${"%.3f".format(peak)}")
+        }
+
+        // 1. HOLLOW_TWIN: feeding pure 100% MONO 1 kHz vocal MUST produce massive L-R decorrelation
+        //    (2 distinct rear voices) instead of collapsing to mono center!
+        run {
+            val p = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+            p.setPhaseForTest(PI * 0.5) // even at phase=pi/2, HOLLOW_TWIN locks center & splits vocal!
+            p.queueInput(makeSineFloat(24000, sr, freqHz = 1000.0, amplitude = 0.4f))
+            val out = readFloatStereo(p.output)
+            var diffSq = 0.0
+            var totSq = 0.0
+            var lSq = 0.0
+            var rSq = 0.0
+            for (f in 12000 until 24000) {
+                val l = out[f * 2].toDouble()
+                val r = out[f * 2 + 1].toDouble()
+                diffSq += (l - r) * (l - r)
+                totSq += l * l + r * r
+                lSq += l * l
+                rSq += r * r
+            }
+            val decorrRatio = sqrt(diffSq / max(1e-9, totSq))
+            val lrBalance = minOf(sqrt(lSq), sqrt(rSq)) / maxOf(1e-9, maxOf(sqrt(lSq), sqrt(rSq)))
+            println("FSZ_AUDIT hollowTwin monoVocal decorrRatio=${"%.3f".format(decorrRatio)} lrBalance=${"%.3f".format(lrBalance)}")
+            assertTrue("HOLLOW_TWIN must split mono vocal into strongly decorrelated L/R rear twins (decorr=$decorrRatio)", decorrRatio > 0.60)
+            assertTrue("HOLLOW_TWIN left/right twins must stay evenly balanced (lrBalance=$lrBalance)", lrBalance > 0.65)
+        }
+
+        // 2. ABYSS_VACUUM: heavy 80 Hz suction + 6 kHz dark roll-off + lush reverb tail after silence!
+        run {
+            val pCore = makeProcessorLockedTo(FszScene.CORE_6D)
+            val pAbyss = makeProcessorLockedTo(FszScene.ABYSS_VACUUM)
+            pCore.queueInput(makeSineFloat(24000, sr, freqHz = 80.0, amplitude = 0.4f))
+            pAbyss.queueInput(makeSineFloat(24000, sr, freqHz = 80.0, amplitude = 0.4f))
+            val (c80L, c80R) = measureStereoRms(readFloatStereo(pCore.output), skipFrames = 12000)
+            val (a80L, a80R) = measureStereoRms(readFloatStereo(pAbyss.output), skipFrames = 12000)
+            val subRatio = (a80L + a80R) / (c80L + c80R)
+            println("FSZ_AUDIT abyss 80Hz_ratio=${"%.3f".format(subRatio)}")
+            assertTrue("ABYSS_VACUUM must strongly pull/suck away 80 Hz sub-bass (ratio=$subRatio)", subRatio < 0.55)
+
+            // Check cathedral reverb tail when silence follows a 1 kHz burst!
+            val pAbyssTail = makeProcessorLockedTo(FszScene.ABYSS_VACUUM)
+            pAbyssTail.queueInput(makeSineFloat(16000, sr, freqHz = 1000.0, amplitude = 0.45f))
+            readFloatStereo(pAbyssTail.output)
+            val silence = ByteBuffer.allocateDirect(24000 * 2 * 4).order(ByteOrder.nativeOrder())
+            silence.limit(silence.capacity())
+            pAbyssTail.queueInput(silence)
+            val (tL, tR) = measureStereoRms(readFloatStereo(pAbyssTail.output), skipFrames = 4000)
+            val tailRms = 0.5 * (tL + tR)
+            println("FSZ_AUDIT abyss tailRms=${"%.4f".format(tailRms)}")
+            assertTrue("ABYSS_VACUUM must leave an audible lush reverb tail (tailRms=$tailRms)", tailRms > 0.015)
+        }
+
+        // 3. ORBIT_SHARDS: a sharp 120 ms vocal burst followed by silence must emit discrete ping-pong shards:
+        //    Shard 1 (~185 ms) Left-heavy, Shard 2 (~370 ms) Center/Rear, Shard 3 (~555 ms) Right-heavy!
+        run {
+            val p = makeProcessorLockedTo(FszScene.ORBIT_SHARDS)
+            // 0.8s total: 0..120ms burst of 1.2 kHz vocal, then 680ms silence
+            val totalFrames = (0.80 * sr).toInt()
+            val buf = ByteBuffer.allocateDirect(totalFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until totalFrames) {
+                val s = if (f < (0.12 * sr).toInt()) (sin(2.0 * PI * 1200.0 * f / sr) * 0.45).toFloat() else 0f
+                buf.putFloat(s)
+                buf.putFloat(s)
+            }
+            buf.flip()
+            p.queueInput(buf)
+            val out = readFloatStereo(p.output)
+            fun windowRms(startMs: Int, endMs: Int): Pair<Double, Double> {
+                val sF = (startMs * sr) / 1000
+                val eF = (endMs * sr) / 1000
+                var lSq = 0.0; var rSq = 0.0
+                for (f in sF until eF) {
+                    lSq += out[f * 2] * out[f * 2]
+                    rSq += out[f * 2 + 1] * out[f * 2 + 1]
+                }
+                val n = (eF - sF).toDouble()
+                return sqrt(lSq / n) to sqrt(rSq / n)
+            }
+            val (s1L, s1R) = windowRms(200, 290)
+            val (s3L, s3R) = windowRms(570, 660)
+            println("FSZ_AUDIT shards tap1=(L=${"%.4f".format(s1L)},R=${"%.4f".format(s1R)}) tap3=(L=${"%.4f".format(s3L)},R=${"%.4f".format(s3R)})")
+            assertTrue("Shard 1 (~185ms) must ping strongly LEFT (L=$s1L, R=$s1R)", s1L > s1R * 1.8 && s1L > 0.02)
+            assertTrue("Shard 3 (~555ms) must pong strongly RIGHT (L=$s3L, R=$s3R)", s3R > s3L * 1.8 && s3R > 0.015)
+        }
+
+        // 4. OUT_OF_HEAD_HALO: centered stereo Side/Mid ratio must dramatically widen vs centered CORE_6D,
+        //    AND a 2.2 kHz center mono vocal must stay 100% comb-free (no mid hollowing)!
+        run {
+            fun measureCenteredStereoWidth(scene: FszScene): Double {
+                val p = SpatialAudioProcessor()
+                p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+                p.updateConfig(
+                    SpatialConfigSnapshot(
+                        eightDEnabled = true,
+                        outputProfile = SpatialOutputProfile.HEADPHONES,
+                        spatialPattern = SpatialPatternKind.FSZ,
+                        orbitSpeedSeconds = 60, // parked straight front so CORE & HALO compare apples-to-apples!
+                        spatialDepth = 0.80,
+                        panWidth = 1.0,
+                    ),
+                )
+                p.setFszLockedScene(scene)
+                p.setPhaseForTest(0.0)
+                p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+                val frames = 16000
+                val buf = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
+                for (f in 0 until frames) {
+                    val t = f.toDouble() / sr
+                    val voc = sin(2.0 * PI * 1000.0 * t) * 0.25
+                    val gtrL = sin(2.0 * PI * 600.0 * t) * 0.16
+                    val gtrR = sin(2.0 * PI * 750.0 * t + 1.1) * 0.16
+                    buf.putFloat((voc + gtrL).toFloat())
+                    buf.putFloat((voc + gtrR).toFloat())
+                }
+                buf.flip()
+                p.queueInput(buf)
+                val out = readFloatStereo(p.output)
+                var mSq = 0.0; var sSq = 0.0
+                for (f in 6000 until frames) {
+                    val l = out[f * 2].toDouble()
+                    val r = out[f * 2 + 1].toDouble()
+                    val m = 0.5 * (l + r)
+                    val s = 0.5 * (l - r)
+                    mSq += m * m; sSq += s * s
+                }
+                return sqrt(sSq / max(1e-9, mSq))
+            }
+            val coreCenteredWidth = measureCenteredStereoWidth(FszScene.CORE_6D)
+            val haloCenteredWidth = measureCenteredStereoWidth(FszScene.OUT_OF_HEAD_HALO)
+            println("FSZ_AUDIT halo centeredWidth=${"%.3f".format(haloCenteredWidth)} vs coreCentered=${"%.3f".format(coreCenteredWidth)}")
+            assertTrue(
+                "OUT_OF_HEAD_HALO must widen stereo image substantially vs centered CORE_6D (halo=$haloCenteredWidth, core=$coreCenteredWidth)",
+                haloCenteredWidth > coreCenteredWidth * 1.45,
+            )
+
+            // Verify mono vocal at 2.2 kHz stays rich & comb-free against dry input (Mid-Protected RACE)!
+            val pHalo = makeProcessorLockedTo(FszScene.OUT_OF_HEAD_HALO)
+            pHalo.setPhaseForTest(0.0)
+            pHalo.queueInput(makeSineFloat(24000, sr, freqHz = 2200.0, amplitude = 0.35f))
+            val out2k2 = readFloatStereo(pHalo.output)
+            var midSq2k2 = 0.0
+            for (f in 12000 until 24000) {
+                val m = 0.5 * (out2k2[f * 2] + out2k2[f * 2 + 1])
+                midSq2k2 += m * m
+            }
+            val halo2k2MidRms = sqrt(midSq2k2 / 12000.0)
+            val dryRms = 0.35 / sqrt(2.0) // 0.2475
+            val halo2k2VsDry = halo2k2MidRms / dryRms
+            println("FSZ_AUDIT halo 2.2kHz_mid_vs_dry=${"%.3f".format(halo2k2VsDry)}")
+            assertTrue(
+                "OUT_OF_HEAD_HALO must preserve 2.2 kHz mono vocal Mid without comb-filter hollowing (vsDry=$halo2k2VsDry)",
+                halo2k2VsDry in 0.45..1.10,
+            )
+        }
+
+        // 5. DOPPLER_VORTEX: verify genuine real-time Doppler frequency shift (> +/-35 cents!) on a 1 kHz pure tone!
+        run {
+            val p = makeProcessorLockedTo(FszScene.DOPPLER_VORTEX)
+            val frames = sr * 2 // 2 full seconds (~1.8 revolutions at 4.4x whip speed!)
+            p.queueInput(makeSineFloat(frames, sr, freqHz = 1000.0, amplitude = 0.35f))
+            val out = readFloatStereo(p.output)
+            // Measure instantaneous zero-crossing frequency in 50ms windows during second half (settled Doppler)!
+            var minHz = 99999.0
+            var maxHz = 0.0
+            val winFrames = sr / 20 // 50ms
+            var startF = sr
+            while (startF + winFrames < frames) {
+                var crossings = 0
+                for (f in startF until startF + winFrames - 1) {
+                    val s0 = out[f * 2] + out[f * 2 + 1]
+                    val s1 = out[(f + 1) * 2] + out[(f + 1) * 2 + 1]
+                    if ((s0 <= 0f && s1 > 0f) || (s0 >= 0f && s1 < 0f)) crossings++
+                }
+                val estHz = crossings * 0.5 / 0.050
+                if (estHz > 500.0 && estHz < 1600.0) {
+                    minHz = minOf(minHz, estHz)
+                    maxHz = maxOf(maxHz, estHz)
+                }
+                startF += winFrames
+            }
+            val spreadPercent = (maxHz - minHz) / 1000.0 * 100.0
+            println("FSZ_AUDIT doppler 1kHz_sweep minHz=${"%.1f".format(minHz)} maxHz=${"%.1f".format(maxHz)} spread=${"%.2f".format(spreadPercent)}%")
+            assertTrue(
+                "DOPPLER_VORTEX must produce real audible pitch-shift sweep > 3.5% total spread (got ${"%.2f".format(spreadPercent)}%)",
+                spreadPercent > 3.5,
+            )
+        }
+
+        // 6. BEAT_GRAVITY: kick-triggered 65 Hz sub-bass gravity + 9.2 kHz overhead air dome lift + tight loudness parity!
+        run {
+            fun measureKickPulsedEnergy(scene: FszScene): Pair<Double, Double> {
+                val p = SpatialAudioProcessor()
+                p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+                p.updateConfig(
+                    SpatialConfigSnapshot(
+                        eightDEnabled = true,
+                        outputProfile = SpatialOutputProfile.HEADPHONES,
+                        spatialPattern = SpatialPatternKind.FSZ,
+                        orbitSpeedSeconds = 60,
+                        spatialDepth = 0.80,
+                        panWidth = 1.0,
+                    ),
+                )
+                p.setFszLockedScene(scene)
+                p.setPhaseForTest(0.0)
+                p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+                val frames = sr // 1.0s with 2 punchy 65 Hz kicks + steady 9.2 kHz air shimmer
+                val buf = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
+                for (f in 0 until frames) {
+                    val t = f.toDouble() / sr
+                    val kickOn = (t % 0.45) < 0.06
+                    val sub = sin(2.0 * PI * 65.0 * t) * (if (kickOn) 0.35 else 0.04)
+                    val air = sin(2.0 * PI * 9200.0 * t) * 0.20
+                    buf.putFloat((sub + air).toFloat())
+                    buf.putFloat((sub + air).toFloat())
+                }
+                buf.flip()
+                p.queueInput(buf)
+                val out = readFloatStereo(p.output)
+                // Measure total RMS during active second kick window (0.45s..0.55s)
+                val sF = (0.45 * sr).toInt()
+                val eF = (0.55 * sr).toInt()
+                var sumSq = 0.0
+                for (f in sF until eF) {
+                    val l = out[f * 2]; val r = out[f * 2 + 1]
+                    sumSq += 0.5 * (l * l + r * r)
+                }
+                return sqrt(sumSq / (eF - sF)) to p.fszDirector.beatPulse
+            }
+            val (coreKickRms, _) = measureKickPulsedEnergy(FszScene.CORE_6D)
+            val (gravKickRms, gravPulse) = measureKickPulsedEnergy(FszScene.BEAT_GRAVITY)
+            val kickRatio = gravKickRms / coreKickRms
+            println("FSZ_AUDIT beatGravity kickPulsedRatio=${"%.3f".format(kickRatio)} beatPulse=${"%.2f".format(gravPulse)}")
+            assertTrue("BEAT_GRAVITY must lift sub+overhead energy during live kick pulse (ratio=$kickRatio)", kickRatio > 1.15)
+            assertTrue("BEAT_GRAVITY live beatPulse tracker must fire on kick hits (pulse=$gravPulse)", gravPulse > 0.15)
+
+            // Tight loudness parity check across all 6 main scenes (within +/- 1.8 dB of CORE_6D!).
+            val coreRms = rmsByScene[FszScene.CORE_6D]!!
+            for (s in listOf(
+                FszScene.WHISPER_RUSH,
+                FszScene.HOLLOW_TWIN,
+                FszScene.DOPPLER_VORTEX,
+                FszScene.BEAT_GRAVITY,
+                FszScene.ORBIT_SHARDS,
+                FszScene.OUT_OF_HEAD_HALO,
+            )) {
+                val ratio = rmsByScene[s]!! / coreRms
+                assertTrue(
+                    "Scene ${s.wireName} loudness must stay tightly balanced with CORE_6D (ratio=$ratio)",
+                    ratio in 0.80..1.25,
+                )
+            }
+        }
     }
 }

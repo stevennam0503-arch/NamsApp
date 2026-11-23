@@ -311,6 +311,34 @@ final class AudioPositionSyncEvent extends AudioEngineEvent {
   final Duration position;
 }
 
+class FszDirectorTelemetry {
+  const FszDirectorTelemetry({
+    this.activeScene = 'core',
+    this.lockedScene,
+    this.weights = const {'core': 1.0},
+    this.beatPulse = 0.0,
+  });
+
+  final String activeScene;
+  final String? lockedScene;
+  final Map<String, double> weights;
+  final double beatPulse;
+
+  double weightOf(String scene) => (weights[scene] ?? 0.0).clamp(0.0, 1.0);
+}
+
+final class AudioFszTelemetryEvent extends AudioEngineEvent {
+  const AudioFszTelemetryEvent(this.telemetry);
+  final FszDirectorTelemetry telemetry;
+}
+
+/// Optional control surface implemented by native engines supporting the
+/// `fsz` Music-Reactive Spatial Director live monitor and audition deck.
+abstract interface class FszDirectorControl {
+  Future<void> setFszLockedScene(String? scene);
+  Future<void> setFszTelemetryEnabled(bool enabled);
+}
+
 /// Pure-Dart playback engine abstraction used by [PlayerManager] when running
 /// on a non-SoLoud backend (such as Android Media3 ExoPlayer in NamsApp Lab)
 /// or in deterministic unit tests.

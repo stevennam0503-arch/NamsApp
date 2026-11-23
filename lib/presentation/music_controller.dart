@@ -572,6 +572,15 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  ValueListenable<FszDirectorTelemetry> get fszTelemetryListenable =>
+      player.fszTelemetryListenable;
+
+  Future<void> setFszLockedScene(String? scene) =>
+      player.setFszLockedScene(scene);
+
+  Future<void> setFszTelemetryEnabled(bool enabled) =>
+      player.setFszTelemetryEnabled(enabled);
+
   AppSettings _normalizeSettings(AppSettings value) {
     if (value.minimumDurationSeconds < 0 ||
         value.minimumDurationSeconds > 3600) {

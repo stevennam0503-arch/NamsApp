@@ -121,6 +121,27 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private var lastReportedOffloadActive: Boolean? = null
     private var lastReportedOffloadReason: String? = null
     private var fadeRunnable: Runnable? = null
+    private var currentFszLockedScene: FszScene? = null
+    private var fszTelemetryEnabled: Boolean = false
+
+    private val fszTelemetryRunnable = object : Runnable {
+        override fun run() {
+            if (!fszTelemetryEnabled) return
+            val snap = activeDeck?.processor?.readFszTelemetryMap()
+            if (snap != null) {
+                emitEvent(
+                    mapOf(
+                        "type" to "fszTelemetry",
+                        "activeScene" to snap["activeScene"],
+                        "lockedScene" to snap["lockedScene"],
+                        "weights" to snap["weights"],
+                        "beatPulse" to snap["beatPulse"],
+                    ),
+                )
+            }
+            mainHandler.postDelayed(this, 120L)
+        }
+    }
 
     private val pendingOffloadRunnable = Runnable {
         val deck = activeDeck ?: return@Runnable
@@ -207,6 +228,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
     override fun onCancel(arguments: Any?) {
         eventSink = null
+        fszTelemetryEnabled = false
+        mainHandler.removeCallbacks(fszTelemetryRunnable)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -239,7 +262,30 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                 "cancelCrossfade" -> handleCancelCrossfade(result)
                 "setUiActive" -> handleSetUiActive(call, result)
                 "setOffloadPolicy" -> handleSetOffloadPolicy(call, result)
+                "setFszLockedScene" -> {
+                    val raw = call.argument<String>("scene")
+                    val scene = FszScene.fromWireName(raw)
+                    currentFszLockedScene = scene
+                    activeDeck?.processor?.setFszLockedScene(scene)
+                    incomingDeck?.processor?.setFszLockedScene(scene)
+                    if (fszTelemetryEnabled) {
+                        mainHandler.removeCallbacks(fszTelemetryRunnable)
+                        mainHandler.post(fszTelemetryRunnable)
+                    }
+                    result.success(null)
+                }
+                "setFszTelemetryEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    fszTelemetryEnabled = enabled
+                    mainHandler.removeCallbacks(fszTelemetryRunnable)
+                    if (enabled) {
+                        mainHandler.post(fszTelemetryRunnable)
+                    }
+                    result.success(null)
+                }
                 "releaseResources", "dispose" -> {
+                    fszTelemetryEnabled = false
+                    mainHandler.removeCallbacks(fszTelemetryRunnable)
                     releaseAllDecks()
                     result.success(null)
                 }
@@ -258,7 +304,9 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private fun buildDeck(id: String): AudioDeck {
         val ctx = appContext
             ?: throw IllegalStateException("NativeAudioEngine is not attached to an Android Context.")
-        val processor = SpatialAudioProcessor()
+        val processor = SpatialAudioProcessor().apply {
+            setFszLockedScene(currentFszLockedScene)
+        }
         val renderersFactory = object : DefaultRenderersFactory(ctx) {
             override fun buildAudioSink(
                 context: Context,

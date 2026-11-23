@@ -25,8 +25,14 @@ constexpr int kErBufSize = 4096;
 constexpr int kErMask = kErBufSize - 1;
 constexpr int kGhostBufSize = 2048;
 constexpr int kGhostMask = kGhostBufSize - 1;
+constexpr int kDopplerBufSize = 2048;
+constexpr int kDopplerMask = kDopplerBufSize - 1;
 constexpr int kMirageBufSize = 16384;
 constexpr int kMirageMask = kMirageBufSize - 1;
+constexpr int kShardBufSize = 32768;
+constexpr int kShardMask = kShardBufSize - 1;
+constexpr int kXtcBufSize = 64;
+constexpr int kXtcMask = kXtcBufSize - 1;
 
 constexpr int kCombTunings44k[kNumCombs] = {
     1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617,
@@ -78,6 +84,19 @@ inline float readGhostFractionalDelay(
     const float frac = d - static_cast<float>(intD);
     const int idx0 = (writeIdx - intD) & kGhostMask;
     const int idx1 = (writeIdx - intD - 1) & kGhostMask;
+    return buf[idx0] + (buf[idx1] - buf[idx0]) * frac;
+}
+
+inline float readDopplerFractionalDelay(
+    const float* __restrict buf,
+    int writeIdx,
+    float delaySamples
+) noexcept {
+    const float d = std::clamp(delaySamples, 0.0f, static_cast<float>(kDopplerBufSize - 3));
+    const int intD = static_cast<int>(d);
+    const float frac = d - static_cast<float>(intD);
+    const int idx0 = (writeIdx - intD) & kDopplerMask;
+    const int idx1 = (writeIdx - intD - 1) & kDopplerMask;
     return buf[idx0] + (buf[idx1] - buf[idx0]) * frac;
 }
 
@@ -155,43 +174,91 @@ struct SpatialDspCore {
     int erTapL[8] = {350, 658, 1013, 1406, 216, 394, 710, 1066};
     int erTapR[8] = {427, 725, 1118, 1522, 240, 422, 768, 1152};
 
-    // 5. `fsz` Music-Reactive Director state (Dual-Rear Ghost + 3-Tap Orbiting Mirage + 5-Band Sensor).
+    // 5. `fsz` 7-Effect Music-Reactive Director state (Hollow Twin, Abyss Vacuum,
+    //    Doppler Counter-Vortex, Beat Gravity, Orbit Shards, Out-of-Head Halo + 5-Band Sensor).
     std::vector<float> ghostBuf;
+    std::vector<float> dopplerBufL;
+    std::vector<float> dopplerBufR;
     std::vector<float> mirageBuf;
+    std::vector<float> shardBuf;
+    float xtcBufL[kXtcBufSize] = {};
+    float xtcBufR[kXtcBufSize] = {};
     int ghostWriteIdx = 0;
+    int dopplerWriteIdx = 0;
     int mirageWriteIdx = 0;
+    int shardWriteIdx = 0;
+    int xtcWriteIdx = 0;
 
+    // Hollow Twin (dual-rear contrasting singers) state.
     float gvHpLp = 0.0f;
     float gvBpLp = 0.0f;
     float gvHpAlpha = 0.036f;
-    float gvBpAlpha = 0.52f;
+    float gvBpAlpha = 0.56f;
     float ghostLfoA = 0.0f;
     float ghostLfoB = 1.9f;
     float ghostLfoIncA = 0.000068f;
     float ghostLfoIncB = 0.000093f;
-    float ghostBaseL = 648.0f;
-    float ghostModL = 67.0f;
-    float ghostBaseR = 1032.0f;
-    float ghostModR = 82.0f;
+    float ghostBaseL = 600.0f;
+    float ghostModL = 77.0f;
+    float ghostBaseR = 1272.0f;
+    float ghostModR = 101.0f;
     float gApZ1L = 0.0f;
     float gApZ1R = 0.0f;
     float gDarkLpL = 0.0f;
     float gDarkLpR = 0.0f;
-    float gDarkAlphaL = 0.44f;
-    float gDarkAlphaR = 0.49f;
+    float gDarkAlphaL = 0.39f;
+    float gDarkAlphaR = 0.64f;
     float gContraLpL = 0.0f;
     float gContraLpR = 0.0f;
-    float gContraAlpha = 0.23f;
-    // Dedicated fixed rear-neck KEMAR Pinna notch (-5.5 dB @ 2.5 kHz, Q=1.15) for Dual-Rear Ghosts.
+    float gContraAlpha = 0.21f;
+    // Dedicated fixed rear-neck KEMAR Pinna notch (-5.5 dB @ 2.5 kHz, Q=1.15) for Hollow Twin.
     float grb0 = 1.0f, grb1 = 0.0f, grb2 = 0.0f, gra1 = 0.0f, gra2 = 0.0f;
     float grz1L = 0.0f, grz2L = 0.0f, grz1R = 0.0f, grz2R = 0.0f;
 
-    float mHpLp = 0.0f;
-    float mHpAlpha = 0.023f;
-    float mLp1 = 0.0f, mLp2 = 0.0f, mLp3 = 0.0f;
-    float mAlpha1 = 0.62f, mAlpha2 = 0.44f, mAlpha3 = 0.29f;
-    int mTap1 = 3456, mTap2 = 7104, mTap3 = 10944;
+    // Abyss Vacuum (240 Hz suction HPF) state.
+    float abyssHpLpL = 0.0f;
+    float abyssHpLpR = 0.0f;
+    float abyssHpAlpha = 0.031f;
 
+    // Doppler Counter-Vortex (real variable-delay pitch-glide + counter-orbiting phantom) state.
+    float dopBaseSamples = 240.0f;
+    float dopModSamples = 86.0f;
+    float dopDelayCur = 0.0f;
+    float dopDelayAlpha = 0.0026f;
+    float mHpLp = 0.0f;
+    float mHpAlpha = 0.028f;
+    float mLp1 = 0.0f;
+    float mAlpha1 = 0.72f;
+    int mTapCounter = 6240;
+
+    // Orbit Shards (phrase-gap transient capture + 3-tap ping-pong Left -> Rear -> Right) state.
+    float shardHpLp = 0.0f;
+    float shardHpAlpha = 0.073f;
+    float shardFastEnv = 0.0f;
+    float shardSlowEnv = 0.0f;
+    float shardFastAlpha = 0.0014f;
+    float shardSlowAlpha = 0.00012f;
+    float shardGate = 0.0f;
+    float shardGateAlpha = 0.0035f;
+    int shardHoldSamples = 0;
+    int shardRefractorySamples = 0;
+    int shardIdleSamples = 0;
+    int shardHoldLen = 6960;
+    int shardRefractoryLen = 20160;
+    int shardIdleLen = 32640;
+    int shardTap1 = 8880, shardTap2 = 17760, shardTap3 = 26640;
+    float shardLp1 = 0.0f, shardLp2 = 0.0f, shardLp3 = 0.0f;
+    float shardAlpha1 = 0.71f, shardAlpha2 = 0.34f, shardAlpha3 = 0.62f;
+
+    // Out-of-Head Halo (Mid-Protected Side RACE + High-Mid Allpass Externalization Aura) state.
+    int xtcTap = 11;
+    float xtcLpL = 0.0f;
+    float xtcLpR = 0.0f;
+    float xtcApZ = 0.0f;
+    float xtcLpAlpha = 0.37f;
+    float xtcMidHpAlpha = 0.10f;
+
+    // 5-Band Raw Input Acoustic Sensor state.
     float sensSubLp = 0.0f;
     float sensVocHpLp = 0.0f;
     float sensVocBp = 0.0f;
@@ -242,7 +309,10 @@ struct SpatialDspCore {
         apMemL.assign(static_cast<size_t>(totalApL), 0.0f);
         apMemR.assign(static_cast<size_t>(totalApR), 0.0f);
         ghostBuf.assign(static_cast<size_t>(kGhostBufSize), 0.0f);
+        dopplerBufL.assign(static_cast<size_t>(kDopplerBufSize), 0.0f);
+        dopplerBufR.assign(static_cast<size_t>(kDopplerBufSize), 0.0f);
         mirageBuf.assign(static_cast<size_t>(kMirageBufSize), 0.0f);
+        shardBuf.assign(static_cast<size_t>(kShardBufSize), 0.0f);
 
         constexpr double kTwoPi = 6.283185307179586;
         const double sr = static_cast<double>(sampleRate);
@@ -250,18 +320,18 @@ struct SpatialDspCore {
         hyperBassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 85.0 / sr));
         erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6500.0 / sr));
 
-        // `fsz` Dual-Rear Ghost, Mirage Trail, and 5-Band Sensor coefficients.
-        gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 280.0 / sr));
-        gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 5600.0 / sr));
-        ghostLfoIncA = static_cast<float>(kTwoPi * 0.52 / sr);
-        ghostLfoIncB = static_cast<float>(kTwoPi * 0.71 / sr);
-        ghostBaseL = static_cast<float>(0.0135 * sr);
-        ghostModL = static_cast<float>(0.0014 * sr);
-        ghostBaseR = static_cast<float>(0.0215 * sr);
-        ghostModR = static_cast<float>(0.0017 * sr);
+        // 1. Hollow Twin coefficients (Haas-free symmetric 18.0ms +/-2.2ms vs 22.5ms +/-2.6ms, warm vs airy).
+        gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 260.0 / sr));
+        gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6200.0 / sr));
+        ghostLfoIncA = static_cast<float>(kTwoPi * 0.47 / sr);
+        ghostLfoIncB = static_cast<float>(kTwoPi * 0.73 / sr);
+        ghostBaseL = static_cast<float>(0.0180 * sr);
+        ghostModL = static_cast<float>(0.0022 * sr);
+        ghostBaseR = static_cast<float>(0.0225 * sr);
+        ghostModR = static_cast<float>(0.0026 * sr);
         gDarkAlphaL = static_cast<float>(1.0 - std::exp(-kTwoPi * 4400.0 / sr));
-        gDarkAlphaR = static_cast<float>(1.0 - std::exp(-kTwoPi * 5200.0 / sr));
-        gContraAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2000.0 / sr));
+        gDarkAlphaR = static_cast<float>(1.0 - std::exp(-kTwoPi * 6800.0 / sr));
+        gContraAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1800.0 / sr));
 
         // Fixed rear-neck KEMAR Pinna notch (-5.5 dB @ 2500 Hz, Q = 1.15).
         {
@@ -279,14 +349,38 @@ struct SpatialDspCore {
             gra2 = static_cast<float>((1.0 - alpha / amp) * invA0);
         }
 
-        mHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
-        mAlpha1 = static_cast<float>(1.0 - std::exp(-kTwoPi * 10500.0 / sr));
-        mAlpha2 = static_cast<float>(1.0 - std::exp(-kTwoPi * 7500.0 / sr));
-        mAlpha3 = static_cast<float>(1.0 - std::exp(-kTwoPi * 5200.0 / sr));
-        mTap1 = std::clamp(static_cast<int>(std::lround(0.085 * sr)), 1, kMirageBufSize - 2);
-        mTap2 = std::clamp(static_cast<int>(std::lround(0.170 * sr)), 1, kMirageBufSize - 2);
-        mTap3 = std::clamp(static_cast<int>(std::lround(0.255 * sr)), 1, kMirageBufSize - 2);
+        // 2. Abyss Vacuum (195 Hz deep cavern suction HPF).
+        abyssHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 195.0 / sr));
 
+        // 3. Doppler Counter-Vortex (8.0 ms +/- 4.6 ms real +/-55-70c Doppler glide + 115 ms counter-orbit phantom).
+        dopBaseSamples = static_cast<float>(0.0080 * sr);
+        dopModSamples = static_cast<float>(0.0046 * sr);
+        dopDelayAlpha = static_cast<float>(1.0 - std::exp(-1.0 / std::max(1.0, 0.0045 * sr)));
+        mHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 260.0 / sr));
+        mAlpha1 = static_cast<float>(1.0 - std::exp(-kTwoPi * 8800.0 / sr));
+        mTapCounter = std::clamp(static_cast<int>(std::lround(0.115 * sr)), 1, kMirageBufSize - 2);
+
+        // 4. Orbit Shards (580 Hz crystal HPF, 140 ms burst, 420 ms refractory, 680 ms sustain fallback, 185/370/555 ms ping-pong).
+        shardHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 580.0 / sr));
+        shardFastAlpha = static_cast<float>(1.0 - std::exp(-1.0 / std::max(1.0, 0.015 * sr)));
+        shardSlowAlpha = static_cast<float>(1.0 - std::exp(-1.0 / std::max(1.0, 0.180 * sr)));
+        shardGateAlpha = static_cast<float>(1.0 - std::exp(-1.0 / std::max(1.0, 0.006 * sr)));
+        shardHoldLen = std::max(128, static_cast<int>(std::lround(0.140 * sr)));
+        shardRefractoryLen = std::max(256, static_cast<int>(std::lround(0.420 * sr)));
+        shardIdleLen = std::max(512, static_cast<int>(std::lround(0.680 * sr)));
+        shardTap1 = std::clamp(static_cast<int>(std::lround(0.185 * sr)), 1, kShardBufSize - 2);
+        shardTap2 = std::clamp(static_cast<int>(std::lround(0.370 * sr)), 1, kShardBufSize - 2);
+        shardTap3 = std::clamp(static_cast<int>(std::lround(0.555 * sr)), 1, kShardBufSize - 2);
+        shardAlpha1 = static_cast<float>(1.0 - std::exp(-kTwoPi * 9500.0 / sr));
+        shardAlpha2 = static_cast<float>(1.0 - std::exp(-kTwoPi * 3200.0 / sr));
+        shardAlpha3 = static_cast<float>(1.0 - std::exp(-kTwoPi * 7400.0 / sr));
+
+        // 5. Out-of-Head Halo (Mid-Protected Side RACE 0.24 ms < 3.5 kHz + > 800 Hz Allpass Externalization Aura).
+        xtcTap = std::clamp(static_cast<int>(std::lround(0.00024 * sr)), 1, kXtcBufSize - 2);
+        xtcLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 3500.0 / sr));
+        xtcMidHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 800.0 / sr));
+
+        // 6. 5-Band Raw Input Sensor.
         sensSubAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 150.0 / sr));
         sensVocHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 300.0 / sr));
         sensVocLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 3400.0 / sr));
@@ -321,7 +415,10 @@ struct SpatialDspCore {
         itdWriteIdx = 0;
         erWriteIdx = 0;
         ghostWriteIdx = 0;
+        dopplerWriteIdx = 0;
         mirageWriteIdx = 0;
+        shardWriteIdx = 0;
+        xtcWriteIdx = 0;
         gvHpLp = gvBpLp = 0.0f;
         ghostLfoA = 0.0f;
         ghostLfoB = 1.9f;
@@ -329,18 +426,26 @@ struct SpatialDspCore {
         gDarkLpL = gDarkLpR = 0.0f;
         gContraLpL = gContraLpR = 0.0f;
         grz1L = grz2L = grz1R = grz2R = 0.0f;
-        mHpLp = mLp1 = mLp2 = mLp3 = 0.0f;
+        abyssHpLpL = abyssHpLpR = 0.0f;
+        dopDelayCur = 0.0f;
+        mHpLp = mLp1 = 0.0f;
+        shardHpLp = 0.0f;
+        shardFastEnv = shardSlowEnv = shardGate = 0.0f;
+        shardHoldSamples = shardRefractorySamples = shardIdleSamples = 0;
+        shardLp1 = shardLp2 = shardLp3 = 0.0f;
+        xtcLpL = xtcLpR = xtcApZ = 0.0f;
         sensSubLp = sensVocHpLp = sensVocBp = sensHiLp = sensHiLp2 = 0.0f;
         std::memset(itdBufL, 0, sizeof(itdBufL));
         std::memset(itdBufR, 0, sizeof(itdBufR));
         std::memset(erBufL, 0, sizeof(erBufL));
         std::memset(erBufR, 0, sizeof(erBufR));
-        if (!ghostBuf.empty()) {
-            std::memset(ghostBuf.data(), 0, ghostBuf.size() * sizeof(float));
-        }
-        if (!mirageBuf.empty()) {
-            std::memset(mirageBuf.data(), 0, mirageBuf.size() * sizeof(float));
-        }
+        std::memset(xtcBufL, 0, sizeof(xtcBufL));
+        std::memset(xtcBufR, 0, sizeof(xtcBufR));
+        if (!ghostBuf.empty()) std::memset(ghostBuf.data(), 0, ghostBuf.size() * sizeof(float));
+        if (!dopplerBufL.empty()) std::memset(dopplerBufL.data(), 0, dopplerBufL.size() * sizeof(float));
+        if (!dopplerBufR.empty()) std::memset(dopplerBufR.data(), 0, dopplerBufR.size() * sizeof(float));
+        if (!mirageBuf.empty()) std::memset(mirageBuf.data(), 0, mirageBuf.size() * sizeof(float));
+        if (!shardBuf.empty()) std::memset(shardBuf.data(), 0, shardBuf.size() * sizeof(float));
         if (!combMemL.empty()) {
             std::memset(combMemL.data(), 0, combMemL.size() * sizeof(float));
             std::memset(combMemR.data(), 0, combMemR.size() * sizeof(float));
@@ -882,8 +987,11 @@ struct SpatialDspCore {
         float startItdR, float itdRStep,
         float startErWet, float erWetStep,
         float startGhostMix, float ghostMixStep,
-        float startMirageMix, float mirageMixStep,
-        float mirageAngleRad,
+        float startAbyssMix, float abyssMixStep,
+        float startDopplerMix, float dopplerMixStep,
+        float startShardMix, float shardMixStep,
+        float startHaloMix, float haloMixStep,
+        float orbitPhaseRad, float orbitPhaseStep,
         float feedback, float damp1, float damp2,
         float wet1, float wet2,
         float telemetryOut[5]
@@ -898,9 +1006,14 @@ struct SpatialDspCore {
         int lItdW = itdWriteIdx;
         int lErW = erWriteIdx;
         int lGhostW = ghostWriteIdx;
+        int lDopW = dopplerWriteIdx;
         int lMirageW = mirageWriteIdx;
+        int lShardW = shardWriteIdx;
+        int lXtcW = xtcWriteIdx;
 
+        const int erL0 = erTapL[0], erL1 = erTapL[1], erL2 = erTapL[2], erL3 = erTapL[3];
         const int erL4 = erTapL[4], erL5 = erTapL[5], erL6 = erTapL[6], erL7 = erTapL[7];
+        const int erR0 = erTapR[0], erR1 = erTapR[1], erR2 = erTapR[2], erR3 = erTapR[3];
         const int erR4 = erTapR[4], erR5 = erTapR[5], erR6 = erTapR[6], erR7 = erTapR[7];
 
         float lgvHpLp = gvHpLp, lgvBpLp = gvBpLp;
@@ -910,8 +1023,14 @@ struct SpatialDspCore {
         float lgContraLpL = gContraLpL, lgContraLpR = gContraLpR;
         float lgrz1L = grz1L, lgrz2L = grz2L, lgrz1R = grz1R, lgrz2R = grz2R;
 
-        float lmHpLp = mHpLp;
-        float lmLp1 = mLp1, lmLp2 = mLp2, lmLp3 = mLp3;
+        float lAbyssHpLpL = abyssHpLpL, lAbyssHpLpR = abyssHpLpR;
+        float lDopDelay = dopDelayCur;
+        float lmHpLp = mHpLp, lmLp1 = mLp1;
+        float lShardHpLp = shardHpLp;
+        float lShardFastEnv = shardFastEnv, lShardSlowEnv = shardSlowEnv, lShardGate = shardGate;
+        int lShardHold = shardHoldSamples, lShardRefrac = shardRefractorySamples, lShardIdle = shardIdleSamples;
+        float lShardLp1 = shardLp1, lShardLp2 = shardLp2, lShardLp3 = shardLp3;
+        float lXtcLpL = xtcLpL, lXtcLpR = xtcLpR, lXtcApZ = xtcApZ;
 
         float lSensSubLp = sensSubLp;
         float lSensVocHpLp = sensVocHpLp;
@@ -920,11 +1039,15 @@ struct SpatialDspCore {
         float lSensHiLp2 = sensHiLp2;
         float accMidSq = 0.0f, accSideSq = 0.0f, accSubSq = 0.0f, accVocSq = 0.0f, accHiSq = 0.0f;
 
-        // Precompute 3 orbiting mirage trail pan pairs once per control block (zero trig in inner loop).
-        float m1L, m1R, m2L, m2R, m3L, m3R;
-        constantPowerAnglePan(mirageAngleRad - 2.15f, m1L, m1R);
-        constantPowerAnglePan(mirageAngleRad - 4.25f, m2L, m2R);
-        constantPowerAnglePan(mirageAngleRad - 5.95f, m3L, m3R);
+        const float invFrames = 1.0f / static_cast<float>(std::max(1, frames));
+        const float endOrbitPhase = orbitPhaseRad + orbitPhaseStep * static_cast<float>(frames);
+        float curOrbitSin = std::sin(orbitPhaseRad);
+        const float orbitSinStep = (std::sin(endOrbitPhase) - curOrbitSin) * invFrames;
+        float curCPanL, curCPanR, endCPanL, endCPanR;
+        constantPowerAnglePan(-orbitPhaseRad + 1.5707963f, curCPanL, curCPanR);
+        constantPowerAnglePan(-endOrbitPhase + 1.5707963f, endCPanL, endCPanR);
+        const float cPanLStep = (endCPanL - curCPanL) * invFrames;
+        const float cPanRStep = (endCPanR - curCPanR) * invFrames;
 
         float blend = startBlend;
         float pL = startPanL;
@@ -939,10 +1062,16 @@ struct SpatialDspCore {
         float itdR = startItdR;
         float erWet = startErWet;
         float ghostMix = startGhostMix;
-        float mirageMix = startMirageMix;
+        float abyssMix = startAbyssMix;
+        float dopplerMix = startDopplerMix;
+        float shardMix = startShardMix;
+        float haloMix = startHaloMix;
 
         float* __restrict gBuf = ghostBuf.data();
+        float* __restrict dBufL = dopplerBufL.data();
+        float* __restrict dBufR = dopplerBufR.data();
         float* __restrict mBuf = mirageBuf.data();
+        float* __restrict sBuf = shardBuf.data();
         float* __restrict cMemL = combMemL.data();
         float* __restrict cMemR = combMemR.data();
         float* __restrict aMemL = apMemL.data();
@@ -993,7 +1122,7 @@ struct SpatialDspCore {
             accVocSq += lSensVocBp * lSensVocBp;
             accHiSq += hiRaw * hiRaw;
 
-            // 2. Sub-bass Anchor (< 85 Hz): 55% center + 45% sweeping, weighted by elevation & drop punch.
+            // 2. Sub-bass Anchor (< 85 Hz): 38% center + 62% sweeping (zero ear-suction "ù tai"!).
             lbassLpL += lbassAlpha * (inL - lbassLpL);
             lbassLpR += lbassAlpha * (inR - lbassLpR);
             const float dirInL = inL - lbassLpL;
@@ -1004,11 +1133,10 @@ struct SpatialDspCore {
             const float anchSubR = bassMono * kInvSqrt2 * bassGain;
             const float sweepSubL = bassMono * pL * bassGain;
             const float sweepSubR = bassMono * pR * bassGain;
-            // 38% center + 62% sweeping prevents sealed low-end rumble pressure ("ù tai") on the quiet ear!
             const float finalSubL = anchSubL * 0.38f + sweepSubL * 0.62f;
             const float finalSubR = anchSubR * 0.38f + sweepSubR * 0.62f;
 
-            // 3. Dual-Rear Ghost Vocal Split (280 Hz – 5.6 kHz Mid Band -> 2 distinct rear singers).
+            // 3. HOLLOW TWIN (260 Hz - 6.2 kHz Mid Band -> 94% hollowed center + 2 contrasting rear singers).
             lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
             lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
             gBuf[lGhostW] = lgvBpLp;
@@ -1018,7 +1146,7 @@ struct SpatialDspCore {
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
-                const float duck = lgvBpLp * (0.86f * ghostMix);
+                const float duck = lgvBpLp * (0.94f * ghostMix);
                 mainL -= duck;
                 mainR -= duck;
 
@@ -1032,13 +1160,11 @@ struct SpatialDspCore {
                 const float rawGL = readGhostFractionalDelay(gBuf, lGhostW, dL);
                 const float rawGR = readGhostFractionalDelay(gBuf, lGhostW, dR);
 
-                // Opposite-sign 1st-order allpass phase dispersion breaks stereo collapse.
-                const float apGL = 0.62f * rawGL + lgApZ1L;
-                lgApZ1L = rawGL - 0.62f * apGL;
-                const float apGR = -0.62f * rawGR + lgApZ1R;
-                lgApZ1R = rawGR + 0.62f * apGR;
+                const float apGL = 0.70f * rawGL + lgApZ1L;
+                lgApZ1L = rawGL - 0.70f * apGL;
+                const float apGR = -0.70f * rawGR + lgApZ1R;
+                lgApZ1R = rawGR + 0.70f * apGR;
 
-                // Slightly distinct air darkening + dedicated rear-neck KEMAR Pinna notch (-5.5 dB @ 2.5 kHz).
                 lgDarkLpL += gDarkAlphaL * (apGL - lgDarkLpL);
                 lgDarkLpR += gDarkAlphaR * (apGR - lgDarkLpR);
 
@@ -1050,16 +1176,15 @@ struct SpatialDspCore {
                 lgrz1R = grb1 * lgDarkLpR - gra1 * rearGR + lgrz2R;
                 lgrz2R = grb2 * lgDarkLpR - gra2 * rearGR;
 
-                // Skull-diffracted contralateral leak places each voice cleanly at +-135 deg behind neck.
                 lgContraLpL += gContraAlpha * (rearGL - lgContraLpL);
                 lgContraLpR += gContraAlpha * (rearGR - lgContraLpR);
 
-                ghostOutL = (rearGL * 0.90f + lgContraLpR * 0.14f) * ghostMix * gain;
-                ghostOutR = (rearGR * 0.90f + lgContraLpL * 0.14f) * ghostMix * gain;
+                ghostOutL = (rearGL * 1.03f + lgContraLpR * 0.10f) * ghostMix * gain;
+                ghostOutR = (rearGR * 0.93f + lgContraLpL * 0.10f) * ghostMix * gain;
             }
             lGhostW = (lGhostW + 1) & kGhostMask;
 
-            // 4. Primary 6-Direction Binaural Point-Source Path (Mid/Side -> Pan -> ITD -> Shadow -> Dual Pinna).
+            // 4. Primary 6-Direction Binaural Point-Source Path.
             const float midD = 0.5f * (mainL + mainR);
             const float sideD = 0.5f * (mainL - mainR) * sideScale;
             const float panLIn = (midD + sideD) * pL * gain;
@@ -1090,30 +1215,105 @@ struct SpatialDspCore {
             lp1z1R = p1b1 * shR - p1a1 * p1R + lp1z2R;
             lp1z2R = p1b2 * shR - p1a2 * p1R;
 
-            const float pinL = p2b0 * p1L + lp2z1L;
+            float pinL = p2b0 * p1L + lp2z1L;
             lp2z1L = p2b1 * p1L - p2a1 * pinL + lp2z2L;
             lp2z2L = p2b2 * p1L - p2a2 * pinL;
 
-            const float pinR = p2b0 * p1R + lp2z1R;
+            float pinR = p2b0 * p1R + lp2z1R;
             lp2z1R = p2b1 * p1R - p2a1 * pinR + lp2z2R;
             lp2z2R = p2b2 * p1R - p2a2 * pinR;
 
-            // 5. Directional Early Reflections.
+            // 5. DOPPLER COUNTER-VORTEX: per-sample smooth +/-55-70c Doppler glide + counter-orbiting phantom!
+            dBufL[lDopW] = pinL;
+            dBufR[lDopW] = pinR;
+            const float dTarget = dopplerMix * (dopBaseSamples - dopModSamples * curOrbitSin);
+            lDopDelay += dopDelayAlpha * (dTarget - lDopDelay);
+            if (lDopDelay > 0.1f) {
+                pinL = readDopplerFractionalDelay(dBufL, lDopW, lDopDelay);
+                pinR = readDopplerFractionalDelay(dBufR, lDopW, lDopDelay);
+            }
+            lDopW = (lDopW + 1) & kDopplerMask;
+
+            const float dirMono = 0.5f * (dirInL + dirInR);
+            lmHpLp += mHpAlpha * (dirMono - lmHpLp);
+            mBuf[lMirageW] = dirMono - lmHpLp;
+            float counterOutL = 0.0f;
+            float counterOutR = 0.0f;
+            if (dopplerMix > 1e-4f) {
+                const float tC = mBuf[(lMirageW - mTapCounter) & kMirageMask];
+                lmLp1 += mAlpha1 * (tC - lmLp1);
+                counterOutL = lmLp1 * 0.72f * curCPanL * dopplerMix * gain;
+                counterOutR = lmLp1 * 0.72f * curCPanR * dopplerMix * gain;
+            }
+            lMirageW = (lMirageW + 1) & kMirageMask;
+
+            // 6. ORBIT SHARDS: 580 Hz crystal slice bouncing Left -> Behind Neck -> Right (+ sustain fallback)!
+            lShardHpLp += shardHpAlpha * (lgvBpLp - lShardHpLp);
+            const float shardSrc = lgvBpLp - lShardHpLp;
+            const float absVoc = std::fabs(lgvBpLp);
+            lShardFastEnv += shardFastAlpha * (absVoc - lShardFastEnv);
+            lShardSlowEnv += shardSlowAlpha * (absVoc - lShardSlowEnv);
+            if (lShardRefrac > 0) --lShardRefrac;
+            if (lShardHold > 0) --lShardHold;
+            if (lShardRefrac == 0 && lShardFastEnv > 0.014f) {
+                ++lShardIdle;
+                if (lShardFastEnv > lShardSlowEnv * 1.10f || lShardIdle >= shardIdleLen) {
+                    lShardHold = shardHoldLen;
+                    lShardRefrac = shardRefractoryLen;
+                    lShardIdle = 0;
+                }
+            } else if (lShardFastEnv <= 0.014f) {
+                lShardIdle = 0;
+            }
+            const float gateTgt = (lShardHold > 0) ? 1.0f : 0.0f;
+            lShardGate += shardGateAlpha * (gateTgt - lShardGate);
+            sBuf[lShardW] = shardSrc * lShardGate;
+
+            float shardOutL = 0.0f;
+            float shardOutR = 0.0f;
+            if (shardMix > 1e-4f) {
+                const float s1 = sBuf[(lShardW - shardTap1) & kShardMask];
+                const float s2 = sBuf[(lShardW - shardTap2) & kShardMask];
+                const float s3 = sBuf[(lShardW - shardTap3) & kShardMask];
+                lShardLp1 += shardAlpha1 * (s1 - lShardLp1);
+                lShardLp2 += shardAlpha2 * (s2 - lShardLp2);
+                lShardLp3 += shardAlpha3 * (s3 - lShardLp3);
+                shardOutL = (lShardLp1 * 0.68f * 0.96f + lShardLp2 * 0.56f * 0.56f + lShardLp3 * 0.54f * 0.08f) * shardMix * gain;
+                shardOutR = (lShardLp1 * 0.68f * 0.08f + lShardLp2 * 0.56f * 0.56f + lShardLp3 * 0.54f * 0.96f) * shardMix * gain;
+            }
+            lShardW = (lShardW + 1) & kShardMask;
+
+            // 7. Directional Early Reflections (switches to wider external studio wall taps for HALO!).
             erBufL[lErW] = pinL;
             erBufR[lErW] = pinR;
             float erOutL = 0.0f;
             float erOutR = 0.0f;
             if (erWet > 1e-4f) {
-                const float rawErL =
-                    erBufL[(lErW - erL4) & kErMask] * 0.44f +
-                    erBufL[(lErW - erL5) & kErMask] * -0.34f +
-                    erBufL[(lErW - erL6) & kErMask] * 0.28f +
-                    erBufR[(lErW - erL7) & kErMask] * -0.18f;
-                const float rawErR =
-                    erBufR[(lErW - erR4) & kErMask] * 0.44f +
-                    erBufR[(lErW - erR5) & kErMask] * -0.34f +
-                    erBufR[(lErW - erR6) & kErMask] * 0.28f +
-                    erBufL[(lErW - erR7) & kErMask] * -0.18f;
+                float rawErL;
+                float rawErR;
+                if (haloMix > 0.4f) {
+                    rawErL =
+                        erBufL[(lErW - erL0) & kErMask] * 0.46f +
+                        erBufR[(lErW - erL1) & kErMask] * -0.34f +
+                        erBufL[(lErW - erL2) & kErMask] * 0.28f +
+                        erBufR[(lErW - erL3) & kErMask] * -0.22f;
+                    rawErR =
+                        erBufR[(lErW - erR0) & kErMask] * 0.46f +
+                        erBufL[(lErW - erR1) & kErMask] * -0.34f +
+                        erBufR[(lErW - erR2) & kErMask] * 0.28f +
+                        erBufL[(lErW - erR3) & kErMask] * -0.22f;
+                } else {
+                    rawErL =
+                        erBufL[(lErW - erL4) & kErMask] * 0.44f +
+                        erBufL[(lErW - erL5) & kErMask] * -0.34f +
+                        erBufL[(lErW - erL6) & kErMask] * 0.28f +
+                        erBufR[(lErW - erL7) & kErMask] * -0.18f;
+                    rawErR =
+                        erBufR[(lErW - erR4) & kErMask] * 0.44f +
+                        erBufR[(lErW - erR5) & kErMask] * -0.34f +
+                        erBufR[(lErW - erR6) & kErMask] * 0.28f +
+                        erBufL[(lErW - erR7) & kErMask] * -0.18f;
+                }
                 lerLpL += lerAirAlpha * (rawErL - lerLpL);
                 lerLpR += lerAirAlpha * (rawErR - lerLpR);
                 erOutL = lerLpL * erWet;
@@ -1121,34 +1321,41 @@ struct SpatialDspCore {
             }
             lErW = (lErW + 1) & kErMask;
 
-            // 6. Mirage 3-Tap Orbiting Spatial Afterimage (> 180 Hz -> bass stays crystal tight!).
-            const float dirMono = 0.5f * (dirInL + dirInR);
-            lmHpLp += mHpAlpha * (dirMono - lmHpLp);
-            mBuf[lMirageW] = dirMono - lmHpLp;
+            float directL = pinL + finalSubL + erOutL + ghostOutL + counterOutL + shardOutL;
+            float directR = pinR + finalSubR + erOutR + ghostOutR + counterOutR + shardOutR;
 
-            float mirageOutL = 0.0f;
-            float mirageOutR = 0.0f;
-            if (mirageMix > 1e-4f) {
-                const float t1 = mBuf[(lMirageW - mTap1) & kMirageMask];
-                const float t2 = mBuf[(lMirageW - mTap2) & kMirageMask];
-                const float t3 = mBuf[(lMirageW - mTap3) & kMirageMask];
-                lmLp1 += mAlpha1 * (t1 - lmLp1);
-                lmLp2 += mAlpha2 * (t2 - lmLp2);
-                lmLp3 += mAlpha3 * (t3 - lmLp3);
-                mirageOutL = (lmLp1 * 0.62f * m1L + lmLp2 * 0.46f * m2L + lmLp3 * 0.32f * m3L) * mirageMix * gain;
-                mirageOutR = (lmLp1 * 0.62f * m1R + lmLp2 * 0.46f * m2R + lmLp3 * 0.32f * m3R) * mirageMix * gain;
+            // 8. ABYSS VACUUM 195 Hz deep cavern suction HPF (pulls chest bass into the black hole!).
+            lAbyssHpLpL += abyssHpAlpha * (directL - lAbyssHpLpL);
+            lAbyssHpLpR += abyssHpAlpha * (directR - lAbyssHpLpR);
+            if (abyssMix > 1e-4f) {
+                const float vac = 0.84f * abyssMix;
+                directL -= lAbyssHpLpL * vac;
+                directR -= lAbyssHpLpR * vac;
             }
-            lMirageW = (lMirageW + 1) & kMirageMask;
 
-            const float directL = pinL + finalSubL + erOutL + ghostOutL + mirageOutL;
-            const float directR = pinR + finalSubR + erOutR + ghostOutR + mirageOutR;
+            // 9. OUT-OF-HEAD HALO: Mid-Protected Side RACE + High-Mid Allpass Externalization Aura (0% vocal comb!).
+            const float hMid = 0.5f * (directL + directR);
+            const float hSide = 0.5f * (directL - directR);
+            xtcBufL[lXtcW] = hSide;
+            lXtcLpR += xtcMidHpAlpha * (hMid - lXtcLpR);
+            const float midAir = hMid - lXtcLpR;
+            const float apMidAir = 0.60f * midAir + lXtcApZ;
+            lXtcApZ = midAir - 0.60f * apMidAir;
+            if (haloMix > 1e-4f) {
+                const float delSide = xtcBufL[(lXtcW - xtcTap) & kXtcMask];
+                lXtcLpL += xtcLpAlpha * (delSide - lXtcLpL);
+                const float sideEnh = hSide + (0.58f * haloMix) * lXtcLpL + (0.18f * haloMix) * apMidAir;
+                directL = hMid + sideEnh;
+                directR = hMid - sideEnh;
+            }
+            lXtcW = (lXtcW + 1) & kXtcMask;
 
-            // 7. Adaptive Freeverb: source-panned when intimate/dry, blooming wide 360 deg during Void Pull!
+            // 10. Adaptive Freeverb: source-panned when intimate/dry, blooming wide 360 deg in Abyss!
             float procL;
             float procR;
             if constexpr (RunFreeverb) {
-                const float revFeedL = pinL + ghostOutL * 0.45f + mirageOutL * 0.30f;
-                const float revFeedR = pinR + ghostOutR * 0.45f + mirageOutR * 0.30f;
+                const float revFeedL = pinL + ghostOutL * 0.40f + counterOutL * 0.25f + shardOutL * 0.35f;
+                const float revFeedR = pinR + ghostOutR * 0.40f + counterOutR * 0.25f + shardOutR * 0.35f;
                 const float revIn = (revFeedL + revFeedR) * kFixedGain;
                 float accL = 0.0f;
                 float accR = 0.0f;
@@ -1232,7 +1439,13 @@ struct SpatialDspCore {
             itdR += itdRStep;
             erWet += erWetStep;
             ghostMix += ghostMixStep;
-            mirageMix += mirageMixStep;
+            abyssMix += abyssMixStep;
+            dopplerMix += dopplerMixStep;
+            shardMix += shardMixStep;
+            haloMix += haloMixStep;
+            curOrbitSin += orbitSinStep;
+            curCPanL += cPanLStep;
+            curCPanR += cPanRStep;
         }
 
         z1L = flushDenormal(lz1L); z2L = flushDenormal(lz2L);
@@ -1246,7 +1459,10 @@ struct SpatialDspCore {
         itdWriteIdx = lItdW;
         erWriteIdx = lErW;
         ghostWriteIdx = lGhostW;
+        dopplerWriteIdx = lDopW;
         mirageWriteIdx = lMirageW;
+        shardWriteIdx = lShardW;
+        xtcWriteIdx = lXtcW;
         gvHpLp = flushDenormal(lgvHpLp);
         gvBpLp = flushDenormal(lgvBpLp);
         ghostLfoA = lGhostLfoA;
@@ -1256,8 +1472,14 @@ struct SpatialDspCore {
         gContraLpL = flushDenormal(lgContraLpL); gContraLpR = flushDenormal(lgContraLpR);
         grz1L = flushDenormal(lgrz1L); grz2L = flushDenormal(lgrz2L);
         grz1R = flushDenormal(lgrz1R); grz2R = flushDenormal(lgrz2R);
-        mHpLp = flushDenormal(lmHpLp);
-        mLp1 = flushDenormal(lmLp1); mLp2 = flushDenormal(lmLp2); mLp3 = flushDenormal(lmLp3);
+        abyssHpLpL = flushDenormal(lAbyssHpLpL); abyssHpLpR = flushDenormal(lAbyssHpLpR);
+        dopDelayCur = lDopDelay;
+        mHpLp = flushDenormal(lmHpLp); mLp1 = flushDenormal(lmLp1);
+        shardHpLp = flushDenormal(lShardHpLp);
+        shardFastEnv = flushDenormal(lShardFastEnv); shardSlowEnv = flushDenormal(lShardSlowEnv);
+        shardGate = lShardGate; shardHoldSamples = lShardHold; shardRefractorySamples = lShardRefrac; shardIdleSamples = lShardIdle;
+        shardLp1 = flushDenormal(lShardLp1); shardLp2 = flushDenormal(lShardLp2); shardLp3 = flushDenormal(lShardLp3);
+        xtcLpL = flushDenormal(lXtcLpL); xtcLpR = flushDenormal(lXtcLpR); xtcApZ = flushDenormal(lXtcApZ);
         sensSubLp = flushDenormal(lSensSubLp);
         sensVocHpLp = flushDenormal(lSensVocHpLp);
         sensVocBp = flushDenormal(lSensVocBp);
@@ -1301,8 +1523,11 @@ struct SpatialDspCore {
         float startItdR, float itdRStep,
         float startErWet, float erWetStep,
         float startGhostMix, float ghostMixStep,
-        float startMirageMix, float mirageMixStep,
-        float mirageAngleRad,
+        float startAbyssMix, float abyssMixStep,
+        float startDopplerMix, float dopplerMixStep,
+        float startShardMix, float shardMixStep,
+        float startHaloMix, float haloMixStep,
+        float orbitPhaseRad, float orbitPhaseStep,
         float feedback, float damp1, float damp2,
         float wet1, float wet2,
         float telemetryOut[5]
@@ -1317,8 +1542,10 @@ struct SpatialDspCore {
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetryOut);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetryOut);
         } else {
             processFszLoop<IsFloat, IsMono, false>(
                 inPtr, outPtr, frames,
@@ -1329,8 +1556,10 @@ struct SpatialDspCore {
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetryOut);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetryOut);
         }
     }
 };
@@ -1572,9 +1801,16 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
     jfloat erWetStep,
     jfloat startGhostMix,
     jfloat ghostMixStep,
-    jfloat startMirageMix,
-    jfloat mirageMixStep,
-    jfloat mirageAngleRad,
+    jfloat startAbyssMix,
+    jfloat abyssMixStep,
+    jfloat startDopplerMix,
+    jfloat dopplerMixStep,
+    jfloat startShardMix,
+    jfloat shardMixStep,
+    jfloat startHaloMix,
+    jfloat haloMixStep,
+    jfloat orbitPhaseRad,
+    jfloat orbitPhaseStep,
     jfloat roomSize,
     jfloat damp,
     jfloat width,
@@ -1611,8 +1847,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetry);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetry);
         } else {
             core->dispatchFsz<true, false>(
                 runFreeverb, inPtr, outPtr, frames,
@@ -1623,8 +1861,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetry);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetry);
         }
     } else {
         if (isMono) {
@@ -1637,8 +1877,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetry);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetry);
         } else {
             core->dispatchFsz<false, false>(
                 runFreeverb, inPtr, outPtr, frames,
@@ -1649,8 +1891,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                startGhostMix, ghostMixStep, startMirageMix, mirageMixStep,
-                mirageAngleRad, feedback, damp1, damp2, wet1, wet2, telemetry);
+                startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
+                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
+                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
+                feedback, damp1, damp2, wet1, wet2, telemetry);
         }
     }
 

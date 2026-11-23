@@ -183,7 +183,8 @@ data class SpatialConfigSnapshot(
 class SpatialAudioProcessor : BaseAudioProcessor() {
 
     companion object {
-        private const val CONTROL_BLOCK_FRAMES = 64
+        private const val CONTROL_BLOCK_FRAMES_KOTLIN = 64
+        private const val CONTROL_BLOCK_FRAMES_CPP = 256
         private const val MASTER_RAMP_SECONDS = 0.020
         private const val UNDERWATER_RAMP_SECONDS = 0.300
         private const val TWO_PI = 2.0 * PI
@@ -215,8 +216,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var inputChannels: Int = 2
     private var isFloatPcm: Boolean = false
     private var allocatedSampleRate: Int = 0
+    private var nativeHandle: Long = 0L
 
-    // Preallocated Jezar's Freeverb delay lines (allocated only in onConfigure).
+    // Preallocated Jezar's Freeverb delay lines (allocated only in onConfigure when using Kotlin fallback).
     private var combBufL: Array<FloatArray> = emptyArray()
     private var combBufR: Array<FloatArray> = emptyArray()
     private val combIdxL = IntArray(NUM_COMBS)
@@ -297,7 +299,17 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         inputChannels = inputAudioFormat.channelCount
         isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
 
-        allocateDelayLinesIfNeeded(sampleRate)
+        if (NativeSpatialDsp.isAvailable) {
+            if (nativeHandle == 0L) {
+                nativeHandle = NativeSpatialDsp.nativeCreate()
+            }
+            if (nativeHandle != 0L) {
+                NativeSpatialDsp.nativeConfigure(nativeHandle, sampleRate)
+            }
+        }
+        if (nativeHandle == 0L) {
+            allocateDelayLinesIfNeeded(sampleRate)
+        }
         return AudioProcessor.AudioFormat(sampleRate, 2, encoding)
     }
 
@@ -313,6 +325,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         clearDspDelayLines()
+        if (nativeHandle != 0L) {
+            NativeSpatialDsp.nativeDestroy(nativeHandle)
+            nativeHandle = 0L
+        }
         dspStateCleared = true
         phaseRad = 0.0
         phaseResetRequested = false
@@ -420,10 +436,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val blendRatePerFrame = (1.0 / max(1.0, sampleRate * MASTER_RAMP_SECONDS)).toFloat()
         val fastRampFrames = max(1.0, sampleRate * MASTER_RAMP_SECONDS)
         val slowRampFrames = max(1.0, sampleRate * UNDERWATER_RAMP_SECONDS)
+        val useCpp = nativeHandle != 0L && inputBuffer.isDirect && out.isDirect
+        val controlBlockSize = if (useCpp) CONTROL_BLOCK_FRAMES_CPP else CONTROL_BLOCK_FRAMES_KOTLIN
+        val frameBytesOut = 2 * bytesPerSample
 
         var framesProcessed = 0
         while (framesProcessed < totalFrames) {
-            val blockFrames = min(CONTROL_BLOCK_FRAMES, totalFrames - framesProcessed)
+            val blockFrames = min(controlBlockSize, totalFrames - framesProcessed)
 
             if (targetActive) {
                 evaluateTargets(cfg)
@@ -484,6 +503,53 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val bqWetStep = (endBqWet - startBqWet) / blockFrames
             val rvWetStep = (endRvWet - startRvWet) / blockFrames
 
+            if (useCpp) {
+                val inPos = inputBuffer.position()
+                val outPos = out.position()
+                NativeSpatialDsp.nativeProcessBlock(
+                    handle = nativeHandle,
+                    inputBuffer = inputBuffer,
+                    inputOffsetBytes = inPos,
+                    outputBuffer = out,
+                    outputOffsetBytes = outPos,
+                    frames = blockFrames,
+                    isFloatPcm = isFloatPcm,
+                    isMono = inputChannels == 1,
+                    b0 = b0,
+                    b1 = b1,
+                    b2 = b2,
+                    a1 = a1,
+                    a2 = a2,
+                    startBlend = startBlend,
+                    blendStep = blendStep,
+                    startPanL = startPanL,
+                    panLStep = panLStep,
+                    startPanR = startPanR,
+                    panRStep = panRStep,
+                    startGain = startGain,
+                    gainStep = gainStep,
+                    startBqWet = startBqWet,
+                    bqWetStep = bqWetStep,
+                    startRvWet = startRvWet,
+                    rvWetStep = rvWetStep,
+                    roomSize = curRoomSize,
+                    damp = curDamp,
+                    width = curWidth,
+                )
+                inputBuffer.position(inPos + blockFrames * frameBytesIn)
+                out.position(outPos + blockFrames * frameBytesOut)
+
+                spatialBlend = endBlend
+                curPanL = endPanL
+                curPanR = endPanR
+                curVoiceGain = endGain
+                curBiquadWet = endBqWet
+                curReverbWet = endRvWet
+                framesProcessed += blockFrames
+                continue
+            }
+
+            // Pure-Kotlin fallback loop (used in Windows JVM unit tests).
             // Freeverb block coefficients (matching Jezar's / SoLoud FreeverbFilter).
             val feedback = (curRoomSize * SCALE_ROOM + OFFSET_ROOM).coerceIn(0.0f, 0.985f)
             val damp1 = (curDamp * SCALE_DAMP).coerceIn(0.0f, 0.95f)
@@ -688,6 +754,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun clearDspDelayLines() {
+        if (nativeHandle != 0L) {
+            NativeSpatialDsp.nativeClear(nativeHandle)
+        }
         z1L = 0f
         z2L = 0f
         z1R = 0f

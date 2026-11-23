@@ -39,7 +39,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private const val EVENT_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio_events"
     private const val OFFLOAD_LOG_TAG = "NamsApp.Offload"
     private const val MAX_TRACK_CONFIGS = 12
-    private const val OFFLOAD_STABILITY_DELAY_MS = 12_000L
+    private const val OFFLOAD_STABILITY_DELAY_MS = 5_000L
     private const val OFFLOAD_EXIT_FADE_STEPS = 5
     private const val OFFLOAD_EXIT_FADE_STEP_MS = 20L
 
@@ -338,12 +338,16 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         mainHandler.removeCallbacks(pendingOffloadRunnable)
     }
 
-    private fun currentOffloadReason(): String = when {
-        hardwareOffloadActive && sleepingForOffload -> "offload_sleeping"
-        hardwareOffloadActive -> "offload_active"
-        offloadPrefEnabled -> "offload_requested_pcm_fallback"
-        offloadPolicyAllowed -> "offload_pending"
-        else -> offloadPolicyReason
+    private fun currentOffloadReason(): String {
+        val base = when {
+            hardwareOffloadActive && sleepingForOffload -> "offload_sleeping"
+            hardwareOffloadActive -> "offload_active"
+            offloadPrefEnabled -> "offload_pcm_fallback"
+            offloadPolicyAllowed -> "offload_pending"
+            else -> offloadPolicyReason
+        }
+        val dspTag = if (NativeSpatialDsp.isAvailable) "C++ DSP" else "KT DSP"
+        return "$base · $dspTag"
     }
 
     private fun emitOffloadState(force: Boolean = false) {

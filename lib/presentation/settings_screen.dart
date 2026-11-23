@@ -216,6 +216,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const Divider(height: 32),
           Text(l10n.audioSection,
               style: Theme.of(context).textTheme.titleLarge),
+          if (controller.player.audioEngineName != 'soloud')
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: Text(
+                'Lab Engine: ${controller.player.audioEngineName.toUpperCase()} '
+                '(${controller.player.isAudioOffloadActive ? 'Offload' : 'PCM · Stage 1'})',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+              ),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(l10n.animatedBackground),

@@ -87,3 +87,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Keep pinned to video_player_android's Media3 version to avoid Gradle/R8 mismatch.
+    implementation("androidx.media3:media3-exoplayer:1.9.2")
+}

@@ -1,12 +1,15 @@
 import 'dart:developer' as developer;
 
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_theme.dart';
 import 'data/audio_engine_adapter.dart';
+import 'data/media3_audio_engine_adapter.dart';
 import 'domain/app_settings.dart';
 import 'l10n/app_localizations.dart';
 import 'presentation/home_screen.dart';
@@ -21,9 +24,15 @@ const String _configuredAudioEngine = String.fromEnvironment(
 AudioEngineAdapter? _createConfiguredAudioEngine() {
   final backend = audioBackendKindFromName(_configuredAudioEngine);
   if (backend == AudioBackendKind.media3) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      developer.log(
+        'Starting NamsApp with Media3 ExoPlayer audio engine (Stage 1 PCM).',
+        name: 'NamsApp.Media3',
+      );
+      return Media3AudioEngineAdapter();
+    }
     developer.log(
-      'AUDIO_ENGINE=media3 requested (Stage 0 scaffold active; Media3 backend '
-      'connects in Stage 1, using SoLoud fallback for now).',
+      'AUDIO_ENGINE=media3 is Android-only; falling back to SoLoud.',
       name: 'NamsApp.Media3',
     );
   }

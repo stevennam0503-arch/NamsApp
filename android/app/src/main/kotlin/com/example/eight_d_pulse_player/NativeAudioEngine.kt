@@ -1,0 +1,576 @@
+package com.example.eight_d_pulse_player
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.pow
+
+/**
+ * Application-scoped singleton owning the Media3 ExoPlayer instance for NamsApp Lab.
+ *
+ * Intentionally decoupled from MainActivity.onDestroy() because AudioServiceActivity
+ * keeps the shared FlutterEngine alive in the background and may re-attach activities.
+ */
+object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    private const val METHOD_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio"
+    private const val EVENT_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio_events"
+    private const val MAX_TRACK_CONFIGS = 12
+
+    private data class TrackAudioConfig(
+        val playbackSpeed: Double = 1.0,
+        val pitchSemitones: Double = 0.0,
+        val preservePitch: Boolean = false,
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private var methodChannel: MethodChannel? = null
+    private var eventChannel: EventChannel? = null
+    private var eventSink: EventChannel.EventSink? = null
+    private var player: ExoPlayer? = null
+
+    private val trackConfigs = LinkedHashMap<String, TrackAudioConfig>()
+    private var activeMediaId: String? = null
+    private var activeTrackPath: String? = null
+    private var uiActive: Boolean = true
+
+    fun attach(context: Context, messenger: BinaryMessenger) {
+        appContext = context.applicationContext
+        methodChannel?.setMethodCallHandler(null)
+        eventChannel?.setStreamHandler(null)
+
+        methodChannel = MethodChannel(messenger, METHOD_CHANNEL_NAME).also {
+            it.setMethodCallHandler(this)
+        }
+        eventChannel = EventChannel(messenger, EVENT_CHANNEL_NAME).also {
+            it.setStreamHandler(this)
+        }
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        eventSink = events
+        val p = player
+        if (p != null && p.mediaItemCount > 0) {
+            emitPositionSync(p)
+        }
+    }
+
+    override fun onCancel(arguments: Any?) {
+        eventSink = null
+    }
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { handleMethodCallOnMain(call, result) }
+        } else {
+            handleMethodCallOnMain(call, result)
+        }
+    }
+
+    private fun handleMethodCallOnMain(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            when (call.method) {
+                "initialize" -> {
+                    ensurePlayer()
+                    result.success(null)
+                }
+                "playTrack" -> handlePlayTrack(call, result)
+                "pause" -> handlePause(result)
+                "resume" -> handleResume(call, result)
+                "stop" -> handleStop(result)
+                "seek" -> handleSeek(call, result)
+                "setVolume" -> handleSetVolume(call, result)
+                "setLooping" -> handleSetLooping(call, result)
+                "getPosition" -> handleGetPosition(result)
+                "applySpatialConfig" -> handleApplySpatialConfig(call, result)
+                "setNextTrack" -> handleSetNextTrack(call, result)
+                "startCrossfade" -> result.error(
+                    "not_implemented",
+                    "Native crossfade is implemented in Stage 4.",
+                    null,
+                )
+                "cancelCrossfade" -> result.success(null)
+                "setUiActive" -> {
+                    uiActive = call.argument<Boolean>("active") ?: true
+                    result.success(null)
+                }
+                "setOffloadPolicy" -> {
+                    // Stage 1 runs strictly in PCM mode; Smart Offload lands in Stage 3.
+                    result.success(null)
+                }
+                "releaseResources", "dispose" -> {
+                    releasePlayer()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        } catch (error: Exception) {
+            result.error(
+                "media3_error",
+                error.message ?: error.javaClass.simpleName,
+                null,
+            )
+        }
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        val ctx = appContext
+            ?: throw IllegalStateException("NativeAudioEngine is not attached to an Android Context.")
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val built = ExoPlayer.Builder(ctx)
+            // AudioFocusCoordinator in Dart (audio_session) owns AudioFocus & becoming-noisy.
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
+            .setHandleAudioBecomingNoisy(false)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        built.addListener(playerListener)
+        player = built
+        return built
+    }
+
+    private fun releasePlayer() {
+        val current = player
+        player = null
+        activeMediaId = null
+        activeTrackPath = null
+        trackConfigs.clear()
+        if (current != null) {
+            current.removeListener(playerListener)
+            current.playWhenReady = false
+            current.stop()
+            current.release()
+        }
+    }
+
+    private fun handlePlayTrack(call: MethodCall, result: MethodChannel.Result) {
+        val trackMap = call.argument<Map<*, *>>("track")
+        if (trackMap == null) {
+            result.error("invalid_args", "Missing track payload.", null)
+            return
+        }
+        val songId = (trackMap["songId"] as? Number)?.toLong()
+        val path = trackMap["path"] as? String
+        if (songId == null || path.isNullOrBlank()) {
+            result.error("invalid_args", "Track songId and path are required.", null)
+            return
+        }
+        val file = File(path)
+        if (!file.isFile) {
+            result.error("file_not_found", "Audio file not found: $path", null)
+            return
+        }
+
+        val initialPositionMs =
+            (call.argument<Number>("initialPositionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+        val paused = call.argument<Boolean>("paused") ?: false
+        val looping = call.argument<Boolean>("looping") ?: false
+        val volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
+        val config = parseTrackAudioConfig(trackMap["spatialConfig"] as? Map<*, *>)
+
+        val mediaId = songId.toString()
+        val uri = Uri.fromFile(file)
+        rememberTrackConfig(mediaId, config)
+
+        val p = ensurePlayer()
+        val currentIdx = p.currentMediaItemIndex
+        val nextIdx = currentIdx + 1
+        val canJumpToPreloadedNext = initialPositionMs == 0L &&
+            p.playbackState != Player.STATE_IDLE &&
+            p.playerError == null &&
+            currentIdx >= 0 &&
+            nextIdx < p.mediaItemCount &&
+            p.getMediaItemAt(nextIdx).mediaId == mediaId &&
+            p.getMediaItemAt(nextIdx).localConfiguration?.uri == uri
+
+        applyParametersFor(p, config)
+        p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        p.volume = volume
+
+        if (canJumpToPreloadedNext) {
+            p.seekTo(nextIdx, 0L)
+            p.playWhenReady = !paused
+            if (nextIdx > 0) {
+                p.removeMediaItems(0, nextIdx)
+            }
+            if (p.mediaItemCount > 1) {
+                p.removeMediaItems(1, p.mediaItemCount)
+            }
+        } else {
+            val mediaItem = MediaItem.Builder()
+                .setMediaId(mediaId)
+                .setUri(uri)
+                .build()
+            p.setMediaItem(mediaItem, initialPositionMs)
+            p.prepare()
+            p.playWhenReady = !paused
+        }
+
+        activeMediaId = mediaId
+        activeTrackPath = path
+
+        result.success(
+            mapOf(
+                "positionMs" to initialPositionMs,
+                "durationMs" to safeDurationMs(p),
+                "isPlaying" to p.isPlaying,
+                "playbackSpeed" to p.playbackParameters.speed.toDouble(),
+            ),
+        )
+    }
+
+    private fun handlePause(result: MethodChannel.Result) {
+        val p = player
+        if (p != null) {
+            p.playWhenReady = false
+            p.pause()
+        }
+        result.success(playbackSnapshot(p, forceNotPlaying = true))
+    }
+
+    private fun handleResume(call: MethodCall, result: MethodChannel.Result) {
+        val p = player
+        if (p != null) {
+            val looping = call.argument<Boolean>("looping") ?: false
+            p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            if (p.playbackState == Player.STATE_ENDED) {
+                p.seekTo(0L)
+            } else if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
+                p.prepare()
+            }
+            p.playWhenReady = true
+            p.play()
+        }
+        result.success(playbackSnapshot(p))
+    }
+
+    private fun handleStop(result: MethodChannel.Result) {
+        val p = player
+        if (p != null) {
+            p.playWhenReady = false
+            p.stop()
+            p.clearMediaItems()
+        }
+        activeMediaId = null
+        activeTrackPath = null
+        trackConfigs.clear()
+        result.success(null)
+    }
+
+    private fun handleSeek(call: MethodCall, result: MethodChannel.Result) {
+        val positionMs =
+            (call.argument<Number>("positionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+        val p = player
+        if (p != null && p.mediaItemCount > 0) {
+            p.seekTo(positionMs)
+        }
+        result.success(
+            mapOf(
+                "positionMs" to positionMs,
+                "durationMs" to safeDurationMs(p),
+                "isPlaying" to (p?.isPlaying ?: false),
+                "playbackSpeed" to (p?.playbackParameters?.speed?.toDouble() ?: 1.0),
+            ),
+        )
+    }
+
+    private fun handleSetVolume(call: MethodCall, result: MethodChannel.Result) {
+        val volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
+        player?.volume = volume
+        result.success(null)
+    }
+
+    private fun handleSetLooping(call: MethodCall, result: MethodChannel.Result) {
+        val looping = call.argument<Boolean>("looping") ?: false
+        player?.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        result.success(null)
+    }
+
+    private fun handleGetPosition(result: MethodChannel.Result) {
+        result.success(playbackSnapshot(player))
+    }
+
+    private fun handleApplySpatialConfig(call: MethodCall, result: MethodChannel.Result) {
+        val configMap = call.argument<Map<*, *>>("config")
+        val config = parseTrackAudioConfig(configMap)
+        activeMediaId?.let { rememberTrackConfig(it, config) }
+        val p = player
+        if (p != null) {
+            applyParametersFor(p, config)
+        }
+        result.success(playbackSnapshot(p))
+    }
+
+    private fun handleSetNextTrack(call: MethodCall, result: MethodChannel.Result) {
+        val p = player
+        if (p == null || p.mediaItemCount == 0) {
+            result.success(null)
+            return
+        }
+        val currentIdx = p.currentMediaItemIndex.coerceAtLeast(0)
+        val nextIdx = currentIdx + 1
+        val trackMap = call.argument<Map<*, *>>("track")
+        if (trackMap == null) {
+            if (p.mediaItemCount > nextIdx) {
+                p.removeMediaItems(nextIdx, p.mediaItemCount)
+            }
+            result.success(null)
+            return
+        }
+
+        val songId = (trackMap["songId"] as? Number)?.toLong()
+        val path = trackMap["path"] as? String
+        if (songId == null || path.isNullOrBlank()) {
+            if (p.mediaItemCount > nextIdx) {
+                p.removeMediaItems(nextIdx, p.mediaItemCount)
+            }
+            result.success(null)
+            return
+        }
+
+        val file = File(path)
+        if (!file.isFile) {
+            // Do not queue a missing file into ExoPlayer; let track end naturally so
+            // PlayerManager runs its unavailable-file fallback cleanly.
+            if (p.mediaItemCount > nextIdx) {
+                p.removeMediaItems(nextIdx, p.mediaItemCount)
+            }
+            result.success(null)
+            return
+        }
+
+        val nextMediaId = songId.toString()
+        val nextUri = Uri.fromFile(file)
+        val nextConfig = parseTrackAudioConfig(trackMap["spatialConfig"] as? Map<*, *>)
+        rememberTrackConfig(nextMediaId, nextConfig)
+
+        if (p.mediaItemCount > nextIdx + 1) {
+            p.removeMediaItems(nextIdx + 1, p.mediaItemCount)
+        }
+
+        if (p.mediaItemCount > nextIdx) {
+            val existing = p.getMediaItemAt(nextIdx)
+            if (existing.mediaId == nextMediaId && existing.localConfiguration?.uri == nextUri) {
+                result.success(null)
+                return
+            }
+            val replacement = MediaItem.Builder()
+                .setMediaId(nextMediaId)
+                .setUri(nextUri)
+                .build()
+            p.replaceMediaItem(nextIdx, replacement)
+        } else {
+            val nextItem = MediaItem.Builder()
+                .setMediaId(nextMediaId)
+                .setUri(nextUri)
+                .build()
+            p.addMediaItem(nextItem)
+        }
+        result.success(null)
+    }
+
+    private fun parseTrackAudioConfig(map: Map<*, *>?): TrackAudioConfig {
+        if (map == null) return TrackAudioConfig()
+        val playbackSpeed = (map["playbackSpeed"] as? Number)?.toDouble() ?: 1.0
+        val pitchSemitones = (map["pitchSemitones"] as? Number)?.toDouble() ?: 0.0
+        val preservePitch = map["liveSpacePreservePitch"] as? Boolean ?: false
+        return TrackAudioConfig(
+            playbackSpeed = playbackSpeed,
+            pitchSemitones = pitchSemitones,
+            preservePitch = preservePitch,
+        )
+    }
+
+    private fun rememberTrackConfig(mediaId: String, config: TrackAudioConfig) {
+        trackConfigs.remove(mediaId)
+        trackConfigs[mediaId] = config
+        while (trackConfigs.size > MAX_TRACK_CONFIGS) {
+            val oldest = trackConfigs.entries.firstOrNull { it.key != activeMediaId } ?: break
+            trackConfigs.remove(oldest.key)
+        }
+    }
+
+    private fun computePlaybackParameters(config: TrackAudioConfig): PlaybackParameters {
+        val clampedSpeed = config.playbackSpeed.coerceIn(0.5, 1.25)
+        val speed = if (abs(clampedSpeed - 1.0) < 0.005) 1.0 else clampedSpeed
+        val semitoneFactor = 2.0.pow(config.pitchSemitones / 12.0)
+        val rawPitch = if (config.preservePitch) {
+            semitoneFactor
+        } else {
+            speed * semitoneFactor
+        }.coerceIn(0.25, 4.0)
+        val pitch = if (abs(rawPitch - 1.0) < 0.005) 1.0 else rawPitch
+        return if (speed == 1.0 && pitch == 1.0) {
+            PlaybackParameters.DEFAULT
+        } else {
+            PlaybackParameters(speed.toFloat(), pitch.toFloat())
+        }
+    }
+
+    private fun applyParametersFor(p: ExoPlayer, config: TrackAudioConfig) {
+        val target = computePlaybackParameters(config)
+        val current = p.playbackParameters
+        if (abs(current.speed - target.speed) > 0.0005f ||
+            abs(current.pitch - target.pitch) > 0.0005f
+        ) {
+            p.playbackParameters = target
+        }
+    }
+
+    private fun safeDurationMs(p: ExoPlayer?): Long {
+        if (p == null) return 0L
+        val raw = p.duration
+        return if (raw == C.TIME_UNSET || raw < 0L) 0L else raw
+    }
+
+    private fun playbackSnapshot(
+        p: ExoPlayer?,
+        forceNotPlaying: Boolean = false,
+    ): Map<String, Any> = mapOf(
+        "positionMs" to (p?.currentPosition?.coerceAtLeast(0L) ?: 0L),
+        "durationMs" to safeDurationMs(p),
+        "isPlaying" to if (forceNotPlaying) false else (p?.isPlaying ?: false),
+        "playbackSpeed" to (p?.playbackParameters?.speed?.toDouble() ?: 1.0),
+    )
+
+    private fun emitPositionSync(p: ExoPlayer) {
+        val songId = p.currentMediaItem?.mediaId?.toLongOrNull() ?: activeMediaId?.toLongOrNull()
+        emitEvent(
+            mapOf(
+                "type" to "positionSync",
+                "songId" to songId,
+                "positionMs" to p.currentPosition.coerceAtLeast(0L),
+                "durationMs" to safeDurationMs(p),
+                "isPlaying" to p.isPlaying,
+                "playbackSpeed" to p.playbackParameters.speed.toDouble(),
+            ),
+        )
+    }
+
+    private fun emitEvent(payload: Map<String, Any?>) {
+        val sink = eventSink ?: return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            sink.success(payload)
+        } else {
+            mainHandler.post { eventSink?.success(payload) }
+        }
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val p = player ?: return
+            val mediaId = mediaItem?.mediaId ?: return
+            val songId = mediaId.toLongOrNull()
+
+            when (reason) {
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
+                    // Apply preloaded song's Sonic speed/pitch synchronously (0ms) on transition.
+                    val config = trackConfigs[mediaId] ?: TrackAudioConfig()
+                    applyParametersFor(p, config)
+                    activeMediaId = mediaId
+                    activeTrackPath = mediaItem.localConfiguration?.uri?.path
+
+                    val currentIdx = p.currentMediaItemIndex
+                    if (currentIdx > 0) {
+                        p.removeMediaItems(0, currentIdx)
+                    }
+                    if (songId != null) {
+                        emitEvent(
+                            mapOf(
+                                "type" to "gaplessTransition",
+                                "songId" to songId,
+                                "positionMs" to p.currentPosition.coerceAtLeast(0L),
+                                "durationMs" to safeDurationMs(p),
+                                "isPlaying" to p.isPlaying,
+                                "playbackSpeed" to p.playbackParameters.speed.toDouble(),
+                            ),
+                        )
+                    }
+                }
+                Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
+                    emitEvent(
+                        mapOf(
+                            "type" to "trackLooped",
+                            "songId" to songId,
+                            "positionMs" to p.currentPosition.coerceAtLeast(0L),
+                            "isPlaying" to p.isPlaying,
+                            "playbackSpeed" to p.playbackParameters.speed.toDouble(),
+                        ),
+                    )
+                }
+                else -> {
+                    // Explicit seek / setMediaItem from Dart; no auto-transition event needed.
+                }
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val p = player ?: return
+            when (playbackState) {
+                Player.STATE_ENDED -> {
+                    val songId = p.currentMediaItem?.mediaId?.toLongOrNull()
+                        ?: activeMediaId?.toLongOrNull()
+                    emitEvent(
+                        mapOf(
+                            "type" to "trackEnded",
+                            "songId" to songId,
+                        ),
+                    )
+                }
+                Player.STATE_READY -> emitPositionSync(p)
+                else -> Unit
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val p = player ?: return
+            emitPositionSync(p)
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            val p = player ?: return
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                emitPositionSync(p)
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val p = player
+            val songId = p?.currentMediaItem?.mediaId?.toLongOrNull()
+                ?: activeMediaId?.toLongOrNull()
+            val pathMissing = activeTrackPath?.let { !File(it).isFile } ?: false
+            val fileMissing =
+                error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND || pathMissing
+            emitEvent(
+                mapOf(
+                    "type" to "playbackError",
+                    "songId" to songId,
+                    "code" to error.errorCodeName,
+                    "message" to (error.message ?: error.errorCodeName),
+                    "fileMissing" to fileMissing,
+                ),
+            )
+        }
+    }
+}

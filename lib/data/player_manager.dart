@@ -577,6 +577,10 @@ class PlayerManager {
                 (songId == null || _currentSong!.id == songId)
             ? _currentSong
             : null;
+        if (_playing) {
+          _setPlaying(false);
+          unawaited(_setAudioSessionActive(false));
+        }
         if (song != null) {
           onPlaybackError?.call(song, error);
         } else {

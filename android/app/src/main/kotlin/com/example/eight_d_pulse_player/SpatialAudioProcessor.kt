@@ -483,8 +483,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val endPanL = if (targetActive) curPanL + (tgtPanL - curPanL) * fastAlpha else curPanL
             val endPanR = if (targetActive) curPanR + (tgtPanR - curPanR) * fastAlpha else curPanR
             val endGain = if (targetActive) curVoiceGain + (tgtVoiceGain - curVoiceGain) * fastAlpha else curVoiceGain
-            val endBqWet = if (targetActive) curBiquadWet + (tgtBiquadWet - curBiquadWet) * biquadAlpha.toFloat() else curBiquadWet
-            val endRvWet = if (targetActive) curReverbWet + (tgtReverbWet - curReverbWet) * fastAlpha else curReverbWet
+            val rawEndBqWet = if (targetActive) curBiquadWet + (tgtBiquadWet - curBiquadWet) * biquadAlpha.toFloat() else curBiquadWet
+            val rawEndRvWet = if (targetActive) curReverbWet + (tgtReverbWet - curReverbWet) * fastAlpha else curReverbWet
+            val endBqWet = if (targetActive && tgtBiquadWet == 0f && rawEndBqWet < 1e-4f) 0f else rawEndBqWet
+            val endRvWet = if (targetActive && tgtReverbWet == 0f && rawEndRvWet < 1e-4f) 0f else rawEndRvWet
 
             if (targetActive) {
                 val targetLogHz = ln(clampCutoffHz(tgtCutoffHz))
@@ -1030,12 +1032,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             return
         }
 
+        val isZeroFloorRoom = room == SpatialLiveRoomPreset.SLOWED_REVERB ||
+            room == SpatialLiveRoomPreset.NIGHTCORE
         val roomSizeBase = when (room) {
             SpatialLiveRoomPreset.SMALL_CLUB -> 0.65
             SpatialLiveRoomPreset.LIVE_HALL -> 0.84
             SpatialLiveRoomPreset.OPEN_STAGE -> 0.94
-            SpatialLiveRoomPreset.SLOWED_REVERB -> 0.96
-            SpatialLiveRoomPreset.NIGHTCORE -> 0.52
+            SpatialLiveRoomPreset.SLOWED_REVERB -> 0.60
+            SpatialLiveRoomPreset.NIGHTCORE -> 0.30
             SpatialLiveRoomPreset.UNDERWATER -> 0.42
         }
         val roomWetScale = when (room) {
@@ -1056,8 +1060,19 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             isCar -> 0.42
             else -> 0.55
         }
-        var reverbWet = (profileWet * roomWetScale * (0.78 + depth * 0.45)).coerceIn(0.0, maxReverbWet)
-        val roomSize = (roomSizeBase + depth * 0.12).coerceIn(0.0, 1.0)
+        var reverbWet = when (room) {
+            SpatialLiveRoomPreset.SLOWED_REVERB ->
+                (maxReverbWet * (depth * (1.96 - 0.96 * depth))).coerceIn(0.0, maxReverbWet)
+            SpatialLiveRoomPreset.NIGHTCORE ->
+                (profileWet * roomWetScale * (depth * 1.25)).coerceIn(0.0, maxReverbWet)
+            else ->
+                (profileWet * roomWetScale * (0.78 + depth * 0.45)).coerceIn(0.0, maxReverbWet)
+        }
+        val roomSize = when (room) {
+            SpatialLiveRoomPreset.SLOWED_REVERB -> (roomSizeBase + depth * 0.75).coerceIn(0.0, 1.0)
+            SpatialLiveRoomPreset.NIGHTCORE -> (roomSizeBase + depth * 0.38).coerceIn(0.0, 1.0)
+            else -> (roomSizeBase + depth * 0.12).coerceIn(0.0, 1.0)
+        }
         val balancedDamp = when (room) {
             SpatialLiveRoomPreset.SMALL_CLUB -> if (isTws) 0.38 else 0.32
             SpatialLiveRoomPreset.LIVE_HALL -> if (isTws) 0.28 else 0.22
@@ -1067,7 +1082,11 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             SpatialLiveRoomPreset.UNDERWATER -> 0.9
         }
         var damp = balancedDamp
-        val stereoWidth = (0.55 + width * 0.45).coerceIn(0.55, 1.0)
+        val stereoWidth = if (isZeroFloorRoom) {
+            width
+        } else {
+            (0.55 + width * 0.45).coerceIn(0.55, 1.0)
+        }
         var biquadFreqHz = when (room) {
             SpatialLiveRoomPreset.SMALL_CLUB -> 13500.0 - depth * 2500.0
             SpatialLiveRoomPreset.LIVE_HALL -> 12500.0 - depth * 2500.0
@@ -1078,8 +1097,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         var biquadResonance = 0.707
         var biquadWet = when (room) {
-            SpatialLiveRoomPreset.SLOWED_REVERB -> (0.38 + depth * 0.22).coerceIn(0.38, 0.60)
-            SpatialLiveRoomPreset.NIGHTCORE -> (0.10 + depth * 0.08).coerceIn(0.10, 0.18)
+            SpatialLiveRoomPreset.SLOWED_REVERB -> (depth * 0.60).coerceIn(0.0, 0.60)
+            SpatialLiveRoomPreset.NIGHTCORE -> (depth * 0.18).coerceIn(0.0, 0.18)
             SpatialLiveRoomPreset.SMALL_CLUB,
             SpatialLiveRoomPreset.LIVE_HALL,
             SpatialLiveRoomPreset.OPEN_STAGE -> (0.20 + depth * 0.15).coerceIn(0.20, 0.35)
@@ -1100,7 +1119,11 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             damp = (balancedDamp + 0.25).coerceIn(0.40, 0.72)
         }
 
-        val freeverbPeakGain = 1.15 + 0.75 * reverbWet
+        val freeverbPeakGain = if (isZeroFloorRoom) {
+            1.0 + 0.15 * depth + 0.75 * reverbWet
+        } else {
+            1.15 + 0.75 * reverbWet
+        }
         val gainDb = -20.0 * log10(freeverbPeakGain)
 
         tgtVoiceGain = 10.0.pow(gainDb / 20.0).coerceIn(0.1, 1.0).toFloat()

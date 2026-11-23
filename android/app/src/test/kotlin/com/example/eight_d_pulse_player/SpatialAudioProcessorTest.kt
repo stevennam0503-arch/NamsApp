@@ -285,4 +285,55 @@ class SpatialAudioProcessorTest {
             assertTrue(abs(s) <= 1.0f)
         }
     }
+
+    @Test
+    fun slowedReverbAndNightcoreAtZeroDepthWidthAreTransparentDry() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+
+        for (room in listOf(SpatialLiveRoomPreset.SLOWED_REVERB, SpatialLiveRoomPreset.NIGHTCORE)) {
+            processor.updateConfig(
+                SpatialConfigSnapshot(
+                    liveSpaceEnabled = true,
+                    outputProfile = SpatialOutputProfile.HEADPHONES,
+                    liveSpacePreset = room,
+                    liveSpaceTone = SpatialLiveTonePreset.BALANCED,
+                    liveSpaceWidth = 0.0,
+                    liveSpaceDepth = 0.0,
+                ),
+            )
+            processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+            val input = makeSineFloat(2048, freqHz = 4000.0, amplitude = 0.5f)
+            val expected = FloatArray(4096)
+            input.mark()
+            for (i in expected.indices) expected[i] = input.float
+            input.reset()
+
+            processor.queueInput(input)
+            val actual = readFloatStereo(processor.output)
+            assertEquals(expected.size, actual.size)
+
+            var maxDiff = 0f
+            for (i in expected.indices) {
+                maxDiff = max(maxDiff, abs(expected[i] - actual[i]))
+            }
+            assertTrue(
+                "$room at depth=0,width=0 must pass dry audio transparently (maxDiff=$maxDiff)",
+                maxDiff < 1e-5f,
+            )
+
+            // Verify zero reverb tail when feeding silence right after the burst.
+            val silence = ByteBuffer.allocateDirect(2048 * 2 * 4).order(ByteOrder.nativeOrder())
+            silence.limit(silence.capacity())
+            processor.queueInput(silence)
+            val tail = readFloatStereo(processor.output)
+            var maxTail = 0f
+            for (s in tail) maxTail = max(maxTail, abs(s))
+            assertTrue(
+                "$room at depth=0,width=0 must have zero reverb tail (maxTail=$maxTail)",
+                maxTail < 1e-6f,
+            )
+        }
+    }
 }

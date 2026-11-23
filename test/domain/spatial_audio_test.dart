@@ -1272,5 +1272,68 @@ void main() {
         expect(nightcore.reverbWet <= maxReverbWet, isTrue);
       }
     });
+
+    test(
+        'slowedReverb and nightcore completely disable room effects at 0 width/depth while hall and underwater keep base character',
+        () {
+      for (final profile in OutputProfile.values) {
+        for (final room in const [
+          LiveSpaceRoomPreset.slowedReverb,
+          LiveSpaceRoomPreset.nightcore,
+        ]) {
+          final dry = LiveSpaceAcoustics.forProfile(
+            profile,
+            room: room,
+            width: 0.0,
+            depth: 0.0,
+            tone: LiveSpaceTonePreset.balanced,
+          );
+          final mid = LiveSpaceAcoustics.forProfile(
+            profile,
+            room: room,
+            width: 0.5,
+            depth: 0.5,
+            tone: LiveSpaceTonePreset.balanced,
+          );
+          final full = LiveSpaceAcoustics.forProfile(
+            profile,
+            room: room,
+            width: 1.0,
+            depth: 1.0,
+            tone: LiveSpaceTonePreset.balanced,
+          );
+
+          expect(dry.reverbWet, 0.0);
+          expect(dry.biquadWet, 0.0);
+          expect(dry.width, 0.0);
+          expect(dry.echoWet, 0.0);
+          expect(dry.gainCompensationDb, closeTo(0.0, 1e-9));
+
+          expect(mid.reverbWet, greaterThan(0.0));
+          expect(full.reverbWet, greaterThan(mid.reverbWet));
+          expect(mid.width, closeTo(0.5, 1e-9));
+          expect(full.width, closeTo(1.0, 1e-9));
+          expect(full.biquadWet, greaterThan(mid.biquadWet));
+        }
+
+        final hallAtZero = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.liveHall,
+          width: 0.0,
+          depth: 0.0,
+        );
+        expect(hallAtZero.reverbWet, greaterThan(0.2));
+        expect(hallAtZero.width, closeTo(0.55, 1e-9));
+
+        final underwaterAtZero = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.underwater,
+          width: 0.0,
+          depth: 0.0,
+        );
+        expect(underwaterAtZero.biquadWet, closeTo(0.95, 1e-9));
+        expect(underwaterAtZero.reverbWet, closeTo(0.08, 1e-9));
+      }
+    });
   });
 }

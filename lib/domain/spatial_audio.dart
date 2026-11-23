@@ -302,12 +302,14 @@ class LiveSpaceAcoustics {
       );
     }
 
+    final isZeroFloorRoom = room == LiveSpaceRoomPreset.slowedReverb ||
+        room == LiveSpaceRoomPreset.nightcore;
     final roomSizeBase = switch (room) {
       LiveSpaceRoomPreset.smallClub => 0.65,
       LiveSpaceRoomPreset.liveHall => 0.84,
       LiveSpaceRoomPreset.openStage => 0.94,
-      LiveSpaceRoomPreset.slowedReverb => 0.96,
-      LiveSpaceRoomPreset.nightcore => 0.52,
+      LiveSpaceRoomPreset.slowedReverb => 0.60,
+      LiveSpaceRoomPreset.nightcore => 0.30,
       LiveSpaceRoomPreset.underwater => 0.42,
     };
     final roomWetScale = switch (room) {
@@ -328,10 +330,23 @@ class LiveSpaceAcoustics {
         : isCar
             ? 0.42
             : 0.55;
-    var reverbWet =
-        (profileWet * roomWetScale * (0.78 + normalizedDepth * 0.45))
-            .clamp(0.0, maxReverbWet);
-    final roomSize = (roomSizeBase + normalizedDepth * 0.12).clamp(0.0, 1.0);
+    var reverbWet = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb =>
+        (maxReverbWet * (normalizedDepth * (1.96 - 0.96 * normalizedDepth)))
+            .clamp(0.0, maxReverbWet),
+      LiveSpaceRoomPreset.nightcore =>
+        (profileWet * roomWetScale * (normalizedDepth * 1.25))
+            .clamp(0.0, maxReverbWet),
+      _ => (profileWet * roomWetScale * (0.78 + normalizedDepth * 0.45))
+          .clamp(0.0, maxReverbWet),
+    };
+    final roomSize = switch (room) {
+      LiveSpaceRoomPreset.slowedReverb =>
+        (roomSizeBase + normalizedDepth * 0.75).clamp(0.0, 1.0),
+      LiveSpaceRoomPreset.nightcore =>
+        (roomSizeBase + normalizedDepth * 0.38).clamp(0.0, 1.0),
+      _ => (roomSizeBase + normalizedDepth * 0.12).clamp(0.0, 1.0),
+    };
     final balancedDamp = switch (room) {
       LiveSpaceRoomPreset.smallClub => isTws ? 0.38 : 0.32,
       LiveSpaceRoomPreset.liveHall => isTws ? 0.28 : 0.22,
@@ -341,7 +356,9 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.underwater => 0.9,
     };
     var damp = balancedDamp;
-    final stereoWidth = (0.55 + normalizedWidth * 0.45).clamp(0.55, 1.0);
+    final stereoWidth = isZeroFloorRoom
+        ? normalizedWidth
+        : (0.55 + normalizedWidth * 0.45).clamp(0.55, 1.0);
     var biquadFrequencyHz = switch (room) {
       LiveSpaceRoomPreset.smallClub => 13500.0 - normalizedDepth * 2500.0,
       LiveSpaceRoomPreset.liveHall => 12500.0 - normalizedDepth * 2500.0,
@@ -355,9 +372,9 @@ class LiveSpaceAcoustics {
     var biquadResonance = 0.707;
     var biquadWet = switch (room) {
       LiveSpaceRoomPreset.slowedReverb =>
-        (0.38 + normalizedDepth * 0.22).clamp(0.38, 0.60),
+        (normalizedDepth * 0.60).clamp(0.0, 0.60),
       LiveSpaceRoomPreset.nightcore =>
-        (0.10 + normalizedDepth * 0.08).clamp(0.10, 0.18),
+        (normalizedDepth * 0.18).clamp(0.0, 0.18),
       LiveSpaceRoomPreset.smallClub ||
       LiveSpaceRoomPreset.liveHall ||
       LiveSpaceRoomPreset.openStage =>
@@ -365,7 +382,7 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.underwater =>
         (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40),
     };
-    const echoWet = 0.08;
+    final echoWet = isZeroFloorRoom ? 0.08 * normalizedDepth : 0.08;
     final echoDelaySeconds = switch (room) {
       LiveSpaceRoomPreset.smallClub => 0.018,
       LiveSpaceRoomPreset.liveHall => 0.028,
@@ -388,7 +405,9 @@ class LiveSpaceAcoustics {
       reverbWet = (reverbWet * 0.95).clamp(0.0, maxReverbWet);
       damp = (balancedDamp + 0.25).clamp(0.40, 0.72);
     }
-    final freeverbPeakGain = 1.15 + 0.75 * reverbWet;
+    final freeverbPeakGain = isZeroFloorRoom
+        ? 1.0 + 0.15 * normalizedDepth + 0.75 * reverbWet
+        : 1.15 + 0.75 * reverbWet;
     final eqPeakGain = eqBands.reduce(max);
     return LiveSpaceAcoustics(
       reverbWet: reverbWet,

@@ -82,10 +82,17 @@ inline float readGhostFractionalDelay(
 }
 
 inline void constantPowerAnglePan(float angleRad, float& outL, float& outR) noexcept {
-    const float pan = std::clamp(std::sin(angleRad), -1.0f, 1.0f);
-    const float theta = (pan + 1.0f) * 0.78539816f;  // (pan+1)/2 * pi/2
-    outL = std::cos(theta);
-    outR = std::sin(theta);
+    // Steep side-focused pan (asin(0.95*sin)) so each Mirage afterimage flashes sharply in its quadrant!
+    const float raw = std::sin(angleRad);
+    const float pan = std::clamp(std::asin(0.95f * raw) / 1.2532359f, -1.0f, 1.0f);
+    const float theta = (pan + 1.0f) * 0.78539816f;
+    float l = std::cos(theta);
+    float r = std::sin(theta);
+    if (l < 0.05f) l = 0.05f;
+    if (r < 0.05f) r = 0.05f;
+    const float invMag = 1.0f / std::sqrt(l * l + r * r);
+    outL = l * invMag;
+    outR = r * invMag;
 }
 
 struct SpatialDspCore {
@@ -272,13 +279,13 @@ struct SpatialDspCore {
             gra2 = static_cast<float>((1.0 - alpha / amp) * invA0);
         }
 
-        mHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 180.0 / sr));
-        mAlpha1 = static_cast<float>(1.0 - std::exp(-kTwoPi * 7500.0 / sr));
-        mAlpha2 = static_cast<float>(1.0 - std::exp(-kTwoPi * 4500.0 / sr));
-        mAlpha3 = static_cast<float>(1.0 - std::exp(-kTwoPi * 2600.0 / sr));
-        mTap1 = std::clamp(static_cast<int>(std::lround(0.072 * sr)), 1, kMirageBufSize - 2);
-        mTap2 = std::clamp(static_cast<int>(std::lround(0.148 * sr)), 1, kMirageBufSize - 2);
-        mTap3 = std::clamp(static_cast<int>(std::lround(0.228 * sr)), 1, kMirageBufSize - 2);
+        mHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
+        mAlpha1 = static_cast<float>(1.0 - std::exp(-kTwoPi * 10500.0 / sr));
+        mAlpha2 = static_cast<float>(1.0 - std::exp(-kTwoPi * 7500.0 / sr));
+        mAlpha3 = static_cast<float>(1.0 - std::exp(-kTwoPi * 5200.0 / sr));
+        mTap1 = std::clamp(static_cast<int>(std::lround(0.085 * sr)), 1, kMirageBufSize - 2);
+        mTap2 = std::clamp(static_cast<int>(std::lround(0.170 * sr)), 1, kMirageBufSize - 2);
+        mTap3 = std::clamp(static_cast<int>(std::lround(0.255 * sr)), 1, kMirageBufSize - 2);
 
         sensSubAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 150.0 / sr));
         sensVocHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 300.0 / sr));
@@ -915,9 +922,9 @@ struct SpatialDspCore {
 
         // Precompute 3 orbiting mirage trail pan pairs once per control block (zero trig in inner loop).
         float m1L, m1R, m2L, m2R, m3L, m3R;
-        constantPowerAnglePan(mirageAngleRad - 2.00f, m1L, m1R);
-        constantPowerAnglePan(mirageAngleRad - 3.92f, m2L, m2R);
-        constantPowerAnglePan(mirageAngleRad - 5.50f, m3L, m3R);
+        constantPowerAnglePan(mirageAngleRad - 2.15f, m1L, m1R);
+        constantPowerAnglePan(mirageAngleRad - 4.25f, m2L, m2R);
+        constantPowerAnglePan(mirageAngleRad - 5.95f, m3L, m3R);
 
         float blend = startBlend;
         float pL = startPanL;
@@ -997,10 +1004,11 @@ struct SpatialDspCore {
             const float anchSubR = bassMono * kInvSqrt2 * bassGain;
             const float sweepSubL = bassMono * pL * bassGain;
             const float sweepSubR = bassMono * pR * bassGain;
-            const float finalSubL = anchSubL * 0.55f + sweepSubL * 0.45f;
-            const float finalSubR = anchSubR * 0.55f + sweepSubR * 0.45f;
+            // 38% center + 62% sweeping prevents sealed low-end rumble pressure ("ù tai") on the quiet ear!
+            const float finalSubL = anchSubL * 0.38f + sweepSubL * 0.62f;
+            const float finalSubR = anchSubR * 0.38f + sweepSubR * 0.62f;
 
-            // 3. Dual-Rear Ghost Vocal Split (280 Hz – 5.6 kHz Mid Band -> 2 decorrelated rear singers).
+            // 3. Dual-Rear Ghost Vocal Split (280 Hz – 5.6 kHz Mid Band -> 2 distinct rear singers).
             lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
             lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
             gBuf[lGhostW] = lgvBpLp;
@@ -1010,7 +1018,7 @@ struct SpatialDspCore {
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
-                const float duck = lgvBpLp * (0.72f * ghostMix);
+                const float duck = lgvBpLp * (0.86f * ghostMix);
                 mainL -= duck;
                 mainR -= duck;
 
@@ -1046,8 +1054,8 @@ struct SpatialDspCore {
                 lgContraLpL += gContraAlpha * (rearGL - lgContraLpL);
                 lgContraLpR += gContraAlpha * (rearGR - lgContraLpR);
 
-                ghostOutL = (rearGL * 0.80f + lgContraLpR * 0.16f) * ghostMix * gain;
-                ghostOutR = (rearGR * 0.80f + lgContraLpL * 0.16f) * ghostMix * gain;
+                ghostOutL = (rearGL * 0.90f + lgContraLpR * 0.14f) * ghostMix * gain;
+                ghostOutR = (rearGR * 0.90f + lgContraLpL * 0.14f) * ghostMix * gain;
             }
             lGhostW = (lGhostW + 1) & kGhostMask;
 
@@ -1127,8 +1135,8 @@ struct SpatialDspCore {
                 lmLp1 += mAlpha1 * (t1 - lmLp1);
                 lmLp2 += mAlpha2 * (t2 - lmLp2);
                 lmLp3 += mAlpha3 * (t3 - lmLp3);
-                mirageOutL = (lmLp1 * 0.44f * m1L + lmLp2 * 0.29f * m2L + lmLp3 * 0.17f * m3L) * mirageMix * gain;
-                mirageOutR = (lmLp1 * 0.44f * m1R + lmLp2 * 0.29f * m2R + lmLp3 * 0.17f * m3R) * mirageMix * gain;
+                mirageOutL = (lmLp1 * 0.62f * m1L + lmLp2 * 0.46f * m2L + lmLp3 * 0.32f * m3L) * mirageMix * gain;
+                mirageOutR = (lmLp1 * 0.62f * m1R + lmLp2 * 0.46f * m2R + lmLp3 * 0.32f * m3R) * mirageMix * gain;
             }
             lMirageW = (lMirageW + 1) & kMirageMask;
 

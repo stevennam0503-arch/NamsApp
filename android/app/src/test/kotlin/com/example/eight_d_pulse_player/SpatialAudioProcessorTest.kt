@@ -749,17 +749,21 @@ class SpatialAudioProcessorTest {
             )
         }
 
-        // 5. Sustained emotional soaring vocal -> triggers DUAL_REAR_GHOST cleanly!
+        // 5. Sustained emotional soaring vocal -> triggers DUAL_REAR_GHOST AND freezes 8D orbit!
         director.reset()
         feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
-        feedBlocks(2.5, mid = 0.24f, side = 0.04f, sub = 0.03f, vocal = 0.19f, high = 0.03f)
+        feedBlocks(3.5, mid = 0.24f, side = 0.04f, sub = 0.03f, vocal = 0.19f, high = 0.03f)
         assertEquals(
             "Sustained centered lyrical vocal must trigger DUAL_REAR_GHOST",
             FszScene.DUAL_REAR_GHOST,
             director.activeScene,
         )
+        assertTrue(
+            "DUAL_REAR_GHOST must brake/freeze 8D spin (speedMultiplier=${director.speedMultiplier})",
+            director.speedMultiplier < 0.30,
+        )
 
-        // 6. Rising rhythmic Build-up -> triggers MIRAGE_SPIN with accelerated speed multiplier!
+        // 6. Rising rhythmic Build-up -> triggers MIRAGE_SPIN with lightning whip-speed multiplier (> 2.2x)!
         director.reset()
         feedBlocks(5.5, mid = 0.16f, side = 0.12f, sub = 0.04f, vocal = 0.03f, high = 0.02f)
         val buildSteps = (3.5 / dt).toInt()
@@ -784,7 +788,10 @@ class SpatialAudioProcessorTest {
             }
         }
         assertTrue("Rising rhythmic build-up must trigger MIRAGE_SPIN", hitMirage)
-        assertTrue("MIRAGE_SPIN must accelerate speed multiplier above 1.25x", director.speedMultiplier > 1.25)
+        assertTrue(
+            "MIRAGE_SPIN must accelerate to vivid whip speed > 2.2x (got=${director.speedMultiplier})",
+            director.speedMultiplier > 2.2,
+        )
 
         // 7. End-to-end SpatialAudioProcessor audio processing in FSZ mode (bounded, finite, stereo active).
         val processor = SpatialAudioProcessor()

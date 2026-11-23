@@ -57,12 +57,12 @@ internal class FszMusicDirector {
         private const val WHISPER_MAX_SEC = 8.2
         private const val WHISPER_COOLDOWN_SEC = 16.0
 
-        private const val GHOST_MIN_SEC = 4.0
-        private const val GHOST_MAX_SEC = 7.2
+        private const val GHOST_MIN_SEC = 4.2
+        private const val GHOST_MAX_SEC = 7.5
         private const val GHOST_COOLDOWN_SEC = 18.0
 
-        private const val MIRAGE_MIN_SEC = 2.8
-        private const val MIRAGE_MAX_SEC = 5.2
+        private const val MIRAGE_MIN_SEC = 3.2
+        private const val MIRAGE_MAX_SEC = 5.5
         private const val MIRAGE_COOLDOWN_SEC = 15.0
     }
 
@@ -84,6 +84,10 @@ internal class FszMusicDirector {
     var speedMultiplier: Double = 1.0
         private set
     var dropPunchEnv: Double = 0.0
+        private set
+
+    /** Smooth bell-shaped breathing arc (0..1) inside VOID_PULL so expansion feels graceful. */
+    var voidBreath: Double = 0.0
         private set
 
     // Adaptive acoustic trackers (zero allocation).
@@ -119,6 +123,7 @@ internal class FszMusicDirector {
         private set
 
     private var fastHigh: Double = 0.01
+    private var refHigh: Double = 0.01
     private var medHigh: Double = 0.01
     private var slowHigh: Double = 0.01
     private var highRefractory: Double = 0.0
@@ -145,6 +150,7 @@ internal class FszMusicDirector {
         wMirage = 0.0
         speedMultiplier = 1.0
         dropPunchEnv = 0.0
+        voidBreath = 0.0
 
         activeAudioSeconds = 0.0
         silenceSeconds = 0.0
@@ -174,6 +180,7 @@ internal class FszMusicDirector {
         vocalSustain = 0.5
 
         fastHigh = 0.01
+        refHigh = 0.01
         medHigh = 0.01
         slowHigh = 0.01
         highRefractory = 0.0
@@ -255,6 +262,7 @@ internal class FszMusicDirector {
             vocPeakHold = max(voc, 0.01)
             vocSmoothShort = voc
             fastHigh = high
+            refHigh = high
             medHigh = high
             slowHigh = max(high, 0.006)
         }
@@ -271,7 +279,8 @@ internal class FszMusicDirector {
         val aVocFast = alpha(dt, 0.020)
         val aVocRef = alpha(dt, 0.16)
         val aVocShort = alpha(dt, 0.12)
-        val aHighFast = alpha(dt, 0.075)
+        val aHighFast = alpha(dt, 0.030)
+        val aHighRef = alpha(dt, 0.22)
         val aHighSlow = alpha(dt, if (inWarmup) 1.2 else 10.0)
 
         fastRms += aFast * (total - fastRms)
@@ -281,12 +290,12 @@ internal class FszMusicDirector {
         medSide += aMed * (side - medSide)
 
         // Sub-bass onset detection using ripple-free 35ms vs 260ms envelopes
-        // (ignores steady sustained bass notes, catches real kick drum transients!).
+        // (ignores steady sustained bass notes, catches real kick drum transients even on mastered mixes!).
         fastSub += aSubFast * (sub - fastSub)
         refSub += aSubRef * (sub - refSub)
         val kickFired = kickRefractory <= 0.0 &&
-            fastSub > refSub * 1.38 &&
-            fastSub > max(slowSub * 0.65, 0.012)
+            fastSub > refSub * 1.24 &&
+            fastSub > max(slowSub * 0.60, 0.010)
         if (kickFired) {
             kickRefractory = 0.14
         }
@@ -311,15 +320,16 @@ internal class FszMusicDirector {
         vocPeakHold += peakAlpha * (voc - vocPeakHold)
         vocalSustain = (vocSmoothShort / max(vocPeakHold, 0.01)).coerceIn(0.0, 1.0)
 
-        // High-frequency riser / hi-hat onset tracker.
+        // High-frequency riser / hi-hat / snare onset tracker (ripple-free 30ms vs 220ms).
+        fastHigh += aHighFast * (high - fastHigh)
+        refHigh += aHighRef * (high - refHigh)
         val highFired = highRefractory <= 0.0 &&
-            high > fastHigh * 1.40 &&
-            high > max(slowHigh * 0.65, 0.007)
+            fastHigh > refHigh * 1.25 &&
+            fastHigh > max(slowHigh * 0.62, 0.005)
         if (highFired) {
-            highRefractory = 0.075
+            highRefractory = 0.080
         }
         highOnsetRateHz = highOnsetRateHz * exp(-dt / 1.6) + (if (highFired) (1.0 / 1.6) else 0.0)
-        fastHigh += aHighFast * (high - fastHigh)
         medHigh += aMed * (high - medHigh)
         slowHigh += aHighSlow * (high - slowHigh)
 
@@ -427,9 +437,14 @@ internal class FszMusicDirector {
             max(0.0, voidConfirmSec - dt * 1.8)
         }
 
-        val mirageCond = fastRelEnergy >= 0.72 * steadyRelax &&
-            ((energySlope > 0.065 * steadyRelax) || (highRiseRatio > 1.24 * steadyRelax)) &&
-            (rhythmicMotion >= 2.1 * steadyRelax || highOnsetRateHz >= 1.8 * steadyRelax)
+        // Trigger MIRAGE_SPIN on EITHER (a) rising build-up/riser OR (b) energetic rhythmic drive/hook
+        // so listeners actually experience vivid high-speed afterimages on real mastered songs!
+        val mirageBuildUp = fastRelEnergy >= 0.72 * steadyRelax &&
+            ((energySlope > 0.035 * steadyRelax) || (highRiseRatio > 1.15 * steadyRelax)) &&
+            (rhythmicMotion >= 1.30 * steadyRelax || highOnsetRateHz >= 1.15 * steadyRelax)
+        val mirageEnergeticDrive = fastRelEnergy >= 1.04 * steadyRelax &&
+            (rhythmicMotion >= 1.65 * steadyRelax || (highRatio >= 0.12 && highOnsetRateHz >= 1.35 * steadyRelax))
+        val mirageCond = mirageBuildUp || mirageEnergeticDrive
         mirageConfirmSec = if (mirageCond && mirageCooldown <= 0.0) {
             min(2.0, mirageConfirmSec + dt)
         } else {
@@ -470,7 +485,7 @@ internal class FszMusicDirector {
             transitionTo(FszScene.VOID_PULL, isDropRelease = false)
         } else if (breatherDone) {
             when {
-                mirageConfirmSec >= 0.62 -> transitionTo(FszScene.MIRAGE_SPIN, isDropRelease = false)
+                mirageConfirmSec >= 0.50 -> transitionTo(FszScene.MIRAGE_SPIN, isDropRelease = false)
                 voidConfirmSec >= 0.72 -> transitionTo(FszScene.VOID_PULL, isDropRelease = false)
                 ghostConfirmSec >= 0.75 -> transitionTo(FszScene.DUAL_REAR_GHOST, isDropRelease = false)
                 whisperConfirmSec >= 0.75 -> transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false)
@@ -545,20 +560,41 @@ internal class FszMusicDirector {
             wCore = 1.0; wVoid = 0.0; wWhisper = 0.0; wGhost = 0.0; wMirage = 0.0
         }
 
-        // Elastic speed ramp: dramatic acceleration inside MIRAGE_SPIN, serene float in VOID/WHISPER.
+        // Graceful breathing arc inside VOID_PULL (expands outward to apex, then floats smoothly back in).
+        val targetVoidBreath = if (activeScene == FszScene.VOID_PULL) {
+            val frac = (sceneElapsedSeconds / VOID_MAX_SEC).coerceIn(0.0, 1.0)
+            kotlin.math.sin(kotlin.math.PI * frac).coerceIn(0.0, 1.0)
+        } else {
+            0.0
+        }
+        voidBreath += alpha(dt, 0.85) * (targetVoidBreath - voidBreath)
+
+        // Elastic speed choreographer:
+        // - DUAL_REAR_GHOST freezes 8D spin (0.06x) so the 2 rear singers shine on a rock-steady stage!
+        // - MIRAGE_SPIN whips up smoothly from 2.2x -> 5.2x for unmistakable lightning afterimages!
+        // - VOID_PULL glides serenely across the horizon (0.58x).
         val mirageRamp = if (activeScene == FszScene.MIRAGE_SPIN) {
-            val progress = (sceneElapsedSeconds / 2.2).coerceIn(0.0, 1.0)
-            1.7 + 1.55 * progress // ramps smoothly from 1.7x up to 3.25x!
+            val progress = (sceneElapsedSeconds / 1.8).coerceIn(0.0, 1.0)
+            2.2 + 3.0 * progress
         } else {
             1.0
         }
-        val targetSpeed =
-            1.0 * wCore +
-                0.64 * wVoid +
-                0.72 * wWhisper +
-                0.84 * wGhost +
-                mirageRamp * wMirage
-        val speedTau = if (dropReleaseRemaining > 0.0) 0.28 else 0.65
+        val targetSpeed = when (activeScene) {
+            FszScene.DUAL_REAR_GHOST -> 0.04
+            FszScene.MIRAGE_SPIN -> mirageRamp
+            else ->
+                1.0 * wCore +
+                    0.58 * wVoid +
+                    0.72 * wWhisper +
+                    0.04 * wGhost +
+                    mirageRamp * wMirage
+        }
+        val speedTau = when {
+            dropReleaseRemaining > 0.0 -> 0.25
+            activeScene == FszScene.MIRAGE_SPIN -> 0.45
+            activeScene == FszScene.DUAL_REAR_GHOST -> 0.45
+            else -> 0.65
+        }
         speedMultiplier += alpha(dt, speedTau) * (targetSpeed - speedMultiplier)
     }
 

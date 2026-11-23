@@ -4,13 +4,18 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -20,21 +25,17 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * Application-scoped singleton owning the Media3 ExoPlayer instance for NamsApp Lab.
+ * Application-scoped singleton owning the Media3 ExoPlayer + [SpatialAudioProcessor]
+ * pipeline for NamsApp Lab.
  *
  * Intentionally decoupled from MainActivity.onDestroy() because AudioServiceActivity
  * keeps the shared FlutterEngine alive in the background and may re-attach activities.
  */
+@OptIn(UnstableApi::class)
 object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private const val METHOD_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio"
     private const val EVENT_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio_events"
     private const val MAX_TRACK_CONFIGS = 12
-
-    private data class TrackAudioConfig(
-        val playbackSpeed: Double = 1.0,
-        val pitchSemitones: Double = 0.0,
-        val preservePitch: Boolean = false,
-    )
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
@@ -42,8 +43,9 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private var eventChannel: EventChannel? = null
     private var eventSink: EventChannel.EventSink? = null
     private var player: ExoPlayer? = null
+    private var spatialProcessor: SpatialAudioProcessor? = null
 
-    private val trackConfigs = LinkedHashMap<String, TrackAudioConfig>()
+    private val trackConfigs = LinkedHashMap<String, SpatialConfigSnapshot>()
     private var activeMediaId: String? = null
     private var activeTrackPath: String? = null
     private var uiActive: Boolean = true
@@ -109,7 +111,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     result.success(null)
                 }
                 "setOffloadPolicy" -> {
-                    // Stage 1 runs strictly in PCM mode; Smart Offload lands in Stage 3.
+                    // Stage 2 runs strictly in PCM mode; Smart Offload lands in Stage 3.
                     result.success(null)
                 }
                 "releaseResources", "dispose" -> {
@@ -131,17 +133,30 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         player?.let { return it }
         val ctx = appContext
             ?: throw IllegalStateException("NativeAudioEngine is not attached to an Android Context.")
+        val processor = SpatialAudioProcessor()
+        val renderersFactory = object : DefaultRenderersFactory(ctx) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(processor))
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
+        }
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
-        val built = ExoPlayer.Builder(ctx)
+        val built = ExoPlayer.Builder(ctx, renderersFactory)
             // AudioFocusCoordinator in Dart (audio_session) owns AudioFocus & becoming-noisy.
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
             .setHandleAudioBecomingNoisy(false)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         built.addListener(playerListener)
+        spatialProcessor = processor
         player = built
         return built
     }
@@ -149,6 +164,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private fun releasePlayer() {
         val current = player
         player = null
+        spatialProcessor = null
         activeMediaId = null
         activeTrackPath = null
         trackConfigs.clear()
@@ -183,7 +199,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         val paused = call.argument<Boolean>("paused") ?: false
         val looping = call.argument<Boolean>("looping") ?: false
         val volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
-        val config = parseTrackAudioConfig(trackMap["spatialConfig"] as? Map<*, *>)
+        val config = SpatialConfigSnapshot.fromChannelMap(trackMap["spatialConfig"] as? Map<*, *>)
 
         val mediaId = songId.toString()
         val uri = Uri.fromFile(file)
@@ -200,7 +216,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             p.getMediaItemAt(nextIdx).mediaId == mediaId &&
             p.getMediaItemAt(nextIdx).localConfiguration?.uri == uri
 
-        applyParametersFor(p, config)
+        spatialProcessor?.resetPhase()
+        applySpatialAndSpeedFor(p, config)
         p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.volume = volume
 
@@ -268,6 +285,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             p.stop()
             p.clearMediaItems()
         }
+        spatialProcessor?.updateConfig(SpatialConfigSnapshot.OFF)
         activeMediaId = null
         activeTrackPath = null
         trackConfigs.clear()
@@ -309,11 +327,13 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
     private fun handleApplySpatialConfig(call: MethodCall, result: MethodChannel.Result) {
         val configMap = call.argument<Map<*, *>>("config")
-        val config = parseTrackAudioConfig(configMap)
+        val config = SpatialConfigSnapshot.fromChannelMap(configMap)
         activeMediaId?.let { rememberTrackConfig(it, config) }
         val p = player
         if (p != null) {
-            applyParametersFor(p, config)
+            applySpatialAndSpeedFor(p, config)
+        } else {
+            spatialProcessor?.updateConfig(config)
         }
         result.success(playbackSnapshot(p))
     }
@@ -358,7 +378,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
         val nextMediaId = songId.toString()
         val nextUri = Uri.fromFile(file)
-        val nextConfig = parseTrackAudioConfig(trackMap["spatialConfig"] as? Map<*, *>)
+        val nextConfig = SpatialConfigSnapshot.fromChannelMap(trackMap["spatialConfig"] as? Map<*, *>)
         rememberTrackConfig(nextMediaId, nextConfig)
 
         if (p.mediaItemCount > nextIdx + 1) {
@@ -386,19 +406,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         result.success(null)
     }
 
-    private fun parseTrackAudioConfig(map: Map<*, *>?): TrackAudioConfig {
-        if (map == null) return TrackAudioConfig()
-        val playbackSpeed = (map["playbackSpeed"] as? Number)?.toDouble() ?: 1.0
-        val pitchSemitones = (map["pitchSemitones"] as? Number)?.toDouble() ?: 0.0
-        val preservePitch = map["liveSpacePreservePitch"] as? Boolean ?: false
-        return TrackAudioConfig(
-            playbackSpeed = playbackSpeed,
-            pitchSemitones = pitchSemitones,
-            preservePitch = preservePitch,
-        )
-    }
-
-    private fun rememberTrackConfig(mediaId: String, config: TrackAudioConfig) {
+    private fun rememberTrackConfig(mediaId: String, config: SpatialConfigSnapshot) {
         trackConfigs.remove(mediaId)
         trackConfigs[mediaId] = config
         while (trackConfigs.size > MAX_TRACK_CONFIGS) {
@@ -407,7 +415,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         }
     }
 
-    private fun computePlaybackParameters(config: TrackAudioConfig): PlaybackParameters {
+    private fun computePlaybackParameters(config: SpatialConfigSnapshot): PlaybackParameters {
         val clampedSpeed = config.playbackSpeed.coerceIn(0.5, 1.25)
         val speed = if (abs(clampedSpeed - 1.0) < 0.005) 1.0 else clampedSpeed
         val semitoneFactor = 2.0.pow(config.pitchSemitones / 12.0)
@@ -424,7 +432,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         }
     }
 
-    private fun applyParametersFor(p: ExoPlayer, config: TrackAudioConfig) {
+    private fun applySpatialAndSpeedFor(p: ExoPlayer, config: SpatialConfigSnapshot) {
+        spatialProcessor?.updateConfig(config)
         val target = computePlaybackParameters(config)
         val current = p.playbackParameters
         if (abs(current.speed - target.speed) > 0.0005f ||
@@ -481,9 +490,10 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
             when (reason) {
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
-                    // Apply preloaded song's Sonic speed/pitch synchronously (0ms) on transition.
-                    val config = trackConfigs[mediaId] ?: TrackAudioConfig()
-                    applyParametersFor(p, config)
+                    // Apply preloaded song's 8D/LiveSpace DSP and Sonic speed/pitch synchronously (0ms).
+                    val config = trackConfigs[mediaId] ?: SpatialConfigSnapshot.OFF
+                    spatialProcessor?.resetPhase()
+                    applySpatialAndSpeedFor(p, config)
                     activeMediaId = mediaId
                     activeTrackPath = mediaItem.localConfiguration?.uri?.path
 

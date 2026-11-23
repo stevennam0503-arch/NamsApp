@@ -1,2 +1,3 @@
 -keepattributes *Annotation*
 -keep class com.example.eight_d_pulse_player.NativeAudioEngine { *; }
+-keep class com.example.eight_d_pulse_player.SpatialAudioProcessor { *; }

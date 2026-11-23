@@ -100,6 +100,16 @@ class _FakeMedia3Platform {
       case 'releaseResources':
       case 'dispose':
         return null;
+      case 'startCrossfade':
+        final track = (args?['track'] as Map).cast<Object?, Object?>();
+        final path = track['path'] as String;
+        if (missingPaths.contains(path)) {
+          throw PlatformException(
+            code: 'file_not_found',
+            message: 'Missing $path',
+          );
+        }
+        return null;
       case 'playTrack':
         final track = (args?['track'] as Map).cast<Object?, Object?>();
         final path = track['path'] as String;
@@ -244,6 +254,7 @@ void main() {
     expect(adapter.isInitialized, isTrue);
     expect(adapter.engineName, 'media3');
     expect(adapter.capabilities.supportsSeamlessNextPreload, isTrue);
+    expect(adapter.capabilities.supportsNativeCrossfade, isTrue);
     expect(adapter.capabilities.supportsAudioOffload, isTrue);
     expect(adapter.capabilities.requiresIdleDeinit, isFalse);
 
@@ -396,5 +407,79 @@ void main() {
 
     await manager.dispose();
     await db.close();
+  });
+
+  test(
+      'supports native crossfade start, completion clock handoff, cancel, and incoming error isolation',
+      () async {
+    final platform = _FakeMedia3Platform()..attach();
+    addTearDown(platform.detach);
+    final watch = _FakeStopwatch();
+    final adapter = Media3AudioEngineAdapter(clockWatch: watch);
+    final events = <AudioEngineEvent>[];
+    final sub = adapter.events.listen(events.add);
+
+    await adapter.initialize();
+    await adapter.playTrack(_spec(1, speed: 1.0));
+    watch.advance(const Duration(seconds: 85));
+    expect(adapter.currentPosition, const Duration(seconds: 85));
+
+    // Start crossfade to song 2 (0.9x Slowed + Reverb).
+    final nextSpec = _spec(2, speed: 0.9);
+    await adapter.startCrossfade(nextSpec, const Duration(seconds: 5));
+    expect(adapter.isCrossfading, isTrue);
+    final cfCall =
+        platform.calls.lastWhere((call) => call.method == 'startCrossfade');
+    expect((cfCall.arguments as Map)['durationMs'], 5000);
+
+    // Native completes crossfade and hands off clock at song 2's 0.9x speed.
+    platform.emitEvent({
+      'type': 'crossfadeCompleted',
+      'songId': 2,
+      'positionMs': 4500,
+      'durationMs': 90000,
+      'isPlaying': true,
+      'playbackSpeed': 0.9,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(adapter.isCrossfading, isFalse);
+    expect(events.whereType<AudioCrossfadeCompletedEvent>().single.songId, 2);
+    expect(adapter.currentPosition, const Duration(milliseconds: 4500));
+    watch.advance(const Duration(seconds: 10));
+    expect(adapter.currentPosition, const Duration(milliseconds: 13500));
+
+    // Incoming crossfade decode error resets crossfade WITHOUT stopping active track's clock!
+    final badSpec = _spec(3);
+    await adapter.startCrossfade(badSpec, const Duration(seconds: 5));
+    expect(adapter.isCrossfading, isTrue);
+    platform.emitEvent({
+      'type': 'playbackError',
+      'songId': 3,
+      'code': 'ERROR_CODE_DECODING_FAILED',
+      'message': 'Corrupt incoming file',
+      'fileMissing': false,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(adapter.isCrossfading, isFalse);
+    watch.advance(const Duration(seconds: 10));
+    expect(adapter.currentPosition, const Duration(milliseconds: 22500));
+
+    // Missing file on startCrossfade throws AudioTrackLoadException and resets state.
+    final missingSpec = _spec(4);
+    platform.missingPaths.add(missingSpec.path);
+    await expectLater(
+      () => adapter.startCrossfade(missingSpec, const Duration(seconds: 5)),
+      throwsA(
+        isA<AudioTrackLoadException>().having(
+          (e) => e.fileMissing,
+          'fileMissing',
+          isTrue,
+        ),
+      ),
+    );
+    expect(adapter.isCrossfading, isFalse);
+
+    await sub.cancel();
+    await adapter.dispose();
   });
 }

@@ -490,32 +490,37 @@ class PlayerManager {
       );
 
   AudioOffloadPolicy _computeOffloadPolicy() {
+    final crossfadeEnabled = _crossfadeDuration > Duration.zero || _crossfading;
     if (_uiActive) {
-      return const AudioOffloadPolicy(
+      return AudioOffloadPolicy(
         uiActive: true,
         allowOffload: false,
         reason: 'uiActive',
+        crossfadeEnabled: crossfadeEnabled,
       );
     }
     if (_eightDEnabled || _liveSpaceEnabled) {
-      return const AudioOffloadPolicy(
+      return AudioOffloadPolicy(
         uiActive: false,
         allowOffload: false,
         reason: 'dspActive',
+        crossfadeEnabled: crossfadeEnabled,
       );
     }
     if ((playbackSpeed - 1.0).abs() >= 0.005 || _pitchSemitones.abs() >= 0.01) {
-      return const AudioOffloadPolicy(
+      return AudioOffloadPolicy(
         uiActive: false,
         allowOffload: false,
         reason: 'speedOrPitchModified',
+        crossfadeEnabled: crossfadeEnabled,
       );
     }
-    if (_crossfadeDuration > Duration.zero || _crossfading) {
+    if (crossfadeEnabled) {
       return const AudioOffloadPolicy(
         uiActive: false,
         allowOffload: false,
         reason: 'crossfadeEnabled',
+        crossfadeEnabled: true,
       );
     }
     if (_currentSong?.spatialPreset?.segments.isNotEmpty ?? false) {
@@ -523,12 +528,14 @@ class PlayerManager {
         uiActive: false,
         allowOffload: false,
         reason: 'hasSegments',
+        crossfadeEnabled: false,
       );
     }
     return const AudioOffloadPolicy(
       uiActive: false,
       allowOffload: true,
       reason: 'eligible',
+      crossfadeEnabled: false,
     );
   }
 
@@ -547,8 +554,14 @@ class PlayerManager {
       return;
     }
     final Song? nextSong;
+    final nativeCrossfadeWillHandleNext =
+        adapter.capabilities.supportsNativeCrossfade &&
+            _crossfadeDuration > Duration.zero &&
+            _repeatMode == RepeatMode.off &&
+            !_sleepAtTrackEnd;
     if (_shouldLoopCurrentVoice ||
         _sleepAtTrackEnd ||
+        nativeCrossfadeWillHandleNext ||
         _queueIndex < 0 ||
         _queueIndex + 1 >= _queue.length) {
       nextSong = null;
@@ -581,6 +594,20 @@ class PlayerManager {
       case AudioCrossfadeCompletedEvent(:final songId, :final position):
         unawaited(_handleAdapterCrossfadeCompleted(songId, position));
       case AudioPlaybackErrorEvent(:final songId, :final error):
+        final failedCrossfadeSong = _crossfading &&
+                _crossfadeNextSong != null &&
+                songId != null &&
+                _crossfadeNextSong!.id == songId
+            ? _crossfadeNextSong
+            : null;
+        if (failedCrossfadeSong != null) {
+          _crossfading = false;
+          _crossfadeNextSong = null;
+          _syncOffloadPolicyToAdapter();
+          _syncPositionTimer();
+          onPlaybackError?.call(failedCrossfadeSong, error);
+          return;
+        }
         final song = _currentSong != null &&
                 (songId == null || _currentSong!.id == songId)
             ? _currentSong
@@ -711,8 +738,12 @@ class PlayerManager {
       _crossfadeNextSong = null;
       return;
     }
+    _accumulatePlayCountFromClock();
+    _recordShortTrackPlayCount();
     _flushListenTime(clearPendingRemainder: true);
     _crossfadeNextSong = null;
+    _crossfadeAttemptedSongId = null;
+    _completing = false;
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     _previousTrackId = previousSong?.id;
@@ -1470,10 +1501,17 @@ class PlayerManager {
       _crossfadeNextSong = candidateSong;
       _crossfadeAttemptedSongId = previousSong.id;
       _syncOffloadPolicyToAdapter();
+      final effectiveDuration = _effectiveNativeCrossfadeDuration();
+      if (effectiveDuration <= Duration.zero) {
+        _crossfading = false;
+        _crossfadeNextSong = null;
+        _syncOffloadPolicyToAdapter();
+        return;
+      }
       try {
         await adapter.startCrossfade(
           _buildTrackSpec(candidateSong),
-          _crossfadeDuration,
+          effectiveDuration,
         );
       } catch (error) {
         _crossfading = false;
@@ -1999,6 +2037,7 @@ class PlayerManager {
         unawaited(adapter.setLooping(_shouldLoopCurrentVoice));
       }
       _syncNextTrackToAdapter(force: true);
+      if (_playing && !_uiActive) _syncPositionTimer();
       if (changed) onRepeatModeChanged?.call(mode);
       onStateChanged?.call();
       return;
@@ -2170,8 +2209,26 @@ class PlayerManager {
       throw ArgumentError.value(duration, 'duration');
     }
     _crossfadeDuration = duration;
+    if (duration == Duration.zero) {
+      await _cancelCrossfade();
+    }
+    _syncNextTrackToAdapter(force: true);
     _syncPositionTimer();
     _syncOffloadPolicyToAdapter();
+  }
+
+  Duration _effectiveNativeCrossfadeDuration() {
+    if (_crossfadeDuration <= Duration.zero ||
+        _duration <= const Duration(seconds: 2)) {
+      return Duration.zero;
+    }
+    final speed = playbackSpeed.clamp(liveSpaceMinSpeed, liveSpaceMaxSpeed);
+    final halfTrackWallMs = (_duration.inMilliseconds / (2.0 * speed)).floor();
+    final clampedMs = _crossfadeDuration.inMilliseconds < halfTrackWallMs
+        ? _crossfadeDuration.inMilliseconds
+        : halfTrackWallMs;
+    if (clampedMs < 250) return Duration.zero;
+    return Duration(milliseconds: clampedMs);
   }
 
   void _syncSpatialEngineState() {
@@ -3841,13 +3898,14 @@ class PlayerManager {
         unawaited(_syncSegmentSettingsForPosition(_position));
       }
       if (_playing) _accumulatePlayCountFromClock();
+      final nativeCrossfade = _effectiveNativeCrossfadeDuration();
       if (adapter.capabilities.supportsNativeCrossfade &&
-          _crossfadeDuration > Duration.zero &&
+          nativeCrossfade > Duration.zero &&
           _repeatMode == RepeatMode.off &&
           !_sleepAtTrackEnd &&
           _queueIndex + 1 < _queue.length &&
           _crossfadeAttemptedSongId != _currentSong?.id &&
-          _duration - _position <= _crossfadeDuration * playbackSpeed &&
+          _duration - _position <= nativeCrossfade * playbackSpeed &&
           _duration > _position) {
         unawaited(_startCrossfade(_queue[_queueIndex + 1]));
       }
@@ -4653,16 +4711,17 @@ class PlayerManager {
     }
 
     // 3. Upcoming native crossfade trigger (Stage 4).
+    final nativeCrossfade = _effectiveNativeCrossfadeDuration();
     if (adapter.capabilities.supportsNativeCrossfade &&
         !_crossfading &&
-        _crossfadeDuration > Duration.zero &&
+        nativeCrossfade > Duration.zero &&
         _repeatMode == RepeatMode.off &&
         !_sleepAtTrackEnd &&
         _queueIndex + 1 < _queue.length &&
         _crossfadeAttemptedSongId != _currentSong?.id &&
         _duration > Duration.zero) {
       final triggerMs = _duration.inMilliseconds -
-          (_crossfadeDuration.inMilliseconds * speed).round();
+          (nativeCrossfade.inMilliseconds * speed).round();
       if (triggerMs <= posMs) {
         consider(const Duration(milliseconds: 100));
       } else {

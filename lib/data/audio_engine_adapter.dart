@@ -199,16 +199,19 @@ class AudioOffloadPolicy {
     required this.uiActive,
     required this.allowOffload,
     required this.reason,
+    this.crossfadeEnabled = false,
   });
 
   final bool uiActive;
   final bool allowOffload;
   final String reason;
+  final bool crossfadeEnabled;
 
   Map<String, Object?> toChannelMap() => {
         'uiActive': uiActive,
         'allowOffload': allowOffload,
         'reason': reason,
+        'crossfadeEnabled': crossfadeEnabled,
       };
 
   @override
@@ -216,10 +219,12 @@ class AudioOffloadPolicy {
       other is AudioOffloadPolicy &&
       other.uiActive == uiActive &&
       other.allowOffload == allowOffload &&
-      other.reason == reason;
+      other.reason == reason &&
+      other.crossfadeEnabled == crossfadeEnabled;
 
   @override
-  int get hashCode => Object.hash(uiActive, allowOffload, reason);
+  int get hashCode =>
+      Object.hash(uiActive, allowOffload, reason, crossfadeEnabled);
 }
 
 /// Typed load failure thrown by an [AudioEngineAdapter] when an audio file is

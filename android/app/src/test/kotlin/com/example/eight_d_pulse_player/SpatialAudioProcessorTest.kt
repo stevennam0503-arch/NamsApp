@@ -336,4 +336,57 @@ class SpatialAudioProcessorTest {
             )
         }
     }
+
+    @Test
+    fun equalPowerCrossfadeCurvePreservesConstantPowerAndDualProcessorsStayIsolated() {
+        val (out0, in0) = equalPowerCrossfadeGains(0.0)
+        assertEquals(1.0f, out0, 1e-5f)
+        assertEquals(0.0f, in0, 1e-5f)
+
+        for (step in 0..10) {
+            val t = step / 10.0
+            val (outG, inG) = equalPowerCrossfadeGains(t)
+            val powerSum = outG * outG + inG * inG
+            assertEquals("Equal-power sum must equal 1.0 at t=$t", 1.0f, powerSum, 1e-4f)
+        }
+
+        val (outEarly, inEarly) = equalPowerCrossfadeGains(0.5, outgoingEndedEarly = true)
+        assertEquals(0.0f, outEarly, 1e-6f)
+        assertTrue("Incoming gain must continue ramping when outgoing ends early", inEarly > 0.7f)
+
+        // Two independent processors (simulating Deck A = OFF and Deck B = Underwater)
+        // must process concurrently without contaminating each other's state.
+        val deckA = SpatialAudioProcessor()
+        val deckB = SpatialAudioProcessor()
+        val fmt = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT)
+        deckA.configure(fmt)
+        deckB.configure(fmt)
+        deckA.updateConfig(SpatialConfigSnapshot.OFF)
+        deckB.updateConfig(
+            SpatialConfigSnapshot(
+                liveSpaceEnabled = true,
+                liveSpacePreset = SpatialLiveRoomPreset.UNDERWATER,
+                liveSpaceDepth = 0.85,
+            ),
+        )
+        deckA.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        deckB.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+        val inA = makeSineFloat(2048, freqHz = 6000.0, amplitude = 0.5f)
+        val inB = makeSineFloat(2048, freqHz = 6000.0, amplitude = 0.5f)
+        deckA.queueInput(inA)
+        deckB.queueInput(inB)
+        val outA = readFloatStereo(deckA.output)
+        val outB = readFloatStereo(deckB.output)
+
+        var sumSqA = 0.0
+        var sumSqB = 0.0
+        for (s in outA) sumSqA += s * s
+        for (s in outB) sumSqB += s * s
+        val rmsA = sqrt(sumSqA / outA.size)
+        val rmsB = sqrt(sumSqB / outB.size)
+
+        assertTrue("Deck A (OFF) must remain bright at 6kHz (rmsA=$rmsA)", rmsA > 0.30)
+        assertTrue("Deck B (Underwater) must attenuate 6kHz independently (rmsB=$rmsB)", rmsB < rmsA * 0.25)
+    }
 }

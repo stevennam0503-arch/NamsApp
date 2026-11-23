@@ -630,4 +630,142 @@ void main() {
     await manager.dispose();
     await db.close();
   });
+
+  test(
+      'native dual-deck crossfade triggers via one-shot timer, isolates presets, resets 3s view session, and handles cancel/errors cleanly',
+      () async {
+    final db = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repo = _FakeAsyncRepository(db);
+    final slowedPreset = SongSpatialPreset(
+      eightDEnabled: false,
+      liveSpaceEnabled: true,
+      outputProfile: OutputProfile.auto,
+      carSeatPosition: CarSeatPosition.center,
+      spatialPattern: SpatialPattern.orbit,
+      orbitSpeedSeconds: 7,
+      orbitRadius: 1.0,
+      spatialDepth: 1.0,
+      panWidth: 0.85,
+      warmth: 0.0,
+      liveSpacePreset: LiveSpaceRoomPreset.slowedReverb,
+      liveSpaceTone: LiveSpaceTonePreset.balanced,
+      liveSpaceWidth: 0.4,
+      liveSpaceDepth: 0.6,
+      liveSpaceSpeed: 0.9,
+      liveSpacePreservePitch: false,
+      playbackSpeed: 0.9,
+    );
+    await db.synchronize([_song(1), _song(2), _song(3)]);
+    var songs = await db.getSongs();
+    await repo.setSongSpatialPreset(songs[1].id, slowedPreset);
+    songs = await db.getSongs();
+
+    final adapter = _FakeAudioEngineAdapter();
+    final playClock = _FakeStopwatch();
+    final countedSongIds = <int>[];
+    final errorSongIds = <int>[];
+
+    fakeAsync((async) {
+      final manager = PlayerManager(
+        repo,
+        audioEngine: adapter,
+        random: Random(9),
+        playCountStopwatch: playClock,
+      );
+      manager.onPlayCountChanged = (song) async => countedSongIds.add(song.id);
+      manager.onPlaybackError = (song, _) => errorSongIds.add(song.id);
+      manager.setCatalog(songs);
+      async.flushMicrotasks();
+
+      void advanceBoth(Duration delta) {
+        playClock.advance(delta);
+        adapter.currentPosition = adapter.currentPosition + delta;
+        async.elapse(delta);
+      }
+
+      manager.setCrossfadeDuration(const Duration(seconds: 5));
+      async.flushMicrotasks();
+
+      manager.playFrom(songs, songs[0]);
+      async.flushMicrotasks();
+
+      // With native crossfade enabled, Deck A does not duplicate-preload Song 2
+      // and Offload policy explicitly carries crossfadeEnabled = true.
+      expect(adapter.preloadedNextTrack, isNull);
+      expect(adapter.offloadPolicies.last.crossfadeEnabled, isTrue);
+
+      manager.setUiActive(false);
+      async.flushMicrotasks();
+      expect(adapter.offloadPolicies.last.allowOffload, isFalse);
+      expect(adapter.offloadPolicies.last.reason, 'crossfadeEnabled');
+
+      // After 3s real listening on Song 1 -> +1 view counted.
+      advanceBoth(const Duration(milliseconds: 3100));
+      expect(countedSongIds, [songs[0].id]);
+
+      // Advance to t = 85.1s (4.9s remaining on 90s track) -> one-shot triggers native crossfade!
+      advanceBoth(const Duration(seconds: 82));
+      expect(adapter.startCrossfadeCalls, 1);
+      expect(adapter.isCrossfading, isTrue);
+      expect(adapter.preloadedNextTrack?.songId, songs[1].id);
+      expect(
+        adapter.preloadedNextTrack?.spatialConfig.liveSpacePreset,
+        LiveSpaceRoomPreset.slowedReverb,
+      );
+      expect(adapter.preloadedNextTrack?.spatialConfig.playbackSpeed, 0.9);
+      // Outgoing Song 1 stays unaffected while crossfading.
+      expect(manager.currentSong?.id, songs[0].id);
+      expect(manager.isLiveSpaceEnabled, isFalse);
+
+      // Native completes crossfade -> Song 2 becomes active with its Slowed preset!
+      adapter.currentPosition = const Duration(milliseconds: 4500);
+      adapter.emit(
+        AudioCrossfadeCompletedEvent(
+          songId: songs[1].id,
+          position: const Duration(milliseconds: 4500),
+        ),
+      );
+      async.flushMicrotasks();
+      expect(manager.currentSong?.id, songs[1].id);
+      expect(manager.isLiveSpaceEnabled, isTrue);
+      expect(manager.playbackSpeed, 0.9);
+
+      // After 3s real listening on Song 2 -> +1 view counted for Song 2!
+      advanceBoth(const Duration(milliseconds: 3100));
+      expect(countedSongIds, [songs[0].id, songs[1].id]);
+
+      // Advance to Song 2's crossfade window (90s track @ 0.9x -> trigger at 85.5s, wall delta ~86.6s).
+      adapter.currentPosition = const Duration(milliseconds: 86000);
+      async.elapse(const Duration(seconds: 95));
+      expect(adapter.startCrossfadeCalls, 2);
+      expect(adapter.isCrossfading, isTrue);
+
+      // Incoming Deck B error during crossfade keeps Song 2 playing cleanly!
+      adapter.emit(
+        AudioPlaybackErrorEvent(
+          songId: songs[2].id,
+          error: const AudioTrackLoadException('Corrupt deck B'),
+        ),
+      );
+      async.flushMicrotasks();
+      expect(manager.isPlaying, isTrue);
+      expect(manager.currentSong?.id, songs[1].id);
+      expect(errorSongIds, [songs[2].id]);
+
+      // Disabling crossfade (0s) notifies native crossfadeEnabled = false (to free Deck B)
+      // and restores Deck A's 2-slot gapless next preloading.
+      manager.setCrossfadeDuration(Duration.zero);
+      async.flushMicrotasks();
+      expect(adapter.offloadPolicies.last.crossfadeEnabled, isFalse);
+      expect(adapter.preloadedNextTrack?.songId, songs[2].id);
+
+      manager.dispose();
+      async.flushMicrotasks();
+    });
+
+    await db.close();
+  });
 }

@@ -40,6 +40,8 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
   Duration _anchorPosition = Duration.zero;
   Duration _activeTrackDuration = Duration.zero;
   Duration _nextTrackDuration = Duration.zero;
+  Duration _crossfadeTrackDuration = Duration.zero;
+  int? _crossfadeNextSongId;
   double _clockSpeed = 1.0;
 
   @override
@@ -51,7 +53,7 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
         pushesTrackCompletionEvents: true,
         requiresIdleDeinit: false,
         supportsSeamlessNextPreload: true,
-        supportsNativeCrossfade: false,
+        supportsNativeCrossfade: true,
         supportsAudioOffload: true,
       );
 
@@ -155,6 +157,9 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
         },
       );
       _hasActiveTrack = true;
+      _crossfading = false;
+      _crossfadeTrackDuration = Duration.zero;
+      _crossfadeNextSongId = null;
       _activeTrackDuration = track.duration;
       _syncClockFromMap(
         response,
@@ -209,6 +214,8 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
     _anchorPosition = Duration.zero;
     _activeTrackDuration = Duration.zero;
     _nextTrackDuration = Duration.zero;
+    _crossfadeTrackDuration = Duration.zero;
+    _crossfadeNextSongId = null;
     _clockWatch
       ..stop()
       ..reset();
@@ -283,15 +290,47 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
   }
 
   @override
-  Future<void> startCrossfade(AudioTrackSpec nextTrack, Duration duration) {
-    throw UnsupportedError(
-      'Native Media3 crossfade is not enabled until Stage 4.',
-    );
+  Future<void> startCrossfade(
+    AudioTrackSpec nextTrack,
+    Duration duration,
+  ) async {
+    if (!_initialized || !_hasActiveTrack) return;
+    _crossfading = true;
+    _crossfadeTrackDuration = nextTrack.duration;
+    _crossfadeNextSongId = nextTrack.songId;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'startCrossfade',
+        {
+          'track': nextTrack.toChannelMap(),
+          'durationMs': duration.inMilliseconds,
+        },
+      );
+    } on PlatformException catch (error) {
+      _crossfading = false;
+      _crossfadeTrackDuration = Duration.zero;
+      _crossfadeNextSongId = null;
+      if (error.code == 'file_not_found' || error.code == 'load_failed') {
+        throw AudioTrackLoadException(
+          error.message ?? error.code,
+          fileMissing: error.code == 'file_not_found',
+          cause: error,
+        );
+      }
+      rethrow;
+    } catch (_) {
+      _crossfading = false;
+      _crossfadeTrackDuration = Duration.zero;
+      _crossfadeNextSongId = null;
+      rethrow;
+    }
   }
 
   @override
   Future<void> cancelCrossfade() async {
     _crossfading = false;
+    _crossfadeTrackDuration = Duration.zero;
+    _crossfadeNextSongId = null;
     if (!_initialized) return;
     await _methodChannel.invokeMethod<void>('cancelCrossfade');
   }
@@ -394,8 +433,14 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
         if (songId == null) return;
         final posMs =
             ((map['positionMs'] as num?)?.toInt() ?? 0).clamp(0, 1 << 50);
+        final durationMs = (map['durationMs'] as num?)?.toInt() ?? 0;
         _crossfading = false;
         _hasActiveTrack = true;
+        _activeTrackDuration = durationMs > 0
+            ? Duration(milliseconds: durationMs)
+            : _crossfadeTrackDuration;
+        _crossfadeTrackDuration = Duration.zero;
+        _crossfadeNextSongId = null;
         _syncClockFromMap(map, fallbackPosition: Duration(milliseconds: posMs));
         _events.add(
           AudioCrossfadeCompletedEvent(
@@ -404,14 +449,22 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
           ),
         );
       case 'playbackError':
-        _clockRunning = false;
-        _clockWatch
-          ..stop()
-          ..reset();
         final songId = (map['songId'] as num?)?.toInt();
         final code = map['code'] as String? ?? 'playback_error';
         final message = map['message'] as String? ?? code;
         final fileMissing = map['fileMissing'] == true;
+        final isIncomingCrossfadeFailure = _crossfading &&
+            _crossfadeNextSongId != null &&
+            songId == _crossfadeNextSongId;
+        _crossfading = false;
+        _crossfadeTrackDuration = Duration.zero;
+        _crossfadeNextSongId = null;
+        if (!isIncomingCrossfadeFailure) {
+          _clockRunning = false;
+          _clockWatch
+            ..stop()
+            ..reset();
+        }
         _events.add(
           AudioPlaybackErrorEvent(
             songId: songId,

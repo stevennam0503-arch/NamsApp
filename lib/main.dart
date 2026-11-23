@@ -18,7 +18,7 @@ import 'presentation/ocean_waves.dart';
 
 const String _configuredAudioEngine = String.fromEnvironment(
   'AUDIO_ENGINE',
-  defaultValue: 'soloud',
+  defaultValue: 'media3',
 );
 
 AudioEngineAdapter? _createConfiguredAudioEngine() {
@@ -26,7 +26,7 @@ AudioEngineAdapter? _createConfiguredAudioEngine() {
   if (backend == AudioBackendKind.media3) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       developer.log(
-        'Starting NamsApp with Media3 ExoPlayer audio engine (Stage 1 PCM).',
+        'Starting NamsApp with Media3 ExoPlayer + C++17 Spatial DSP engine.',
         name: 'NamsApp.Media3',
       );
       return Media3AudioEngineAdapter();

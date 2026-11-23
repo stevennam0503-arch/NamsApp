@@ -130,6 +130,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _playerManager.onSpatialModeChanged = () {
       if (!_disposed) notifyListeners();
     };
+    _playerManager.onOffloadStateChanged = () {
+      if (!_disposed) notifyListeners();
+    };
     _playerManager.onPlayCountError = (song, error) {
       _error = _localizations.playCountUpdateFailure(error.toString());
       notifyListeners();
@@ -901,7 +904,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _syncPlayerStateCheckpointTimer() {
-    if (_disposed || !_playerManager.isPlaying) {
+    if (_disposed ||
+        !_playerManager.isPlaying ||
+        (!_appResumed && _playerManager.usesEventDrivenBackground)) {
       _playerStateCheckpointTimer?.cancel();
       _playerStateCheckpointTimer = null;
       _playerStateCheckpointInterval = null;

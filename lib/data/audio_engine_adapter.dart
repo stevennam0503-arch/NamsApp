@@ -172,6 +172,7 @@ class AudioTrackSpec {
     required this.title,
     required this.duration,
     required this.spatialConfig,
+    this.hasSegments = false,
   });
 
   final int songId;
@@ -179,6 +180,7 @@ class AudioTrackSpec {
   final String title;
   final Duration duration;
   final AudioSpatialConfig spatialConfig;
+  final bool hasSegments;
 
   Map<String, Object?> toChannelMap() => {
         'songId': songId,
@@ -186,6 +188,7 @@ class AudioTrackSpec {
         'title': title,
         'durationMs': duration.inMilliseconds,
         'spatialConfig': spatialConfig.toChannelMap(),
+        'hasSegments': hasSegments,
       };
 }
 

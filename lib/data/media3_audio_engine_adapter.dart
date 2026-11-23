@@ -52,7 +52,7 @@ class Media3AudioEngineAdapter implements AudioEngineAdapter {
         requiresIdleDeinit: false,
         supportsSeamlessNextPreload: true,
         supportsNativeCrossfade: false,
-        supportsAudioOffload: false,
+        supportsAudioOffload: true,
       );
 
   @override

@@ -519,6 +519,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             val aIdxL = apIdxL
             val aIdxR = apIdxR
             val mono = inputChannels == 1
+            val runFreeverb = startRvWet > 1e-4f || endRvWet > 1e-4f
 
             var f = 0
             while (f < blockFrames) {
@@ -549,64 +550,71 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 val afterBqR = xR + (yR - xR) * bqWet
 
                 // 3. Jezar's Freeverb (8 parallel LP-comb + 4 series allpass per channel).
-                val revIn = (afterBqL + afterBqR) * FIXED_GAIN
-                var accL = 0f
-                var accR = 0f
-                var c = 0
-                while (c < NUM_COMBS) {
-                    val bufL = cBufL[c]
-                    var idxL = cIdxL[c]
-                    val outCombL = bufL[idxL]
-                    val storeL = outCombL * damp2 + cStoreL[c] * damp1
-                    cStoreL[c] = storeL
-                    bufL[idxL] = revIn + storeL * feedback
-                    idxL++
-                    if (idxL >= bufL.size) idxL = 0
-                    cIdxL[c] = idxL
-                    accL += outCombL
+                val procL: Float
+                val procR: Float
+                if (runFreeverb) {
+                    val revIn = (afterBqL + afterBqR) * FIXED_GAIN
+                    var accL = 0f
+                    var accR = 0f
+                    var c = 0
+                    while (c < NUM_COMBS) {
+                        val bufL = cBufL[c]
+                        var idxL = cIdxL[c]
+                        val outCombL = bufL[idxL]
+                        val storeL = outCombL * damp2 + cStoreL[c] * damp1
+                        cStoreL[c] = storeL
+                        bufL[idxL] = revIn + storeL * feedback
+                        idxL++
+                        if (idxL >= bufL.size) idxL = 0
+                        cIdxL[c] = idxL
+                        accL += outCombL
 
-                    val bufR = cBufR[c]
-                    var idxR = cIdxR[c]
-                    val outCombR = bufR[idxR]
-                    val storeR = outCombR * damp2 + cStoreR[c] * damp1
-                    cStoreR[c] = storeR
-                    bufR[idxR] = revIn + storeR * feedback
-                    idxR++
-                    if (idxR >= bufR.size) idxR = 0
-                    cIdxR[c] = idxR
-                    accR += outCombR
-                    c++
+                        val bufR = cBufR[c]
+                        var idxR = cIdxR[c]
+                        val outCombR = bufR[idxR]
+                        val storeR = outCombR * damp2 + cStoreR[c] * damp1
+                        cStoreR[c] = storeR
+                        bufR[idxR] = revIn + storeR * feedback
+                        idxR++
+                        if (idxR >= bufR.size) idxR = 0
+                        cIdxR[c] = idxR
+                        accR += outCombR
+                        c++
+                    }
+
+                    var apL = accL
+                    var apR = accR
+                    var a = 0
+                    while (a < NUM_ALLPASS) {
+                        val bufL = aBufL[a]
+                        var idxL = aIdxL[a]
+                        val bufOutL = bufL[idxL]
+                        bufL[idxL] = apL + bufOutL * ALLPASS_FEEDBACK
+                        apL = bufOutL - apL
+                        idxL++
+                        if (idxL >= bufL.size) idxL = 0
+                        aIdxL[a] = idxL
+
+                        val bufR = aBufR[a]
+                        var idxR = aIdxR[a]
+                        val bufOutR = bufR[idxR]
+                        bufR[idxR] = apR + bufOutR * ALLPASS_FEEDBACK
+                        apR = bufOutR - apR
+                        idxR++
+                        if (idxR >= bufR.size) idxR = 0
+                        aIdxR[a] = idxR
+                        a++
+                    }
+
+                    val revOutL = apL * wet1 + apR * wet2
+                    val revOutR = apR * wet1 + apL * wet2
+
+                    procL = afterBqL + (revOutL - afterBqL) * rvWet
+                    procR = afterBqR + (revOutR - afterBqR) * rvWet
+                } else {
+                    procL = afterBqL
+                    procR = afterBqR
                 }
-
-                var apL = accL
-                var apR = accR
-                var a = 0
-                while (a < NUM_ALLPASS) {
-                    val bufL = aBufL[a]
-                    var idxL = aIdxL[a]
-                    val bufOutL = bufL[idxL]
-                    bufL[idxL] = apL + bufOutL * ALLPASS_FEEDBACK
-                    apL = bufOutL - apL
-                    idxL++
-                    if (idxL >= bufL.size) idxL = 0
-                    aIdxL[a] = idxL
-
-                    val bufR = aBufR[a]
-                    var idxR = aIdxR[a]
-                    val bufOutR = bufR[idxR]
-                    bufR[idxR] = apR + bufOutR * ALLPASS_FEEDBACK
-                    apR = bufOutR - apR
-                    idxR++
-                    if (idxR >= bufR.size) idxR = 0
-                    aIdxR[a] = idxR
-                    a++
-                }
-
-                val revOutL = apL * wet1 + apR * wet2
-                val revOutR = apR * wet1 + apL * wet2
-
-                val procL = afterBqL + (revOutL - afterBqL) * rvWet
-                val procR = afterBqR + (revOutR - afterBqR) * rvWet
 
                 // 4. Master dry/wet blend + transparent soft limiter.
                 val finalL = softLimit(inL + (procL - inL) * blend)

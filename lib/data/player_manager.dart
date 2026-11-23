@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:flutter_soloud/flutter_soloud.dart';
 
+import '../core/app_constants.dart';
 import '../domain/app_settings.dart';
 import '../domain/listen_accumulator.dart';
 import '../domain/least_played_rules.dart';
@@ -53,12 +54,14 @@ class PlayerManager {
     ListenAccumulator? listenAccumulator,
     Random? random,
     Duration idleReleaseDelay = audioIdleReleaseDelay,
+    Stopwatch? playCountStopwatch,
   })  : _spatialAudioEngineInstance = spatialAudioEngine,
         _engineInstance = engine,
         _adapter = audioEngine,
         _listenAccumulator = listenAccumulator ?? ListenAccumulator(),
         _random = random ?? Random(),
-        _idleReleaseDelay = idleReleaseDelay {
+        _idleReleaseDelay = idleReleaseDelay,
+        _playCountStopwatch = playCountStopwatch ?? Stopwatch() {
     if (_adapter != null) {
       _adapterEventSubscription = _adapter.events.listen(_handleAdapterEvent);
       _audioOffloadReason =
@@ -90,7 +93,7 @@ class PlayerManager {
       StreamController<Song?>.broadcast();
   final Stopwatch _spatialClock = Stopwatch();
   final Stopwatch _listenStopwatch = Stopwatch();
-  final Stopwatch _playCountStopwatch = Stopwatch();
+  final Stopwatch _playCountStopwatch;
   final ListenAccumulator _listenAccumulator;
   Duration _crossfadeDuration = Duration.zero;
   double _orbitRadius = 1;
@@ -200,6 +203,7 @@ class PlayerManager {
   void Function()? onLeastPlayedImbalanceCleared;
   void Function(RepeatMode mode)? onRepeatModeChanged;
   void Function()? onSpatialModeChanged;
+  void Function()? onOffloadStateChanged;
   void Function(Object error)? onAudioEngineError;
   Future<void> Function(bool active)? onAudioSessionActiveChanged;
   Future<void> Function(Song song, Duration listened)? onListenTimeChanged;
@@ -260,6 +264,9 @@ class PlayerManager {
   String get audioEngineName => _adapter?.engineName ?? 'soloud';
   bool get isAudioOffloadActive => _audioOffloadActive;
   String get audioOffloadReason => _audioOffloadReason;
+  bool get usesEventDrivenBackground =>
+      _adapter?.capabilities.pushesTrackCompletionEvents ?? false;
+  bool get hasScheduledPositionTimer => _positionTimer != null;
 
   void setLeastPlayedMaxGap(int maxGap) {
     final clamped =
@@ -479,6 +486,7 @@ class PlayerManager {
           song,
           forCurrentSong: forCurrentSong,
         ),
+        hasSegments: song.spatialPreset?.segments.isNotEmpty ?? false,
       );
 
   AudioOffloadPolicy _computeOffloadPolicy() {
@@ -587,8 +595,11 @@ class PlayerManager {
           onAudioEngineError?.call(error);
         }
       case AudioOffloadStateChangedEvent(:final offloadActive, :final reason):
+        final changed = _audioOffloadActive != offloadActive ||
+            _audioOffloadReason != reason;
         _audioOffloadActive = offloadActive;
         _audioOffloadReason = reason;
+        if (changed) onOffloadStateChanged?.call();
       case AudioPositionSyncEvent(:final position):
         _position = _boundedPosition(position);
         _publishPosition();
@@ -621,6 +632,7 @@ class PlayerManager {
     _playCountAccumulated = Duration.zero;
     _resetPlayCountClock();
     if (_playing) _startPlayCountClock();
+    _syncPositionTimer();
     _publishPosition(force: true);
     onPositionDiscontinuity?.call();
   }
@@ -677,6 +689,7 @@ class PlayerManager {
     _refreshLeastPlayedNextCandidate();
     _syncNextTrackToAdapter(force: true);
     _syncOffloadPolicyToAdapter();
+    _syncPositionTimer();
     onStateChanged?.call();
   }
 
@@ -738,6 +751,7 @@ class PlayerManager {
     _refreshLeastPlayedNextCandidate();
     _syncNextTrackToAdapter(force: true);
     _syncOffloadPolicyToAdapter();
+    _syncPositionTimer();
     onStateChanged?.call();
   }
 
@@ -1715,6 +1729,9 @@ class PlayerManager {
         _playCountWritingSessionId = null;
       }
       _playCountWrites.remove(write);
+      if (!_uiActive && _playing && _playSessionId == sessionId) {
+        _syncPositionTimer();
+      }
     });
     _playCountWrites.add(write);
     return write;
@@ -1934,6 +1951,7 @@ class PlayerManager {
     if (!paused) {
       unawaited(_syncSegmentSettingsForPosition(_position, force: true));
     }
+    if (_playing && !_uiActive) _syncPositionTimer();
   }
 
   Future<void> applySegmentSettings(SongSpatialSegment segment) async {
@@ -2075,6 +2093,7 @@ class PlayerManager {
         );
         _syncOffloadPolicyToAdapter();
       }
+      if (_playing && !_uiActive) _syncPositionTimer();
       return;
     }
     if (_initialized) {
@@ -2266,6 +2285,7 @@ class PlayerManager {
   void setSleepAtTrackEnd(bool enabled) {
     _sleepAtTrackEnd = enabled;
     _syncNextTrackToAdapter(force: true);
+    if (_playing && !_uiActive) _syncPositionTimer();
     if (!enabled && !_playing) {
       _scheduleAudioDeinit();
     }
@@ -2820,6 +2840,7 @@ class PlayerManager {
           _publishPosition(force: true);
           _syncNextTrackToAdapter(force: true);
           _syncOffloadPolicyToAdapter();
+          if (!startPaused) _syncPositionTimer();
           onStateChanged?.call();
           return;
         }
@@ -3338,6 +3359,7 @@ class PlayerManager {
       }
       _listenAccumulator.resetPosition(bounded);
       _resetListenClockCheckpoint();
+      if (_playing && !_uiActive) _syncPositionTimer();
       _publishPosition(force: true);
       onPositionDiscontinuity?.call();
       onStateChanged?.call();
@@ -3989,6 +4011,9 @@ class PlayerManager {
       _syncOffloadPolicyToAdapter();
     }
     if (active) {
+      if (adapter != null && _initialized && adapter.hasActiveTrack) {
+        unawaited(_refreshPositionFromAdapter());
+      }
       _publishPosition(force: true);
       _syncPositionTimer();
       if (_playing &&
@@ -4555,12 +4580,139 @@ class PlayerManager {
     return remaining <= leadWindow;
   }
 
+  Future<void> _refreshPositionFromAdapter() async {
+    final adapter = _adapter;
+    if (adapter == null || !_initialized || !adapter.hasActiveTrack) return;
+    try {
+      final pos = await adapter.getPosition();
+      if (!_initialized || !adapter.hasActiveTrack) return;
+      _position = _boundedPosition(pos);
+      _publishPosition(force: true);
+    } on Object {
+      // Ignore transient platform channel errors on lifecycle resume.
+    }
+  }
+
   bool get _needsFastBackgroundPolling =>
       (_playCountEligible && !_playCountCounted) ||
       (_currentSong?.spatialPreset?.segments.isNotEmpty ?? false);
 
+  Duration? _nextBackgroundWakeupDelay() {
+    final adapter = _adapter;
+    if (adapter == null || !_playing) return null;
+
+    Duration? nearest;
+    void consider(Duration candidate) {
+      final clamped = candidate.isNegative ? Duration.zero : candidate;
+      if (nearest == null || clamped < nearest!) {
+        nearest = clamped;
+      }
+    }
+
+    // 1. Fixed 3-second real-time view-count threshold (wall-clock, speed-independent).
+    if (_playCountEligible &&
+        !_playCountCounted &&
+        _playCountWritingSessionId != _playSessionId) {
+      final liveClockDelta = _playCountStopwatch.isRunning
+          ? _playCountStopwatch.elapsed - _playCountClockCheckpoint
+          : Duration.zero;
+      final totalElapsed = _playCountAccumulated +
+          (liveClockDelta.isNegative ? Duration.zero : liveClockDelta);
+      final remaining = const Duration(seconds: 3) - totalElapsed;
+      consider(
+        remaining <= Duration.zero
+            ? const Duration(milliseconds: 250)
+            : remaining + const Duration(milliseconds: 25),
+      );
+    }
+
+    final currentPos = _boundedPosition(adapter.currentPosition);
+    final posMs = currentPos.inMilliseconds;
+    final speed = playbackSpeed.clamp(liveSpaceMinSpeed, liveSpaceMaxSpeed);
+
+    // 2. Next NamsIdea SongSpatialSegment boundary.
+    final segments = _currentSong?.spatialPreset?.segments;
+    if (!_segmentAutomationPaused && segments != null && segments.isNotEmpty) {
+      int? nextBoundaryMs;
+      for (final seg in segments) {
+        if (seg.startMs > posMs &&
+            (nextBoundaryMs == null || seg.startMs < nextBoundaryMs)) {
+          nextBoundaryMs = seg.startMs;
+        }
+        final segEndMs = seg.endMs;
+        if (segEndMs != null &&
+            segEndMs > posMs &&
+            (nextBoundaryMs == null || segEndMs < nextBoundaryMs)) {
+          nextBoundaryMs = segEndMs;
+        }
+      }
+      if (nextBoundaryMs != null) {
+        final wallMs = ((nextBoundaryMs - posMs) / speed).ceil() + 20;
+        consider(Duration(milliseconds: wallMs));
+      }
+    }
+
+    // 3. Upcoming native crossfade trigger (Stage 4).
+    if (adapter.capabilities.supportsNativeCrossfade &&
+        !_crossfading &&
+        _crossfadeDuration > Duration.zero &&
+        _repeatMode == RepeatMode.off &&
+        !_sleepAtTrackEnd &&
+        _queueIndex + 1 < _queue.length &&
+        _crossfadeAttemptedSongId != _currentSong?.id &&
+        _duration > Duration.zero) {
+      final triggerMs = _duration.inMilliseconds -
+          (_crossfadeDuration.inMilliseconds * speed).round();
+      if (triggerMs <= posMs) {
+        consider(const Duration(milliseconds: 100));
+      } else {
+        final wallMs = ((triggerMs - posMs) / speed).ceil() + 20;
+        consider(Duration(milliseconds: wallMs));
+      }
+    }
+
+    // 4. Sleep-at-track-end 10-second fade trigger.
+    if (_sleepAtTrackEnd && _duration > Duration.zero) {
+      final fadeStartMs =
+          _duration.inMilliseconds - sleepFadeDurationSeconds * 1000;
+      if (fadeStartMs > posMs) {
+        final wallMs = ((fadeStartMs - posMs) / speed).ceil() + 20;
+        consider(Duration(milliseconds: wallMs));
+      }
+    }
+
+    return nearest;
+  }
+
+  void _scheduleBackgroundOneShotTimer() {
+    _positionTimer?.cancel();
+    _positionTimer = null;
+    _positionTimerInterval = null;
+    final delay = _nextBackgroundWakeupDelay();
+    if (delay == null) return;
+    final safeDelay = delay < const Duration(milliseconds: 20)
+        ? const Duration(milliseconds: 20)
+        : delay;
+    _positionTimer = Timer(safeDelay, () {
+      _positionTimer = null;
+      _positionTimerInterval = null;
+      if (!_playing) return;
+      _updatePosition();
+      if (_playing && _positionTimer == null) _syncPositionTimer();
+    });
+  }
+
   void _syncPositionTimer() {
-    if (!_playing) return;
+    if (!_playing) {
+      _positionTimer?.cancel();
+      _positionTimer = null;
+      _positionTimerInterval = null;
+      return;
+    }
+    if (!_uiActive && usesEventDrivenBackground) {
+      _scheduleBackgroundOneShotTimer();
+      return;
+    }
     final interval = positionPollingIntervalFor(
       uiActive: _uiActive,
       crossfadeEnabled: _crossfadeDuration > Duration.zero,

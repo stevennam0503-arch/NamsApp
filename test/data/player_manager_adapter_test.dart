@@ -11,6 +11,7 @@ import 'package:eight_d_pulse_player/domain/shuffle_mode.dart';
 import 'package:eight_d_pulse_player/domain/song.dart';
 import 'package:eight_d_pulse_player/domain/song_spatial_preset.dart';
 import 'package:eight_d_pulse_player/domain/spatial_audio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -203,11 +204,55 @@ class _FakeAudioEngineAdapter implements AudioEngineAdapter {
   bool get isPaused => _paused;
 }
 
+class _FakeStopwatch extends Stopwatch {
+  int _micros = 0;
+  bool _running = false;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  int get elapsedMicroseconds => _micros;
+
+  @override
+  int get elapsedMilliseconds => _micros ~/ 1000;
+
+  @override
+  Duration get elapsed => Duration(microseconds: _micros);
+
+  @override
+  void start() => _running = true;
+
+  @override
+  void stop() => _running = false;
+
+  @override
+  void reset() => _micros = 0;
+
+  void advance(Duration delta) {
+    if (_running) _micros += delta.inMicroseconds;
+  }
+}
+
 class _TestRepository extends SongRepository {
   _TestRepository(SongDatabase database) : super(database, MediaScanner());
 
   @override
   Future<bool> hasAudioPermission() async => true;
+}
+
+/// Avoids sqflite_common_ffi real-isolate calls inside synchronous fakeAsync tests.
+class _FakeAsyncRepository extends _TestRepository {
+  _FakeAsyncRepository(super.database);
+
+  final Map<int, int> counts = {};
+
+  @override
+  Future<int> incrementPlayCount(Song song) async {
+    final next = (counts[song.id] ?? song.playCount) + 1;
+    counts[song.id] = next;
+    return next;
+  }
 }
 
 Song _song(
@@ -418,6 +463,169 @@ void main() {
     await manager.setShuffleMode(ShuffleMode.leastPlayed);
     expect(adapter.preloadedNextTrack, isNotNull);
     expect(adapter.preloadedNextTrack!.songId, isNot(songs[0].id));
+
+    await manager.dispose();
+    await db.close();
+  });
+
+  test(
+      'background one-shot timer eliminates periodic polling after 3s view count',
+      () async {
+    final db = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repo = _FakeAsyncRepository(db);
+    await db.synchronize([_song(1), _song(2)]);
+    final songs = await db.getSongs();
+
+    final adapter = _FakeAudioEngineAdapter();
+    final playClock = _FakeStopwatch();
+    var playCountCalls = 0;
+    late PlayerManager manager;
+
+    fakeAsync((async) {
+      manager = PlayerManager(
+        repo,
+        audioEngine: adapter,
+        random: Random(3),
+        playCountStopwatch: playClock,
+      );
+      manager.onPlayCountChanged = (_) async => playCountCalls++;
+      manager.setCatalog(songs);
+      async.flushMicrotasks();
+
+      void advanceBoth(Duration delta) {
+        playClock.advance(delta);
+        async.elapse(delta);
+      }
+
+      manager.playFrom(songs, songs[0]);
+      async.flushMicrotasks();
+
+      // Switch to background immediately while playing plain track.
+      manager.setUiActive(false);
+      async.flushMicrotasks();
+
+      // Only the 3-second view-count one-shot timer is scheduled.
+      expect(manager.usesEventDrivenBackground, isTrue);
+      expect(manager.hasScheduledPositionTimer, isTrue);
+
+      // Before 3s: view not yet counted.
+      advanceBoth(const Duration(seconds: 2));
+      expect(playCountCalls, 0);
+
+      // Past 3s (+25ms margin): one-shot fires, counts +1 view, and clears all timers!
+      advanceBoth(const Duration(milliseconds: 1100));
+      expect(playCountCalls, 1);
+      expect(
+        manager.hasScheduledPositionTimer,
+        isFalse,
+        reason: 'No periodic timer should wake CPU after 3s view on plain song',
+      );
+
+      // Elapse 3 full minutes in background: zero timers fire!
+      advanceBoth(const Duration(minutes: 3));
+      expect(manager.hasScheduledPositionTimer, isFalse);
+
+      // Native gapless transition to song 2 re-arms the 3s one-shot for song 2.
+      adapter.emit(
+        AudioGaplessTransitionEvent(
+          songId: songs[1].id,
+          position: Duration.zero,
+        ),
+      );
+      async.flushMicrotasks();
+      expect(manager.currentSong?.id, songs[1].id);
+      expect(manager.hasScheduledPositionTimer, isTrue);
+
+      advanceBoth(const Duration(milliseconds: 3100));
+      expect(playCountCalls, 2);
+      expect(manager.hasScheduledPositionTimer, isFalse);
+    });
+
+    await manager.dispose();
+    await db.close();
+  });
+
+  test(
+      'background one-shot timer triggers NamsIdea segment boundaries accurately',
+      () async {
+    final db = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repo = _FakeAsyncRepository(db);
+    final segmentedPreset = SongSpatialPreset(
+      eightDEnabled: false,
+      liveSpaceEnabled: false,
+      outputProfile: OutputProfile.auto,
+      carSeatPosition: CarSeatPosition.center,
+      spatialPattern: SpatialPattern.orbit,
+      orbitSpeedSeconds: 7,
+      orbitRadius: 1.0,
+      spatialDepth: 1.0,
+      panWidth: 0.85,
+      warmth: 0.0,
+      liveSpacePreset: LiveSpaceRoomPreset.liveHall,
+      liveSpaceTone: LiveSpaceTonePreset.balanced,
+      liveSpaceWidth: defaultLiveSpaceWidth,
+      liveSpaceDepth: defaultLiveSpaceDepth,
+      liveSpaceSpeed: 1.0,
+      liveSpacePreservePitch: false,
+      segments: [
+        SongSpatialSegment(
+          startMs: 10000,
+          endMs: 20000,
+          eightDEnabled: true,
+          liveSpaceEnabled: false,
+        ),
+      ],
+    );
+    await db.synchronize([_song(1)]);
+    var songs = await db.getSongs();
+    await repo.setSongSpatialPreset(songs[0].id, segmentedPreset);
+    songs = await db.getSongs();
+
+    final adapter = _FakeAudioEngineAdapter();
+    final playClock = _FakeStopwatch();
+    final manager = PlayerManager(
+      repo,
+      audioEngine: adapter,
+      random: Random(5),
+      playCountStopwatch: playClock,
+    );
+    await manager.setCatalog(songs);
+
+    fakeAsync((async) {
+      manager.playFrom(songs, songs[0]);
+      async.flushMicrotasks();
+      manager.setUiActive(false);
+      async.flushMicrotasks();
+
+      expect(manager.isEightDEnabled, isFalse);
+
+      // Advance to 3.1s: view counts, next one-shot is scheduled for 10s segment start.
+      adapter.currentPosition = const Duration(milliseconds: 3100);
+      playClock.advance(const Duration(milliseconds: 3100));
+      async.elapse(const Duration(milliseconds: 3100));
+      expect(manager.hasScheduledPositionTimer, isTrue);
+      expect(manager.isEightDEnabled, isFalse);
+
+      // Advance to 10.1s: segment start boundary activates 8D!
+      adapter.currentPosition = const Duration(milliseconds: 10100);
+      playClock.advance(const Duration(milliseconds: 7000));
+      async.elapse(const Duration(milliseconds: 7000));
+      expect(manager.isEightDEnabled, isTrue);
+      expect(manager.hasScheduledPositionTimer, isTrue);
+
+      // Advance to 20.1s: segment end boundary turns 8D off and leaves zero timers!
+      adapter.currentPosition = const Duration(milliseconds: 20100);
+      playClock.advance(const Duration(milliseconds: 10000));
+      async.elapse(const Duration(milliseconds: 10000));
+      expect(manager.isEightDEnabled, isFalse);
+      expect(manager.hasScheduledPositionTimer, isFalse);
+    });
 
     await manager.dispose();
     await db.close();

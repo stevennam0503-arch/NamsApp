@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -11,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,7 +28,7 @@ import kotlin.math.pow
 
 /**
  * Application-scoped singleton owning the Media3 ExoPlayer + [SpatialAudioProcessor]
- * pipeline for NamsApp Lab.
+ * pipeline and Smart Offload controller for NamsApp Lab.
  *
  * Intentionally decoupled from MainActivity.onDestroy() because AudioServiceActivity
  * keeps the shared FlutterEngine alive in the background and may re-attach activities.
@@ -35,7 +37,11 @@ import kotlin.math.pow
 object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private const val METHOD_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio"
     private const val EVENT_CHANNEL_NAME = "com.example.eight_d_pulse_player/media3_audio_events"
+    private const val OFFLOAD_LOG_TAG = "NamsApp.Offload"
     private const val MAX_TRACK_CONFIGS = 12
+    private const val OFFLOAD_STABILITY_DELAY_MS = 12_000L
+    private const val OFFLOAD_EXIT_FADE_STEPS = 5
+    private const val OFFLOAD_EXIT_FADE_STEP_MS = 20L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
@@ -46,9 +52,31 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private var spatialProcessor: SpatialAudioProcessor? = null
 
     private val trackConfigs = LinkedHashMap<String, SpatialConfigSnapshot>()
+    private val trackHasSegments = LinkedHashMap<String, Boolean>()
     private var activeMediaId: String? = null
     private var activeTrackPath: String? = null
+    private var userVolume: Float = 1f
+
+    // Smart Offload state machine (Stage 3).
     private var uiActive: Boolean = true
+    private var offloadPolicyAllowed: Boolean = false
+    private var offloadPolicyReason: String = "uiActive"
+    private var offloadPrefEnabled: Boolean = false
+    private var hardwareOffloadActive: Boolean = false
+    private var sleepingForOffload: Boolean = false
+    private var lastReportedOffloadActive: Boolean? = null
+    private var lastReportedOffloadReason: String? = null
+    private var fadeRunnable: Runnable? = null
+
+    private val pendingOffloadRunnable = Runnable {
+        val p = player ?: return@Runnable
+        val activeConfig = activeMediaId?.let { trackConfigs[it] } ?: SpatialConfigSnapshot.OFF
+        val hasSegs = activeMediaId?.let { trackHasSegments[it] } ?: false
+        if (offloadPolicyAllowed && !uiActive && activeConfig.isPlainPlayback && !hasSegs && !offloadPrefEnabled) {
+            Log.i(OFFLOAD_LOG_TAG, "Activating Hardware Offload after stability delay")
+            applyOffloadPreference(p, enable = true, smoothFade = p.isPlaying)
+        }
+    }
 
     fun attach(context: Context, messenger: BinaryMessenger) {
         appContext = context.applicationContext
@@ -69,6 +97,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         if (p != null && p.mediaItemCount > 0) {
             emitPositionSync(p)
         }
+        emitOffloadState(force = true)
     }
 
     override fun onCancel(arguments: Any?) {
@@ -88,6 +117,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             when (call.method) {
                 "initialize" -> {
                     ensurePlayer()
+                    emitOffloadState(force = true)
                     result.success(null)
                 }
                 "playTrack" -> handlePlayTrack(call, result)
@@ -106,14 +136,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     null,
                 )
                 "cancelCrossfade" -> result.success(null)
-                "setUiActive" -> {
-                    uiActive = call.argument<Boolean>("active") ?: true
-                    result.success(null)
-                }
-                "setOffloadPolicy" -> {
-                    // Stage 2 runs strictly in PCM mode; Smart Offload lands in Stage 3.
-                    result.success(null)
-                }
+                "setUiActive" -> handleSetUiActive(call, result)
+                "setOffloadPolicy" -> handleSetOffloadPolicy(call, result)
                 "releaseResources", "dispose" -> {
                     releasePlayer()
                     result.success(null)
@@ -153,27 +177,193 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             // AudioFocusCoordinator in Dart (audio_session) owns AudioFocus & becoming-noisy.
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
             .setHandleAudioBecomingNoisy(false)
+            // WAKE_MODE_LOCAL automatically releases the WakeLock when sleepingForOffload == true.
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         built.addListener(playerListener)
+        built.addAudioOffloadListener(audioOffloadListener)
         spatialProcessor = processor
         player = built
+        offloadPrefEnabled = false
+        hardwareOffloadActive = false
+        sleepingForOffload = false
         return built
     }
 
     private fun releasePlayer() {
+        cancelPendingOffload()
+        cancelVolumeFade()
         val current = player
         player = null
         spatialProcessor = null
         activeMediaId = null
         activeTrackPath = null
         trackConfigs.clear()
+        trackHasSegments.clear()
+        offloadPrefEnabled = false
+        hardwareOffloadActive = false
+        sleepingForOffload = false
         if (current != null) {
             current.removeListener(playerListener)
+            current.removeAudioOffloadListener(audioOffloadListener)
             current.playWhenReady = false
             current.stop()
             current.release()
         }
+        emitOffloadState()
+    }
+
+    private fun handleSetUiActive(call: MethodCall, result: MethodChannel.Result) {
+        val active = call.argument<Boolean>("active") ?: true
+        uiActive = active
+        if (active) {
+            cancelPendingOffload()
+            val p = player
+            if (p != null && p.mediaItemCount > 0) {
+                emitPositionSync(p)
+            }
+        }
+        result.success(null)
+    }
+
+    private fun handleSetOffloadPolicy(call: MethodCall, result: MethodChannel.Result) {
+        val activeUi = call.argument<Boolean>("uiActive") ?: uiActive
+        val allowOffload = call.argument<Boolean>("allowOffload") ?: false
+        val reason = call.argument<String>("reason") ?: if (allowOffload) "eligible" else "disabled"
+
+        uiActive = activeUi
+        offloadPolicyAllowed = allowOffload
+        offloadPolicyReason = reason
+        cancelPendingOffload()
+
+        val p = player
+        if (allowOffload) {
+            if (!offloadPrefEnabled && p != null) {
+                if (!p.isPlaying) {
+                    // Safe to enable immediately while paused/idle with 0ms glitch.
+                    applyOffloadPreference(p, enable = true, smoothFade = false)
+                } else {
+                    // Wait for next track boundary (0ms glitch) or 12s steady pocket playback.
+                    mainHandler.postDelayed(pendingOffloadRunnable, OFFLOAD_STABILITY_DELAY_MS)
+                }
+            }
+        } else {
+            // Lazy exit on screen wake (reason == "uiActive"): stay in Hardware Offload
+            // while user merely checks the song title or skips plain tracks.
+            // Exit immediately with a smooth ~100ms fade when DSP/speed/pitch/crossfade/segments activate.
+            val requiresImmediatePcm = reason != "uiActive"
+            if (requiresImmediatePcm && offloadPrefEnabled && p != null) {
+                Log.i(OFFLOAD_LOG_TAG, "Exiting Hardware Offload immediately (reason=$reason)")
+                applyOffloadPreference(p, enable = false, smoothFade = p.isPlaying)
+            }
+        }
+
+        emitOffloadState()
+        result.success(null)
+    }
+
+    private fun applyOffloadPreference(
+        p: ExoPlayer,
+        enable: Boolean,
+        smoothFade: Boolean,
+    ) {
+        if (offloadPrefEnabled == enable) {
+            emitOffloadState()
+            return
+        }
+        offloadPrefEnabled = enable
+        if (!enable) {
+            hardwareOffloadActive = false
+            sleepingForOffload = false
+        }
+
+        val mode = if (enable) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        val prefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(mode)
+            .setIsGaplessSupportRequired(false)
+            .setIsSpeedChangeSupportRequired(false)
+            .build()
+
+        Log.i(
+            OFFLOAD_LOG_TAG,
+            "setAudioOffloadMode(enable=$enable, smoothFade=$smoothFade, reason=$offloadPolicyReason)",
+        )
+
+        if (smoothFade && p.isPlaying) {
+            cancelVolumeFade()
+            p.volume = (userVolume * 0.15f).coerceIn(0f, 1f)
+        }
+
+        p.trackSelectionParameters = p.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(prefs)
+            .build()
+
+        if (smoothFade && p.isPlaying) {
+            startVolumeFadeIn(p, startFraction = 0.15f)
+        }
+        emitOffloadState()
+    }
+
+    private fun startVolumeFadeIn(p: ExoPlayer, startFraction: Float) {
+        cancelVolumeFade()
+        var step = 0
+        val task = object : Runnable {
+            override fun run() {
+                if (player !== p) return
+                step++
+                val frac = startFraction + (1f - startFraction) * (step.toFloat() / OFFLOAD_EXIT_FADE_STEPS)
+                p.volume = (userVolume * frac.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                if (step < OFFLOAD_EXIT_FADE_STEPS) {
+                    mainHandler.postDelayed(this, OFFLOAD_EXIT_FADE_STEP_MS)
+                } else {
+                    fadeRunnable = null
+                }
+            }
+        }
+        fadeRunnable = task
+        mainHandler.postDelayed(task, OFFLOAD_EXIT_FADE_STEP_MS)
+    }
+
+    private fun cancelVolumeFade() {
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
+    }
+
+    private fun cancelPendingOffload() {
+        mainHandler.removeCallbacks(pendingOffloadRunnable)
+    }
+
+    private fun currentOffloadReason(): String = when {
+        hardwareOffloadActive && sleepingForOffload -> "offload_sleeping"
+        hardwareOffloadActive -> "offload_active"
+        offloadPrefEnabled -> "offload_requested_pcm_fallback"
+        offloadPolicyAllowed -> "offload_pending"
+        else -> offloadPolicyReason
+    }
+
+    private fun emitOffloadState(force: Boolean = false) {
+        val active = hardwareOffloadActive
+        val reason = currentOffloadReason()
+        if (!force &&
+            lastReportedOffloadActive == active &&
+            lastReportedOffloadReason == reason
+        ) {
+            return
+        }
+        lastReportedOffloadActive = active
+        lastReportedOffloadReason = reason
+        emitEvent(
+            mapOf(
+                "type" to "offloadStateChanged",
+                "offloadActive" to active,
+                "reason" to reason,
+            ),
+        )
     }
 
     private fun handlePlayTrack(call: MethodCall, result: MethodChannel.Result) {
@@ -200,12 +390,26 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         val looping = call.argument<Boolean>("looping") ?: false
         val volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
         val config = SpatialConfigSnapshot.fromChannelMap(trackMap["spatialConfig"] as? Map<*, *>)
+        val hasSegments = trackMap["hasSegments"] as? Boolean ?: false
 
         val mediaId = songId.toString()
         val uri = Uri.fromFile(file)
-        rememberTrackConfig(mediaId, config)
+        rememberTrackConfig(mediaId, config, hasSegments)
 
         val p = ensurePlayer()
+        cancelPendingOffload()
+        cancelVolumeFade()
+        userVolume = volume
+
+        // Align offload mode cleanly BEFORE starting the track (0ms mid-song glitch).
+        if (!config.isPlainPlayback || hasSegments) {
+            if (offloadPrefEnabled) {
+                applyOffloadPreference(p, enable = false, smoothFade = false)
+            }
+        } else if (offloadPolicyAllowed && !offloadPrefEnabled) {
+            applyOffloadPreference(p, enable = true, smoothFade = false)
+        }
+
         val currentIdx = p.currentMediaItemIndex
         val nextIdx = currentIdx + 1
         val canJumpToPreloadedNext = initialPositionMs == 0L &&
@@ -254,6 +458,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     }
 
     private fun handlePause(result: MethodChannel.Result) {
+        cancelPendingOffload()
         val p = player
         if (p != null) {
             p.playWhenReady = false
@@ -267,6 +472,11 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         if (p != null) {
             val looping = call.argument<Boolean>("looping") ?: false
             p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            val activeConfig = activeMediaId?.let { trackConfigs[it] } ?: SpatialConfigSnapshot.OFF
+            val hasSegs = activeMediaId?.let { trackHasSegments[it] } ?: false
+            if (offloadPolicyAllowed && !uiActive && activeConfig.isPlainPlayback && !hasSegs && !offloadPrefEnabled) {
+                applyOffloadPreference(p, enable = true, smoothFade = false)
+            }
             if (p.playbackState == Player.STATE_ENDED) {
                 p.seekTo(0L)
             } else if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) {
@@ -279,6 +489,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     }
 
     private fun handleStop(result: MethodChannel.Result) {
+        cancelPendingOffload()
+        cancelVolumeFade()
         val p = player
         if (p != null) {
             p.playWhenReady = false
@@ -289,6 +501,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         activeMediaId = null
         activeTrackPath = null
         trackConfigs.clear()
+        trackHasSegments.clear()
         result.success(null)
     }
 
@@ -311,6 +524,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
     private fun handleSetVolume(call: MethodCall, result: MethodChannel.Result) {
         val volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
+        userVolume = volume
+        cancelVolumeFade()
         player?.volume = volume
         result.success(null)
     }
@@ -328,9 +543,21 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     private fun handleApplySpatialConfig(call: MethodCall, result: MethodChannel.Result) {
         val configMap = call.argument<Map<*, *>>("config")
         val config = SpatialConfigSnapshot.fromChannelMap(configMap)
-        activeMediaId?.let { rememberTrackConfig(it, config) }
+        activeMediaId?.let {
+            val prevSegs = trackHasSegments[it] ?: false
+            rememberTrackConfig(it, config, prevSegs)
+        }
         val p = player
         if (p != null) {
+            // If user turns on 8D, Live Space, Speed, or Pitch while currently in Offload,
+            // exit Offload immediately with a gentle ~100ms fade so DSP runs on PCM!
+            if (!config.isPlainPlayback) {
+                cancelPendingOffload()
+                if (offloadPrefEnabled) {
+                    Log.i(OFFLOAD_LOG_TAG, "Exiting Hardware Offload for live DSP/Sonic toggle")
+                    applyOffloadPreference(p, enable = false, smoothFade = p.isPlaying)
+                }
+            }
             applySpatialAndSpeedFor(p, config)
         } else {
             spatialProcessor?.updateConfig(config)
@@ -379,7 +606,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         val nextMediaId = songId.toString()
         val nextUri = Uri.fromFile(file)
         val nextConfig = SpatialConfigSnapshot.fromChannelMap(trackMap["spatialConfig"] as? Map<*, *>)
-        rememberTrackConfig(nextMediaId, nextConfig)
+        val nextHasSegments = trackMap["hasSegments"] as? Boolean ?: false
+        rememberTrackConfig(nextMediaId, nextConfig, nextHasSegments)
 
         if (p.mediaItemCount > nextIdx + 1) {
             p.removeMediaItems(nextIdx + 1, p.mediaItemCount)
@@ -406,12 +634,19 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         result.success(null)
     }
 
-    private fun rememberTrackConfig(mediaId: String, config: SpatialConfigSnapshot) {
+    private fun rememberTrackConfig(
+        mediaId: String,
+        config: SpatialConfigSnapshot,
+        hasSegments: Boolean,
+    ) {
         trackConfigs.remove(mediaId)
         trackConfigs[mediaId] = config
+        trackHasSegments.remove(mediaId)
+        trackHasSegments[mediaId] = hasSegments
         while (trackConfigs.size > MAX_TRACK_CONFIGS) {
             val oldest = trackConfigs.entries.firstOrNull { it.key != activeMediaId } ?: break
             trackConfigs.remove(oldest.key)
+            trackHasSegments.remove(oldest.key)
         }
     }
 
@@ -482,6 +717,29 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         }
     }
 
+    private val audioOffloadListener = object : ExoPlayer.AudioOffloadListener {
+        override fun onOffloadedPlayback(isOffloadedPlayback: Boolean) {
+            hardwareOffloadActive = isOffloadedPlayback
+            if (!isOffloadedPlayback) {
+                sleepingForOffload = false
+            }
+            Log.i(
+                OFFLOAD_LOG_TAG,
+                "onOffloadedPlayback=$isOffloadedPlayback prefEnabled=$offloadPrefEnabled reason=$offloadPolicyReason",
+            )
+            emitOffloadState()
+        }
+
+        override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) {
+            sleepingForOffload = isSleepingForOffload
+            Log.i(OFFLOAD_LOG_TAG, "onSleepingForOffloadChanged=$isSleepingForOffload")
+            emitOffloadState()
+            if (!isSleepingForOffload) {
+                player?.let { if (it.mediaItemCount > 0) emitPositionSync(it) }
+            }
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val p = player ?: return
@@ -490,8 +748,20 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
             when (reason) {
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
-                    // Apply preloaded song's 8D/LiveSpace DSP and Sonic speed/pitch synchronously (0ms).
                     val config = trackConfigs[mediaId] ?: SpatialConfigSnapshot.OFF
+                    val hasSegments = trackHasSegments[mediaId] ?: false
+                    cancelPendingOffload()
+
+                    // Seamless track-boundary Smart Offload transition (0ms mid-song glitch).
+                    if (!config.isPlainPlayback || hasSegments) {
+                        if (offloadPrefEnabled) {
+                            applyOffloadPreference(p, enable = false, smoothFade = false)
+                        }
+                    } else if (offloadPolicyAllowed && !uiActive && !offloadPrefEnabled) {
+                        applyOffloadPreference(p, enable = true, smoothFade = false)
+                    }
+
+                    // Apply preloaded song's 8D/LiveSpace DSP and Sonic speed/pitch synchronously (0ms).
                     spatialProcessor?.resetPhase()
                     applySpatialAndSpeedFor(p, config)
                     activeMediaId = mediaId

@@ -220,10 +220,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 4),
               child: Text(
-                'Lab Engine: ${controller.player.audioEngineName.toUpperCase()} '
-                '(${controller.player.isAudioOffloadActive ? 'Offload' : 'PCM · Stage 2 DSP'})',
+                'Lab Engine: ${controller.player.audioEngineName.toUpperCase()} · '
+                '${controller.player.isAudioOffloadActive ? 'OFFLOAD' : 'PCM'} '
+                '(${controller.player.audioOffloadReason})',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
+                      color: controller.player.isAudioOffloadActive
+                          ? Colors.tealAccent.shade400
+                          : Theme.of(context).colorScheme.primary,
                     ),
               ),
             ),

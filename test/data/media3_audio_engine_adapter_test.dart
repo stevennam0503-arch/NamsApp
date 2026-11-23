@@ -244,6 +244,7 @@ void main() {
     expect(adapter.isInitialized, isTrue);
     expect(adapter.engineName, 'media3');
     expect(adapter.capabilities.supportsSeamlessNextPreload, isTrue);
+    expect(adapter.capabilities.supportsAudioOffload, isTrue);
     expect(adapter.capabilities.requiresIdleDeinit, isFalse);
 
     await adapter.playTrack(

@@ -65,22 +65,19 @@ class _EightDPulseAppState extends State<EightDPulseApp> {
 
   @override
   Widget build(BuildContext context) =>
-      Selector<MusicController, (String, ThemePreference, Color?)>(
+      Selector<MusicController, (String, ThemePreference)>(
         selector: (_, controller) => (
           controller.settings.languageCode,
           controller.settings.themePreference,
-          controller.albumArtSeedColor,
         ),
         builder: (context, selection, _) {
-          final (languageCode, themePreference, albumArtSeedColor) = selection;
+          final (languageCode, themePreference) = selection;
           final locale = languageCode == 'system' ? null : Locale(languageCode);
           return DynamicColorBuilder(
             builder: (lightDynamic, darkDynamic) {
-              final lightSeed = albumArtSeedColor ??
-                  lightDynamic?.primary ??
-                  const Color(0xFF7562F5);
-              final darkSeed =
-                  albumArtSeedColor ?? darkDynamic?.primary ?? lightSeed;
+              final lightSeed =
+                  lightDynamic?.primary ?? const Color(0xFF7562F5);
+              final darkSeed = darkDynamic?.primary ?? lightSeed;
               return MaterialApp(
                 title: 'NamsApp',
                 debugShowCheckedModeBanner: false,

@@ -3,7 +3,6 @@ import 'dart:developer' as developer;
 
 import 'package:audio_service/audio_service.dart';
 
-import 'artwork_cache.dart';
 import '../domain/song.dart';
 import 'player_manager.dart';
 
@@ -39,8 +38,6 @@ class PulseAudioHandler extends BaseAudioHandler
   Timer? _dormancyTimer;
   bool _dormant = true;
   String? _lastPublishedSongKey;
-  String? _lastPublishedMediaKey;
-  String? _inFlightMediaSongKey;
   (
     int?,
     bool,
@@ -86,8 +83,6 @@ class PulseAudioHandler extends BaseAudioHandler
       _dormancyTimer = null;
       _dormant = true;
       _lastPublishedSongKey = null;
-      _lastPublishedMediaKey = null;
-      _inFlightMediaSongKey = null;
       await super.stop();
       _publishPlaybackState(idle: true, force: true);
     }
@@ -110,8 +105,6 @@ class PulseAudioHandler extends BaseAudioHandler
       _dormancyTimer = null;
       _dormant = true;
       _lastPublishedSongKey = null;
-      _lastPublishedMediaKey = null;
-      _inFlightMediaSongKey = null;
       await super.stop();
       _publishPlaybackState(idle: true, force: true);
     }
@@ -164,7 +157,7 @@ class PulseAudioHandler extends BaseAudioHandler
       if (_dormant) {
         _dormant = false;
         final song = _playerManager.currentSong;
-        if (song != null) unawaited(_publishMediaItem(song, force: true));
+        if (song != null) _publishMediaItem(song, force: true);
       }
     } else if (!_dormant && _playerManager.currentSong != null) {
       _dormancyTimer = Timer(_dormantAfter, () {
@@ -172,7 +165,6 @@ class PulseAudioHandler extends BaseAudioHandler
         if (_playerManager.isPlaying || _dormant) return;
         _dormant = true;
         _lastPublishedSongKey = null;
-        _lastPublishedMediaKey = null;
         _publishPlaybackState(force: true);
       });
     }
@@ -215,7 +207,7 @@ class PulseAudioHandler extends BaseAudioHandler
       queue.add(nextQueueItems);
     }
     if (index >= 0 && index < songs.length) {
-      unawaited(_publishMediaItem(songs[index]));
+      _publishMediaItem(songs[index]);
     }
     _publishPlaybackState();
   }
@@ -223,71 +215,35 @@ class PulseAudioHandler extends BaseAudioHandler
   void _onSongChanged(Song? song) {
     if (song == null) {
       _lastPublishedSongKey = null;
-      _lastPublishedMediaKey = null;
-      _inFlightMediaSongKey = null;
       if (mediaItem.valueOrNull != null) {
         mediaItem.add(null);
       }
     } else {
-      unawaited(_publishMediaItem(song));
+      _publishMediaItem(song);
     }
     _publishPlaybackState();
   }
 
   String _songMediaKey(Song song) =>
-      '${song.id}|${song.title}|${song.artist}|${song.album}|${song.durationMs}|'
+      '${song.id}|${song.title}|${song.artist}|${song.durationMs}|'
       '${song.path}|${song.fileModifiedMs}|${song.fileSizeBytes}';
 
-  Future<void> _publishMediaItem(Song song, {bool force = false}) async {
+  void _publishMediaItem(Song song, {bool force = false}) {
     final songKey = _songMediaKey(song);
     if (!force &&
         _lastPublishedSongKey == songKey &&
-        _lastPublishedMediaKey != null &&
         mediaItem.valueOrNull?.id == song.id.toString()) {
       return;
     }
-    if (!force && _inFlightMediaSongKey == songKey) {
-      return;
-    }
-    _inFlightMediaSongKey = songKey;
-    try {
-      final artworkUri = await ArtworkCache.mediaItemUri(song);
-      if (_playerManager.currentSong?.id != song.id) return;
-      final mediaKey = '$songKey|${artworkUri ?? ''}';
-      if (!force &&
-          _lastPublishedMediaKey == mediaKey &&
-          mediaItem.valueOrNull?.id == song.id.toString()) {
-        return;
-      }
-      _lastPublishedSongKey = songKey;
-      _lastPublishedMediaKey = mediaKey;
-      mediaItem.add(_toMediaItem(song, artworkUri: artworkUri));
-    } on Object catch (_) {
-      if (_playerManager.currentSong?.id == song.id) {
-        final mediaKey = '$songKey|';
-        if (!force &&
-            _lastPublishedMediaKey == mediaKey &&
-            mediaItem.valueOrNull?.id == song.id.toString()) {
-          return;
-        }
-        _lastPublishedSongKey = songKey;
-        _lastPublishedMediaKey = mediaKey;
-        mediaItem.add(_toMediaItem(song));
-      }
-    } finally {
-      if (_inFlightMediaSongKey == songKey) {
-        _inFlightMediaSongKey = null;
-      }
-    }
+    _lastPublishedSongKey = songKey;
+    mediaItem.add(_toMediaItem(song));
   }
 
-  MediaItem _toMediaItem(Song song, {Uri? artworkUri}) => MediaItem(
+  MediaItem _toMediaItem(Song song) => MediaItem(
         id: song.id.toString(),
         title: song.title,
         artist: song.artist,
-        album: song.album,
         duration: song.duration,
-        artUri: artworkUri,
         extras: {'path': song.path},
       );
 

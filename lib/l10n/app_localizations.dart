@@ -107,7 +107,7 @@ abstract class AppLocalizations {
   /// No description provided for @searchHint.
   ///
   /// In vi, this message translates to:
-  /// **'Tìm bài hát, nghệ sĩ hoặc album'**
+  /// **'Tìm bài hát hoặc nghệ sĩ'**
   String get searchHint;
 
   /// No description provided for @allSongs.
@@ -596,12 +596,6 @@ abstract class AppLocalizations {
   /// **'Không rõ nghệ sĩ'**
   String get unknownArtist;
 
-  /// No description provided for @unknownAlbum.
-  ///
-  /// In vi, this message translates to:
-  /// **'Không rõ album'**
-  String get unknownAlbum;
-
   /// No description provided for @scanDevice.
   ///
   /// In vi, this message translates to:
@@ -625,12 +619,6 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Chế độ phát ngẫu nhiên'**
   String get shuffleMode;
-
-  /// No description provided for @browseAlbums.
-  ///
-  /// In vi, this message translates to:
-  /// **'Duyệt theo album'**
-  String get browseAlbums;
 
   /// No description provided for @browseArtists.
   ///
@@ -1087,12 +1075,6 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Chưa tìm thấy bài hát trong thiết bị.'**
   String get emptyFolders;
-
-  /// No description provided for @emptyAlbums.
-  ///
-  /// In vi, this message translates to:
-  /// **'Chưa tìm thấy album.'**
-  String get emptyAlbums;
 
   /// No description provided for @emptyArtists.
   ///

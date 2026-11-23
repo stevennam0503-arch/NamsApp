@@ -28,7 +28,7 @@ import '../domain/repeat_mode.dart';
 import '../domain/user_playlist.dart';
 import '../l10n/app_localizations.dart';
 
-enum LibraryTab { all, mostPlayed, moods, folders, albums, artists }
+enum LibraryTab { all, mostPlayed, moods, folders, artists }
 
 class LeastPlayedImbalanceEvent {
   const LeastPlayedImbalanceEvent({
@@ -172,7 +172,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   List<TagItem> _tagsView = const [];
   List<Map<String, Object?>> _listenStatistics = [];
   List<Map<String, Object?>> _dailyListenStatistics = [];
-  Color? _albumArtSeedColor;
   Timer? _searchTimer;
   Timer? _playerStateCheckpointTimer;
   Duration? _playerStateCheckpointInterval;
@@ -254,7 +253,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       List.unmodifiable(_listenStatistics);
   List<Map<String, Object?>> get dailyListenStatistics =>
       List.unmodifiable(_dailyListenStatistics);
-  Color? get albumArtSeedColor => _albumArtSeedColor;
   List<Song> get queue => _playerManager.queue;
   String? takeNotice() {
     final notice = _notice;
@@ -288,7 +286,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     final cached = _normalizedSongSearchCache[song.id];
     if (cached != null) return cached;
     final value = normalizeVietnameseSearch(
-      '${song.title} ${song.artist} ${song.album} ${song.moodTags.join(' ')}',
+      '${song.title} ${song.artist} ${song.moodTags.join(' ')}',
     );
     _normalizedSongSearchCache[song.id] = value;
     return value;
@@ -315,8 +313,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         }(),
       LibraryTab.folders => _songs.toList()
         ..sort((a, b) => a.path.compareTo(b.path)),
-      LibraryTab.albums => _songs.toList()
-        ..sort((a, b) => a.album.compareTo(b.album)),
       LibraryTab.artists => _songs.toList()
         ..sort((a, b) => a.artist.compareTo(b.artist)),
       LibraryTab.all => _songs,
@@ -773,12 +769,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> loadStatistics() async {
     _listenStatistics = await _repository.loadListenStatistics();
     _dailyListenStatistics = await _repository.loadDailyListenStatistics();
-    notifyListeners();
-  }
-
-  void setAlbumArtSeedColor(Color color) {
-    if (_albumArtSeedColor == color) return;
-    _albumArtSeedColor = color;
     notifyListeners();
   }
 
@@ -1409,7 +1399,6 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
               : song;
       if (previous.title != song.title ||
           previous.artist != song.artist ||
-          previous.album != song.album ||
           !listEquals(previous.moodTags, song.moodTags)) {
         _normalizedSongSearchCache.remove(song.id);
       }

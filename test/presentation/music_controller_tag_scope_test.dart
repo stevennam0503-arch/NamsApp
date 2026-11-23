@@ -480,9 +480,48 @@ void main() {
 
     expect(stateEvents, lessThanOrEqualTo(1));
     expect(mediaEvents, 1);
+    expect(handler.mediaItem.valueOrNull?.title, stored.first.title);
+    expect(handler.mediaItem.valueOrNull?.artist, stored.first.artist);
+    expect(handler.mediaItem.valueOrNull?.artUri, isNull);
+    expect(handler.mediaItem.valueOrNull?.album, isNull);
 
     await stateSub.cancel();
     await mediaSub.cancel();
+    controller.dispose();
+    await database.close();
+  });
+
+  test('library search matches title, artist, and tags without album',
+      () async {
+    final database = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repository = SongRepository(database, MediaScanner());
+    await database.synchronize([
+      const Song(
+        id: 1,
+        title: 'Biển Đêm',
+        artist: 'Nam Artist',
+        album: 'SecretAlbumOnlyToken',
+        durationMs: 60000,
+        path: '/music/1.mp3',
+        playCount: 0,
+        moodTags: ['Chill'],
+        addedDate: 0,
+      ),
+    ]);
+    final controller = MusicController(repository: repository);
+    await controller.initialize();
+
+    controller.setSearchInput('SecretAlbumOnlyToken');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(controller.visibleSongs, isEmpty);
+
+    controller.setSearchInput('bien dem');
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(controller.visibleSongs.map((song) => song.title), ['Biển Đêm']);
+
     controller.dispose();
     await database.close();
   });

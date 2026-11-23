@@ -12,7 +12,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'NamsApp';
 
   @override
-  String get searchHint => 'Search songs, artists, or albums';
+  String get searchHint => 'Search songs or artists';
 
   @override
   String get allSongs => 'All';
@@ -291,9 +291,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unknownArtist => 'Unknown artist';
 
   @override
-  String get unknownAlbum => 'Unknown album';
-
-  @override
   String get scanDevice => 'Scan device for music';
 
   @override
@@ -304,9 +301,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shuffleMode => 'Shuffle mode';
-
-  @override
-  String get browseAlbums => 'Browse by album';
 
   @override
   String get browseArtists => 'Browse by artist';
@@ -564,9 +558,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get emptyFolders => 'No songs found on this device.';
-
-  @override
-  String get emptyAlbums => 'No albums found.';
 
   @override
   String get emptyArtists => 'No artists found.';

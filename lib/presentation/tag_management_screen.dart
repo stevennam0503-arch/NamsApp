@@ -105,8 +105,7 @@ class _TagSongsScreen extends StatelessWidget {
                   leading: const Icon(Icons.music_note),
                   title: Text(song.title),
                   subtitle: Text(
-                    '${song.artist} · ${song.album} · '
-                    '${l10n.songViews(song.playCount)}',
+                    '${song.artist} · ${l10n.songViews(song.playCount)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -155,7 +154,6 @@ Future<void> _bulkEditSongs(
             return [
               song.title,
               song.artist,
-              song.album,
             ].any((value) => normalizeVietnameseSearch(value).contains(query));
           }).toList(growable: false);
           final allVisibleSelected = visibleSongs.isNotEmpty &&
@@ -211,7 +209,7 @@ Future<void> _bulkEditSongs(
                           value: selectedSongIds.contains(song.id),
                           title: Text(song.title),
                           subtitle: Text(
-                            '${song.artist} · ${song.album}',
+                            song.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),

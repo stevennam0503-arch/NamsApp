@@ -192,9 +192,7 @@ Map<String, Object> _scanDirectoryTask(Map<String, Object?> options) {
           id: 0,
           title: resolvedTitle,
           artist: resolvedArtist,
-          album: metadata.album?.trim().isNotEmpty == true
-              ? metadata.album!.trim()
-              : p.basename(p.dirname(filePath)),
+          album: '',
           durationMs: duration,
           path: filePath,
           playCount: 0,

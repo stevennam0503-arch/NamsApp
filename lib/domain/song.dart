@@ -213,7 +213,7 @@ class Song {
       id: map['id'] as int,
       title: map['title'] as String? ?? 'Unknown title',
       artist: map['artist'] as String? ?? 'Unknown artist',
-      album: map['album'] as String? ?? 'Unknown album',
+      album: map['album'] as String? ?? '',
       durationMs: map['duration'] as int? ?? 0,
       path: map['path'] as String,
       playCount: map['play_count'] as int? ?? 0,

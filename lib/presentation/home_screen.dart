@@ -265,7 +265,6 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
                               LibraryTab.mostPlayed => l10n.mostPlayed,
                               LibraryTab.moods => l10n.moods,
                               LibraryTab.folders => l10n.folders,
-                              LibraryTab.albums => l10n.browseAlbums,
                               LibraryTab.artists => l10n.browseArtists,
                             },
                     ),
@@ -361,9 +360,6 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
                                   child: Text(l10n.lowestLeastPlayedTitle),
                                 ),
                                 const PopupMenuDivider(),
-                                PopupMenuItem(
-                                    value: 'albums',
-                                    child: Text(l10n.browseAlbums)),
                                 PopupMenuItem(
                                     value: 'artists',
                                     child: Text(l10n.browseArtists)),
@@ -867,8 +863,6 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
             builder: (_) => const LowestLeastPlayedSongsScreen(),
           ),
         );
-      case 'albums':
-        controller.selectTab(LibraryTab.albums);
       case 'artists':
         controller.selectTab(LibraryTab.artists);
       case 'folders':
@@ -989,9 +983,7 @@ class _SongList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    if (tab == LibraryTab.albums ||
-        tab == LibraryTab.artists ||
-        tab == LibraryTab.folders) {
+    if (tab == LibraryTab.artists || tab == LibraryTab.folders) {
       return _GroupedSongList(
         songs: songs,
         tab: tab,
@@ -1000,11 +992,9 @@ class _SongList extends StatelessWidget {
         selectedSongIds: selectedSongIds,
         onToggleSelection: onToggleSelection,
         onBeginSelection: onBeginSelection,
-        groupBy: tab == LibraryTab.albums
-            ? (song) => song.album
-            : tab == LibraryTab.artists
-                ? (song) => song.artist
-                : (song) => _folderName(song.path),
+        groupBy: tab == LibraryTab.artists
+            ? (song) => song.artist
+            : (song) => _folderName(song.path),
       );
     }
     return Selector<MusicController, int?>(
@@ -1536,7 +1526,6 @@ class _EmptyLibrary extends StatelessWidget {
       LibraryTab.mostPlayed => l10n.emptyMostPlayed,
       LibraryTab.moods => l10n.emptyMoods,
       LibraryTab.folders => l10n.emptyFolders,
-      LibraryTab.albums => l10n.emptyAlbums,
       LibraryTab.artists => l10n.emptyArtists,
     };
     return Center(

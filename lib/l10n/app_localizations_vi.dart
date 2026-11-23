@@ -12,7 +12,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get appTitle => 'NamsApp';
 
   @override
-  String get searchHint => 'Tìm bài hát, nghệ sĩ hoặc album';
+  String get searchHint => 'Tìm bài hát hoặc nghệ sĩ';
 
   @override
   String get allSongs => 'Tất cả';
@@ -291,9 +291,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get unknownArtist => 'Không rõ nghệ sĩ';
 
   @override
-  String get unknownAlbum => 'Không rõ album';
-
-  @override
   String get scanDevice => 'Quét nhạc trên thiết bị';
 
   @override
@@ -304,9 +301,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get shuffleMode => 'Chế độ phát ngẫu nhiên';
-
-  @override
-  String get browseAlbums => 'Duyệt theo album';
 
   @override
   String get browseArtists => 'Duyệt theo nghệ sĩ';
@@ -563,9 +557,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get emptyFolders => 'Chưa tìm thấy bài hát trong thiết bị.';
-
-  @override
-  String get emptyAlbums => 'Chưa tìm thấy album.';
 
   @override
   String get emptyArtists => 'Chưa tìm thấy nghệ sĩ.';

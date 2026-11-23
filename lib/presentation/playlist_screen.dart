@@ -276,7 +276,6 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
               return [
                 song.title,
                 song.artist,
-                song.album,
               ].any(
                   (value) => normalizeVietnameseSearch(value).contains(query));
             }).toList(growable: false);
@@ -333,7 +332,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail> {
                             value: selected.contains(song.id),
                             title: Text(song.title),
                             subtitle: Text(
-                              '${song.artist} · ${song.album}',
+                              song.artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),

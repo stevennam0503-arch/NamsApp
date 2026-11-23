@@ -5,6 +5,7 @@ plugins {
 }
 
 val isOceanEyeDemo = System.getenv("OCEAN_EYE_DEMO") == "true"
+val isMedia3Lab = !isOceanEyeDemo && System.getenv("NAMS_MEDIA3_LAB") == "true"
 
 val releaseSigningValues = listOf(
     System.getenv("ANDROID_KEYSTORE_PATH"),
@@ -29,15 +30,15 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = if (isOceanEyeDemo) {
-            "com.example.eight_d_pulse_player.eyedemo"
-        } else {
-            "com.example.eight_d_pulse_player"
+        applicationId = when {
+            isOceanEyeDemo -> "com.example.eight_d_pulse_player.eyedemo"
+            isMedia3Lab -> "com.example.eight_d_pulse_player.lab"
+            else -> "com.example.eight_d_pulse_player"
         }
-        manifestPlaceholders["appLabel"] = if (isOceanEyeDemo) {
-            "Ocean Eye Demo"
-        } else {
-            "NamsApp"
+        manifestPlaceholders["appLabel"] = when {
+            isOceanEyeDemo -> "Ocean Eye Demo"
+            isMedia3Lab -> "NamsApp Lab"
+            else -> "NamsApp"
         }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

@@ -16,6 +16,7 @@ import '../domain/shuffle_algorithms.dart';
 import '../domain/shuffle_mode.dart';
 import '../domain/song.dart';
 import '../domain/song_spatial_preset.dart';
+import 'audio_engine_adapter.dart';
 import 'song_repository.dart';
 import 'spatial_audio_engine.dart';
 
@@ -48,19 +49,33 @@ class PlayerManager {
     this._repository, {
     SpatialAudioEngine? spatialAudioEngine,
     SoLoud? engine,
+    AudioEngineAdapter? audioEngine,
     ListenAccumulator? listenAccumulator,
     Random? random,
     Duration idleReleaseDelay = audioIdleReleaseDelay,
   })  : _spatialAudioEngineInstance = spatialAudioEngine,
         _engineInstance = engine,
+        _adapter = audioEngine,
         _listenAccumulator = listenAccumulator ?? ListenAccumulator(),
         _random = random ?? Random(),
-        _idleReleaseDelay = idleReleaseDelay;
+        _idleReleaseDelay = idleReleaseDelay {
+    if (_adapter != null) {
+      _adapterEventSubscription = _adapter.events.listen(_handleAdapterEvent);
+      _audioOffloadReason =
+          _adapter.capabilities.supportsAudioOffload ? 'uiActive' : 'disabled';
+    }
+  }
 
   static const int maxLeastPlayedHistory = 50;
 
   final SongRepository _repository;
   final Duration _idleReleaseDelay;
+  final AudioEngineAdapter? _adapter;
+  StreamSubscription<AudioEngineEvent>? _adapterEventSubscription;
+  bool _audioOffloadActive = false;
+  String _audioOffloadReason = 'soloud';
+  AudioOffloadPolicy? _lastOffloadPolicy;
+  Song? _lastPreloadedNextSong;
   SpatialAudioEngine? _spatialAudioEngineInstance;
   SpatialAudioEngine get _spatialAudioEngine =>
       _spatialAudioEngineInstance ??= SpatialAudioEngine(_engine);
@@ -242,6 +257,9 @@ class PlayerManager {
       _playbackSpeedOverride ?? (_liveSpaceEnabled ? _liveSpaceSpeed : 1.0);
   double get pitchSemitones => _pitchSemitones;
   int get leastPlayedMaxGapValue => _leastPlayedMaxGap;
+  String get audioEngineName => _adapter?.engineName ?? 'soloud';
+  bool get isAudioOffloadActive => _audioOffloadActive;
+  String get audioOffloadReason => _audioOffloadReason;
 
   void setLeastPlayedMaxGap(int maxGap) {
     final clamped =
@@ -351,6 +369,13 @@ class PlayerManager {
   }
 
   Future<void> _initializeEngine() async {
+    final adapter = _adapter;
+    if (adapter != null) {
+      await _measurePlaybackTiming('adapter.init', adapter.initialize);
+      _initialized = true;
+      _syncOffloadPolicyToAdapter();
+      return;
+    }
     await _measurePlaybackTiming(
       'engine.init',
       () => _engine.init(bufferSize: soloudBufferSize),
@@ -372,6 +397,344 @@ class PlayerManager {
     _initialized = true;
     _spatialAudioEngine.resetGlobalFilterCache();
     _applySpatialEngineSettings();
+  }
+
+  AudioSpatialConfig _buildSpatialConfigForSong(
+    Song? song, {
+    bool forCurrentSong = false,
+    bool smoothBiquadTransition = false,
+  }) {
+    if (forCurrentSong) {
+      return AudioSpatialConfig(
+        eightDEnabled: _eightDEnabled,
+        liveSpaceEnabled: _liveSpaceEnabled,
+        outputProfile: _outputProfile,
+        spatialPattern: _spatialPattern,
+        orbitSpeedSeconds: _rotationSeconds,
+        orbitRadius: _orbitRadius,
+        spatialDepth: _spatialDepth,
+        panWidth: _panWidth,
+        warmthDb: _warmthDb,
+        carSeatPosition: _carSeatPosition,
+        liveSpacePreset: _liveSpacePreset,
+        liveSpaceTone: _liveSpaceTone,
+        liveSpaceWidth: _liveSpaceWidth,
+        liveSpaceDepth: _liveSpaceDepth,
+        liveSpaceSpeed: _liveSpaceSpeed,
+        liveSpacePreservePitch: _liveSpacePreservePitch,
+        playbackSpeed: playbackSpeed,
+        pitchSemitones: _pitchSemitones,
+        hasPitchAutomation: song?.spatialPreset?.hasPitchAutomation ?? false,
+        spatialEffectsUsedForCurrentSong: _spatialEffectsUsedForCurrentSong,
+        smoothBiquadTransition: smoothBiquadTransition,
+      );
+    }
+    final base = _settingsForSong(song);
+    final preset = song?.spatialPreset;
+    final segment = preset?.segmentAt(0);
+    final effectiveEightD = segment?.eightDEnabled ?? base.eightDEnabled;
+    final effectiveLiveSpace =
+        segment?.liveSpaceEnabled ?? base.liveSpaceEnabled;
+    final effectiveSpeed = segment?.playbackSpeed ??
+        preset?.playbackSpeed ??
+        (effectiveLiveSpace ? base.liveSpaceSpeed : 1.0);
+    final effectivePitch =
+        segment?.pitchSemitones ?? preset?.pitchSemitones ?? 0.0;
+    return AudioSpatialConfig(
+      eightDEnabled: effectiveEightD,
+      liveSpaceEnabled: effectiveLiveSpace,
+      outputProfile: segment?.outputProfile ?? base.outputProfile,
+      spatialPattern: segment?.spatialPattern ?? base.spatialPattern,
+      orbitSpeedSeconds: segment?.orbitSpeedSeconds ?? base.orbitSpeedSeconds,
+      orbitRadius: segment?.orbitRadius ?? base.orbitRadius,
+      spatialDepth: segment?.spatialDepth ?? base.spatialDepth,
+      panWidth: segment?.panWidth ?? base.panWidth,
+      warmthDb: segment?.warmth ?? base.warmth,
+      carSeatPosition: segment?.carSeatPosition ?? base.carSeatPosition,
+      liveSpacePreset: segment?.liveSpacePreset ?? base.liveSpacePreset,
+      liveSpaceTone: segment?.liveSpaceTone ?? base.liveSpaceTone,
+      liveSpaceWidth: segment?.liveSpaceWidth ?? base.liveSpaceWidth,
+      liveSpaceDepth: segment?.liveSpaceDepth ?? base.liveSpaceDepth,
+      liveSpaceSpeed: base.liveSpaceSpeed,
+      liveSpacePreservePitch:
+          segment?.liveSpacePreservePitch ?? base.liveSpacePreservePitch,
+      playbackSpeed: effectiveSpeed,
+      pitchSemitones: effectivePitch,
+      hasPitchAutomation: preset?.hasPitchAutomation ?? false,
+      spatialEffectsUsedForCurrentSong: effectiveEightD || effectiveLiveSpace,
+      smoothBiquadTransition: smoothBiquadTransition,
+    );
+  }
+
+  AudioTrackSpec _buildTrackSpec(
+    Song song, {
+    bool forCurrentSong = false,
+  }) =>
+      AudioTrackSpec(
+        songId: song.id,
+        path: song.path,
+        title: song.title,
+        duration: song.duration,
+        spatialConfig: _buildSpatialConfigForSong(
+          song,
+          forCurrentSong: forCurrentSong,
+        ),
+      );
+
+  AudioOffloadPolicy _computeOffloadPolicy() {
+    if (_uiActive) {
+      return const AudioOffloadPolicy(
+        uiActive: true,
+        allowOffload: false,
+        reason: 'uiActive',
+      );
+    }
+    if (_eightDEnabled || _liveSpaceEnabled) {
+      return const AudioOffloadPolicy(
+        uiActive: false,
+        allowOffload: false,
+        reason: 'dspActive',
+      );
+    }
+    if ((playbackSpeed - 1.0).abs() >= 0.005 || _pitchSemitones.abs() >= 0.01) {
+      return const AudioOffloadPolicy(
+        uiActive: false,
+        allowOffload: false,
+        reason: 'speedOrPitchModified',
+      );
+    }
+    if (_crossfadeDuration > Duration.zero || _crossfading) {
+      return const AudioOffloadPolicy(
+        uiActive: false,
+        allowOffload: false,
+        reason: 'crossfadeEnabled',
+      );
+    }
+    if (_currentSong?.spatialPreset?.segments.isNotEmpty ?? false) {
+      return const AudioOffloadPolicy(
+        uiActive: false,
+        allowOffload: false,
+        reason: 'hasSegments',
+      );
+    }
+    return const AudioOffloadPolicy(
+      uiActive: false,
+      allowOffload: true,
+      reason: 'eligible',
+    );
+  }
+
+  void _syncOffloadPolicyToAdapter() {
+    final adapter = _adapter;
+    if (adapter == null || !adapter.capabilities.supportsAudioOffload) return;
+    final policy = _computeOffloadPolicy();
+    if (_lastOffloadPolicy == policy) return;
+    _lastOffloadPolicy = policy;
+    unawaited(adapter.setOffloadPolicy(policy));
+  }
+
+  void _syncNextTrackToAdapter({bool force = false}) {
+    final adapter = _adapter;
+    if (adapter == null || !adapter.capabilities.supportsSeamlessNextPreload) {
+      return;
+    }
+    final Song? nextSong;
+    if (_shouldLoopCurrentVoice ||
+        _sleepAtTrackEnd ||
+        _queueIndex < 0 ||
+        _queueIndex + 1 >= _queue.length) {
+      nextSong = null;
+    } else {
+      nextSong = _queue[_queueIndex + 1];
+    }
+    if (!force && identical(_lastPreloadedNextSong, nextSong)) return;
+    _lastPreloadedNextSong = nextSong;
+    unawaited(
+      adapter.setNextTrack(
+        nextSong == null ? null : _buildTrackSpec(nextSong),
+      ),
+    );
+  }
+
+  void _handleAdapterEvent(AudioEngineEvent event) {
+    switch (event) {
+      case AudioTrackEndedEvent():
+        if (_playing && !_completing) {
+          _accumulatePlayCountFromClock();
+          _position = _duration;
+          _recordShortTrackPlayCount();
+          _publishPosition();
+          unawaited(_handleTrackCompleted());
+        }
+      case AudioTrackLoopedEvent(:final position):
+        _handleAdapterLoopBoundary(position);
+      case AudioGaplessTransitionEvent(:final songId, :final position):
+        unawaited(_handleAdapterGaplessTransition(songId, position));
+      case AudioCrossfadeCompletedEvent(:final songId, :final position):
+        unawaited(_handleAdapterCrossfadeCompleted(songId, position));
+      case AudioPlaybackErrorEvent(:final songId, :final error):
+        final song = _currentSong != null &&
+                (songId == null || _currentSong!.id == songId)
+            ? _currentSong
+            : null;
+        if (song != null) {
+          onPlaybackError?.call(song, error);
+        } else {
+          onAudioEngineError?.call(error);
+        }
+      case AudioOffloadStateChangedEvent(:final offloadActive, :final reason):
+        _audioOffloadActive = offloadActive;
+        _audioOffloadReason = reason;
+      case AudioPositionSyncEvent(:final position):
+        _position = _boundedPosition(position);
+        _publishPosition();
+    }
+  }
+
+  void _handleAdapterLoopBoundary(Duration position) {
+    _accumulatePlayCountFromClock();
+    _position = _boundedPosition(position);
+    _listenAccumulator.resetPosition(_position);
+    _recordLoopCompletion(_currentSong);
+    if (_sleepAtTrackEnd) {
+      if (_repeatMode == RepeatMode.once) setRepeatMode(RepeatMode.off);
+      final adapter = _adapter;
+      if (adapter != null) unawaited(adapter.setLooping(false));
+      _position = _duration;
+      _publishPosition();
+      unawaited(pause());
+      return;
+    }
+    if (_repeatMode == RepeatMode.once && !_repeatOnceReplayPending) {
+      _repeatOnceReplayPending = true;
+      final adapter = _adapter;
+      if (adapter != null) unawaited(adapter.setLooping(false));
+      _syncNextTrackToAdapter(force: true);
+    }
+    _playSessionId++;
+    _playCountEligible = true;
+    _playCountCounted = false;
+    _playCountAccumulated = Duration.zero;
+    _resetPlayCountClock();
+    if (_playing) _startPlayCountClock();
+    _publishPosition(force: true);
+    onPositionDiscontinuity?.call();
+  }
+
+  Future<void> _handleAdapterGaplessTransition(
+    int songId,
+    Duration position,
+  ) async {
+    final previousSong = _currentSong;
+    if (previousSong?.id == songId) return;
+    final expectedIndex = _queueIndex + 1;
+    final resolvedIndex = resolveQueueIndex(
+      _queue,
+      songId,
+      expectedIndex: expectedIndex,
+    );
+    if (resolvedIndex < 0 || resolvedIndex >= _queue.length) return;
+    final nextSong = _queue[resolvedIndex];
+    _accumulatePlayCountFromClock();
+    _recordShortTrackPlayCount();
+    _flushListenTime(clearPendingRemainder: true);
+    if (_repeatMode == RepeatMode.once && _repeatOnceReplayPending) {
+      setRepeatMode(RepeatMode.off);
+    }
+    _previousTrackId = previousSong?.id;
+    _currentSong = nextSong;
+    _queueIndex = resolvedIndex;
+    if (_leastPlayedCandidateIndex != null &&
+        _queueIndex >= _leastPlayedCandidateIndex!) {
+      _leastPlayedCandidateIndex = null;
+      _leastPlayedNextCandidateId = null;
+    }
+    _trimLeastPlayedHistory();
+    _duration = nextSong.duration;
+    _position = _boundedPosition(position);
+    _resetListenClock();
+    _resetPlayCountClock();
+    _listenAccumulator.resetPosition(_position);
+    _playSessionId++;
+    _playCountEligible = true;
+    _playCountCounted = false;
+    _playCountAccumulated = Duration.zero;
+    _completing = false;
+    _crossfadeAttemptedSongId = null;
+    await _applySpatialSettingsForSong(nextSong);
+    if (_playing) {
+      _startListenClock();
+      _startPlayCountClock();
+    }
+    _songController.add(nextSong);
+    onSongChanged?.call(nextSong);
+    onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _publishPosition(force: true);
+    _refreshLeastPlayedNextCandidate();
+    _syncNextTrackToAdapter(force: true);
+    _syncOffloadPolicyToAdapter();
+    onStateChanged?.call();
+  }
+
+  Future<void> _handleAdapterCrossfadeCompleted(
+    int songId,
+    Duration position,
+  ) async {
+    if (!_crossfading) return;
+    final previousSong = _currentSong;
+    final nextSong =
+        _crossfadeNextSong != null && _crossfadeNextSong!.id == songId
+            ? _crossfadeNextSong!
+            : _queue.cast<Song?>().firstWhere(
+                  (item) => item?.id == songId,
+                  orElse: () => null,
+                );
+    if (nextSong == null) {
+      _crossfading = false;
+      _crossfadeNextSong = null;
+      return;
+    }
+    _flushListenTime(clearPendingRemainder: true);
+    _crossfadeNextSong = null;
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _previousTrackId = previousSong?.id;
+    _currentSong = nextSong;
+    _resetListenClock();
+    _resetPlayCountClock();
+    final expectedIndex = _queueIndex + 1;
+    _queueIndex = resolveQueueIndex(
+      _queue,
+      nextSong.id,
+      expectedIndex: expectedIndex,
+    );
+    if (_leastPlayedCandidateIndex != null &&
+        _queueIndex >= _leastPlayedCandidateIndex!) {
+      _leastPlayedCandidateIndex = null;
+      _leastPlayedNextCandidateId = null;
+    }
+    _trimLeastPlayedHistory();
+    _duration = nextSong.duration;
+    _position = _boundedPosition(position);
+    await _applySpatialSettingsForSong(nextSong);
+    _listenAccumulator.resetPosition(_position);
+    _playSessionId++;
+    _playCountEligible = true;
+    _playCountCounted = false;
+    _playCountAccumulated = Duration.zero;
+    if (_playing) {
+      _startListenClock();
+      _startPlayCountClock();
+    }
+    _songController.add(nextSong);
+    onSongChanged?.call(nextSong);
+    onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _publishPosition(force: true);
+    _crossfading = false;
+    _refreshLeastPlayedNextCandidate();
+    _syncNextTrackToAdapter(force: true);
+    _syncOffloadPolicyToAdapter();
+    onStateChanged?.call();
   }
 
   void _applySpatialEngineSettings() {
@@ -1077,6 +1440,31 @@ class PlayerManager {
           _isQueuedLeastPlayedCandidate(candidateSong);
     }
     final previousSong = _currentSong;
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (!adapter.capabilities.supportsNativeCrossfade ||
+          previousSong == null ||
+          !adapter.hasActiveTrack ||
+          candidateSong.path == previousSong.path) {
+        return;
+      }
+      _crossfading = true;
+      _crossfadeNextSong = candidateSong;
+      _crossfadeAttemptedSongId = previousSong.id;
+      _syncOffloadPolicyToAdapter();
+      try {
+        await adapter.startCrossfade(
+          _buildTrackSpec(candidateSong),
+          _crossfadeDuration,
+        );
+      } catch (error) {
+        _crossfading = false;
+        _crossfadeNextSong = null;
+        _syncOffloadPolicyToAdapter();
+        onPlaybackError?.call(candidateSong, error);
+      }
+      return;
+    }
     final previousHandle = _handle;
     if (previousSong == null ||
         previousHandle == null ||
@@ -1256,6 +1644,21 @@ class PlayerManager {
   }
 
   Future<void> _cancelCrossfade() async {
+    final adapter = _adapter;
+    if (adapter != null) {
+      final wasCrossfading = _crossfading || adapter.isCrossfading;
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = null;
+      _crossfadeAttemptedSongId = null;
+      _crossfadeNextSong = null;
+      _crossfading = false;
+      if (wasCrossfading) {
+        await adapter.cancelCrossfade();
+        _refreshLeastPlayedNextCandidate();
+        _syncOffloadPolicyToAdapter();
+      }
+      return;
+    }
     final wasCrossfading = _crossfading;
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
@@ -1442,6 +1845,15 @@ class PlayerManager {
       _spatialVoiceTransitionPending = false;
       await _requestSpatialModeTransition();
     }
+    final adapter = _adapter;
+    if (adapter != null) {
+      await adapter.applySpatialConfig(
+        _buildSpatialConfigForSong(_currentSong, forCurrentSong: true),
+        isPlaying: _playing,
+      );
+      _syncOffloadPolicyToAdapter();
+      return;
+    }
     final handle = _handle;
     final source = _audioSource;
     if (handle != null && source != null) {
@@ -1559,6 +1971,16 @@ class PlayerManager {
     final changed = _repeatMode != mode;
     _repeatMode = mode;
     _repeatOnceReplayPending = false;
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (_initialized && adapter.hasActiveTrack) {
+        unawaited(adapter.setLooping(_shouldLoopCurrentVoice));
+      }
+      _syncNextTrackToAdapter(force: true);
+      if (changed) onRepeatModeChanged?.call(mode);
+      onStateChanged?.call();
+      return;
+    }
     final handle = _handle;
     if (_initialized &&
         handle != null &&
@@ -1613,6 +2035,7 @@ class PlayerManager {
         liveSpaceSpeed > liveSpaceMaxSpeed) {
       throw ArgumentError.value(liveSpaceSpeed, 'liveSpaceSpeed');
     }
+    final previousPreset = _liveSpacePreset;
     final previousSpeed = playbackSpeed;
     _orbitRadius = radius;
     _outputProfile = outputProfile;
@@ -1629,6 +2052,27 @@ class PlayerManager {
     _rotationSeconds = rotationSeconds;
     _panWidth = panWidth;
     _carSeatPosition = carSeatPosition;
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (_playing && previousSpeed != playbackSpeed) {
+        onPositionDiscontinuity?.call();
+      }
+      if (!_deferSpatialVoiceTransition) {
+        final smoothUnderwater =
+            _liveSpacePreset == LiveSpaceRoomPreset.underwater ||
+                previousPreset == LiveSpaceRoomPreset.underwater;
+        await adapter.applySpatialConfig(
+          _buildSpatialConfigForSong(
+            _currentSong,
+            forCurrentSong: true,
+            smoothBiquadTransition: smoothUnderwater,
+          ),
+          isPlaying: _playing,
+        );
+        _syncOffloadPolicyToAdapter();
+      }
+      return;
+    }
     if (_initialized) {
       _spatialAudioEngine.setWarmth(warmthDb);
       _spatialAudioEngine.setProfile(
@@ -1704,10 +2148,11 @@ class PlayerManager {
     }
     _crossfadeDuration = duration;
     _syncPositionTimer();
+    _syncOffloadPolicyToAdapter();
   }
 
   void _syncSpatialEngineState() {
-    if (!_initialized) return;
+    if (_adapter != null || !_initialized) return;
     _spatialAudioEngine.setEnabled(_eightDEnabled);
     _spatialAudioEngine.setLiveSpaceEnabled(_liveSpaceEnabled);
     if (!_playing) _spatialAudioEngine.pauseRotation();
@@ -1809,11 +2254,14 @@ class PlayerManager {
     onSongChanged?.call(_currentSong);
     _publishPosition(force: true);
     _songController.add(_currentSong);
+    _syncNextTrackToAdapter(force: true);
+    _syncOffloadPolicyToAdapter();
     onStateChanged?.call();
   }
 
   void setSleepAtTrackEnd(bool enabled) {
     _sleepAtTrackEnd = enabled;
+    _syncNextTrackToAdapter(force: true);
     if (!enabled && !_playing) {
       _scheduleAudioDeinit();
     }
@@ -1967,6 +2415,7 @@ class PlayerManager {
     _queue = queue;
     _queueIndex = index;
     onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _syncNextTrackToAdapter(force: true);
   }
 
   void _trimLeastPlayedHistory() {
@@ -2106,6 +2555,7 @@ class PlayerManager {
         _leastPlayedNextCandidateId = next.id;
       }
       onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+      _syncNextTrackToAdapter(force: true);
     } else if (_queueIndex == _queue.length - 1) {
       final history = _queue.take(_queueIndex).toList();
       final updated = _leastPlayedQueue(
@@ -2326,6 +2776,49 @@ class PlayerManager {
           _publishPosition(force: true);
         }
         skipSongAnnouncement = false;
+
+        final adapter = _adapter;
+        if (adapter != null) {
+          if (!startPaused) await _setAudioSessionActive(true);
+          await initialize();
+          try {
+            await adapter.playTrack(
+              _buildTrackSpec(candidate, forCurrentSong: true),
+              initialPosition: _position,
+              paused: startPaused,
+              looping: _shouldLoopCurrentVoice,
+              volume: _volume,
+            );
+          } on AudioTrackLoadException catch (error) {
+            final next = await _handleUnavailableSong(candidate, error);
+            if (next == null) return;
+            candidate = next;
+            candidateCountPlay = true;
+            candidatePlayCountCounted = false;
+            startPosition = Duration.zero;
+            continue candidateLoop;
+          } catch (error) {
+            await _stopCurrentSource(markPaused: false);
+            _setPlaying(false);
+            onPlaybackError?.call(candidate, error);
+            await _setAudioSessionActive(false);
+            rethrow;
+          }
+          if (!startPaused) {
+            _setPlaying(true);
+            _startListenClock();
+            _startPlayCountClock();
+            if (_eightDEnabled &&
+                !adapter.capabilities.handlesSpatialRotationNatively) {
+              _startSpatialRotation();
+            }
+          }
+          _publishPosition(force: true);
+          _syncNextTrackToAdapter(force: true);
+          _syncOffloadPolicyToAdapter();
+          onStateChanged?.call();
+          return;
+        }
 
         late final AudioSource source;
         while (true) {
@@ -2550,6 +3043,50 @@ class PlayerManager {
   Future<void> _play() async {
     if (_taskRemoved) return;
     _cancelAudioDeinitTimer();
+    final adapter = _adapter;
+    if (adapter != null) {
+      await _waitForAudioDeinit();
+      if (_initialized && adapter.hasActiveTrack) {
+        await _setAudioSessionActive(true);
+        await adapter.resume(looping: _shouldLoopCurrentVoice);
+        _setPlaying(true);
+        _startListenClock();
+        _startPlayCountClock();
+        if (_eightDEnabled &&
+            !adapter.capabilities.handlesSpatialRotationNatively) {
+          _startSpatialRotation();
+        }
+        _syncOffloadPolicyToAdapter();
+        return;
+      }
+      final song = _currentSong;
+      if (song != null) {
+        final resumeWatch = Stopwatch()..start();
+        await _setAudioSessionActive(true);
+        await initialize();
+        final restoredPosition = _position;
+        final restoredFromState = _restoredFromState;
+        final playCountCounted = _playCountCounted;
+        final suppressPlayCount = _resumeWithoutPlayCount || playCountCounted;
+        final initialAccumulatedPlayTime = restoredFromState &&
+                !playCountCounted &&
+                _playCountAccumulated == Duration.zero &&
+                restoredPosition < const Duration(seconds: 3)
+            ? restoredPosition
+            : _playCountAccumulated;
+        _restoredFromState = false;
+        _resumeWithoutPlayCount = false;
+        await _startSong(
+          song,
+          initialPosition: restoredPosition,
+          countPlay: !suppressPlayCount,
+          playCountCounted: playCountCounted,
+          initialAccumulatedPlayTime: initialAccumulatedPlayTime,
+        );
+        _logAudioResumeDuration(resumeWatch);
+      }
+      return;
+    }
     final activeHandle = _handle;
     if (_initialized &&
         _modeTransitionFuture == null &&
@@ -2631,6 +3168,26 @@ class PlayerManager {
   Future<void> pause() => _runPlaybackOperation(_pause);
 
   Future<void> _pause() async {
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (adapter.hasActiveTrack) {
+        await adapter.pause();
+        _position = adapter.currentPosition;
+        _setPlaying(false);
+        _publishPosition(force: true);
+      }
+      await _cancelCrossfade();
+      _flushListenTime();
+      _spatialTimer?.cancel();
+      _syncOffloadPolicyToAdapter();
+      if (adapter.capabilities.requiresIdleDeinit) {
+        if (_uiActive && !_playing) _scheduleAudioDeinit();
+        if (!_uiActive) {
+          await _releaseAudioResources(forceSessionDeactivation: true);
+        }
+      }
+      return;
+    }
     final handle = _handle;
     if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
       _engine.setPause(handle, true);
@@ -2667,6 +3224,19 @@ class PlayerManager {
     await _stopCurrentSource();
     _position = Duration.zero;
     _publishPosition(force: true);
+    final adapter = _adapter;
+    if (adapter != null) {
+      await _setAudioSessionActive(false);
+      _syncOffloadPolicyToAdapter();
+      if (adapter.capabilities.requiresIdleDeinit) {
+        if (_uiActive) {
+          _scheduleAudioDeinit();
+        } else {
+          await _releaseAudioResources();
+        }
+      }
+      return;
+    }
     if (_uiActive) {
       await _setAudioSessionActive(false);
       _scheduleAudioDeinit();
@@ -2686,7 +3256,11 @@ class PlayerManager {
     _flushListenTime();
     try {
       final handle = _handle;
-      if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
+      if (_adapter != null) {
+        if (_adapter.hasActiveTrack) {
+          await _adapter.pause();
+        }
+      } else if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
         _engine.setPause(handle, true);
       }
       _setPlaying(false);
@@ -2715,6 +3289,56 @@ class PlayerManager {
   Future<void> seek(Duration position) async {
     final bounded = _boundedPosition(position);
     _cancelAudioDeinitTimer();
+    final adapter = _adapter;
+    if (adapter != null) {
+      await _cancelCrossfade();
+      await _waitForAudioDeinit();
+      if (!_initialized || !adapter.hasActiveTrack) {
+        final song = _currentSong;
+        if (song == null) return;
+        final restoredFromState = _restoredFromState;
+        final playCountCounted = _playCountCounted;
+        final suppressPlayCount = _resumeWithoutPlayCount || playCountCounted;
+        final initialAccumulatedPlayTime = restoredFromState &&
+                !playCountCounted &&
+                _playCountAccumulated == Duration.zero &&
+                _position < const Duration(seconds: 3)
+            ? _position
+            : _playCountAccumulated;
+        _restoredFromState = false;
+        _resumeWithoutPlayCount = false;
+        await initialize();
+        await _startSong(
+          song,
+          initialPosition: bounded,
+          startPaused: !_playing,
+          countPlay: !suppressPlayCount &&
+              (_duration <= Duration.zero || bounded < _duration),
+          playCountCounted: playCountCounted,
+          initialAccumulatedPlayTime: initialAccumulatedPlayTime,
+        );
+        _listenAccumulator.resetPosition(bounded);
+        onPositionDiscontinuity?.call();
+        return;
+      }
+      _accumulateListenElapsed();
+      _accumulatePlayCountFromClock();
+      _position = bounded;
+      await adapter.seek(bounded);
+      await _syncSegmentSettingsForPosition(
+        bounded,
+        force: !_segmentAutomationPaused,
+      );
+      if (bounded >= _duration && _duration > Duration.zero) {
+        _playCountEligible = false;
+      }
+      _listenAccumulator.resetPosition(bounded);
+      _resetListenClockCheckpoint();
+      _publishPosition(force: true);
+      onPositionDiscontinuity?.call();
+      onStateChanged?.call();
+      return;
+    }
     final fastHandle = _handle;
     if (_initialized &&
         fastHandle != null &&
@@ -2942,6 +3566,7 @@ class PlayerManager {
         ..addAll(_queue.take(_queueIndex < 0 ? 0 : _queueIndex));
     }
     onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _syncNextTrackToAdapter(force: true);
     onStateChanged?.call();
   }
 
@@ -3004,6 +3629,7 @@ class PlayerManager {
       }
     }
     onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _syncNextTrackToAdapter(force: true);
     if (removedAutoCandidate) {
       _refreshLeastPlayedNextCandidate();
     } else {
@@ -3040,6 +3666,7 @@ class PlayerManager {
       _leastPlayedCandidateIndex = _leastPlayedCandidateIndex! + 1;
     }
     onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _syncNextTrackToAdapter(force: true);
     onStateChanged?.call();
   }
 
@@ -3074,10 +3701,18 @@ class PlayerManager {
     );
     if (decision == RepeatDecision.pause) {
       if (_repeatMode == RepeatMode.once) setRepeatMode(RepeatMode.off);
-      final handle = _handle;
-      if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
-        _engine.setLooping(handle, false);
-        _position = _duration;
+      final adapter = _adapter;
+      if (adapter != null) {
+        if (adapter.hasActiveTrack) {
+          unawaited(adapter.setLooping(false));
+          _position = _duration;
+        }
+      } else {
+        final handle = _handle;
+        if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
+          _engine.setLooping(handle, false);
+          _position = _duration;
+        }
       }
       await pause();
       _completing = false;
@@ -3163,6 +3798,46 @@ class PlayerManager {
   }
 
   void _updatePosition() {
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (!_initialized || !adapter.hasActiveTrack) return;
+      if (_crossfading) {
+        if (_playing) {
+          _accumulatePlayCountFromClock();
+          _accumulateListenElapsed();
+        }
+        return;
+      }
+      _position = _boundedPosition(adapter.currentPosition);
+      if (!_segmentAutomationPaused &&
+          (_activeSegmentIndex != null ||
+              (_currentSong?.spatialPreset?.segments.isNotEmpty ?? false))) {
+        unawaited(_syncSegmentSettingsForPosition(_position));
+      }
+      if (_playing) _accumulatePlayCountFromClock();
+      if (adapter.capabilities.supportsNativeCrossfade &&
+          _crossfadeDuration > Duration.zero &&
+          _repeatMode == RepeatMode.off &&
+          !_sleepAtTrackEnd &&
+          _queueIndex + 1 < _queue.length &&
+          _crossfadeAttemptedSongId != _currentSong?.id &&
+          _duration - _position <= _crossfadeDuration * playbackSpeed &&
+          _duration > _position) {
+        unawaited(_startCrossfade(_queue[_queueIndex + 1]));
+      }
+      if (_playing) _accumulateListenElapsed();
+      if (!adapter.capabilities.pushesTrackCompletionEvents &&
+          _duration > Duration.zero &&
+          _position >= _duration &&
+          !_completing) {
+        _recordShortTrackPlayCount();
+        unawaited(_handleTrackCompleted());
+        return;
+      }
+      if (!_uiActive && _playing) _syncPositionTimer();
+      _publishPosition();
+      return;
+    }
     final handle = _handle;
     if (!_initialized || handle == null) {
       return;
@@ -3304,20 +3979,32 @@ class PlayerManager {
   void setUiActive(bool active) {
     if (_uiActive == active) return;
     _uiActive = active;
+    final adapter = _adapter;
+    if (adapter != null) {
+      unawaited(adapter.setUiActive(active));
+      _syncOffloadPolicyToAdapter();
+    }
     if (active) {
       _publishPosition(force: true);
       _syncPositionTimer();
-      if (_playing && _eightDEnabled && !_liveSpaceEnabled) {
+      if (_playing &&
+          _eightDEnabled &&
+          !_liveSpaceEnabled &&
+          !(adapter?.capabilities.handlesSpatialRotationNatively ?? false)) {
         _startSpatialRotation();
       }
     } else if (!_playing) {
       _captureCurrentPosition();
       _flushListenTime();
       _cancelAudioDeinitTimer();
-      if (!_startingSong) unawaited(_releaseAudioResources());
+      final shouldRelease =
+          adapter == null || adapter.capabilities.requiresIdleDeinit;
+      if (shouldRelease && !_startingSong) unawaited(_releaseAudioResources());
     } else {
       _syncPositionTimer();
-      if (_eightDEnabled && !_liveSpaceEnabled) {
+      if (_eightDEnabled &&
+          !_liveSpaceEnabled &&
+          !(adapter?.capabilities.handlesSpatialRotationNatively ?? false)) {
         _startSpatialRotation();
       }
     }
@@ -3348,9 +4035,16 @@ class PlayerManager {
 
   void _flushListenTime({bool clearPendingRemainder = false}) {
     final song = _currentSong;
-    final handle = _handle;
-    if (_playing && handle != null && _engine.getIsValidVoiceHandle(handle)) {
-      _position = _engine.getPosition(handle);
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (_playing && adapter.hasActiveTrack) {
+        _position = _boundedPosition(adapter.currentPosition);
+      }
+    } else {
+      final handle = _handle;
+      if (_playing && handle != null && _engine.getIsValidVoiceHandle(handle)) {
+        _position = _engine.getPosition(handle);
+      }
     }
     _accumulatePlayCountFromClock();
     _accumulateListenElapsed();
@@ -3449,6 +4143,13 @@ class PlayerManager {
   }
 
   void _captureCurrentPosition() {
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (!adapter.hasActiveTrack) return;
+      _position = _boundedPosition(adapter.currentPosition);
+      _publishPosition(force: true);
+      return;
+    }
     final handle = _handle;
     if (handle == null || !_engine.getIsValidVoiceHandle(handle)) return;
     _position = _engine.getPosition(handle);
@@ -3463,6 +4164,11 @@ class PlayerManager {
   Future<void> setVolume(double volume) async {
     await _waitForModeTransition();
     _volume = volume.clamp(0.0, 1.0).toDouble();
+    final adapter = _adapter;
+    if (adapter != null) {
+      await adapter.setVolume(_volume);
+      return;
+    }
     for (final voice in [
       (_handle, _audioSource),
       (_crossfadeHandle, _crossfadeSource),
@@ -3507,6 +4213,28 @@ class PlayerManager {
     _liveSpaceEnabled = liveSpaceEnabled;
     if (_currentSong != null && (_eightDEnabled || _liveSpaceEnabled)) {
       _spatialEffectsUsedForCurrentSong = true;
+    }
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (_playing) {
+        onPositionDiscontinuity?.call();
+      }
+      onStateChanged?.call();
+      if (adapter.capabilities.handlesSpatialRotationNatively ||
+          !eightDEnabled ||
+          !_playing) {
+        _spatialTimer?.cancel();
+      } else if (eightDEnabled && _playing) {
+        _startSpatialRotation();
+      }
+      if (!_deferSpatialVoiceTransition) {
+        await adapter.applySpatialConfig(
+          _buildSpatialConfigForSong(_currentSong, forCurrentSong: true),
+          isPlaying: _playing,
+        );
+        _syncOffloadPolicyToAdapter();
+      }
+      return;
     }
     _syncSpatialEngineState();
     final targetPlan = activeSpatialFilterPlan;
@@ -3737,6 +4465,13 @@ class PlayerManager {
     await _cancelCrossfade();
     _spatialTimer?.cancel();
     _playCountEligible = false;
+    final adapter = _adapter;
+    if (adapter != null) {
+      await adapter.stop();
+      _lastPreloadedNextSong = null;
+      if (markPaused) _setPlaying(false);
+      return;
+    }
     _cancelCurrentSourceEndListener();
     final handle = _handle;
     _handle = null;
@@ -3774,16 +4509,20 @@ class PlayerManager {
       _syncPositionTimer();
     } else {
       _spatialClock.stop();
-      try {
-        _spatialAudioEngine.pauseRotation();
-      } on Object catch (_) {
-        // In headless unit tests where native audio FFI is not loaded
+      if (_adapter == null) {
+        try {
+          _spatialAudioEngine.pauseRotation();
+        } on Object catch (_) {
+          // In headless unit tests where native audio FFI is not loaded
+        }
       }
       _positionTimer?.cancel();
       _positionTimer = null;
       _positionTimerInterval = null;
       _spatialTimer?.cancel();
-      if (_taskRemoved) {
+      final requiresDeinit =
+          _adapter == null || _adapter.capabilities.requiresIdleDeinit;
+      if (_taskRemoved || !requiresDeinit) {
         _cancelAudioDeinitTimer();
       } else if (_uiActive) {
         _scheduleAudioDeinit();
@@ -3900,7 +4639,10 @@ class PlayerManager {
     _spatialTimer = null;
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
-    final hasLoadedAudio = _audioSource != null || _handle != null;
+    final adapter = _adapter;
+    final hasLoadedAudio = adapter != null
+        ? adapter.hasActiveTrack
+        : (_audioSource != null || _handle != null);
     if (_currentSong != null && hasLoadedAudio && !_taskRemoved) {
       _resumeWithoutPlayCount = _playCountCounted || !_playCountEligible;
     }
@@ -3912,11 +4654,15 @@ class PlayerManager {
     } finally {
       if (_initialized) {
         try {
-          _engine.deinit();
+          if (adapter != null) {
+            await adapter.releaseResources();
+          } else {
+            _engine.deinit();
+          }
         } on Object catch (error) {
           onAudioEngineError?.call(error);
         } finally {
-          _spatialAudioEngine.resetGlobalFilterCache();
+          if (adapter == null) _spatialAudioEngine.resetGlobalFilterCache();
           _initialized = false;
         }
       }
@@ -4020,6 +4766,9 @@ class PlayerManager {
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     await _releaseAudioResources();
+    await _adapterEventSubscription?.cancel();
+    _adapterEventSubscription = null;
+    await _adapter?.dispose();
     await _positionController.close();
     await _playingController.close();
     await _songController.close();

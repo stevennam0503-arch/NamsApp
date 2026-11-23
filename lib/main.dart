@@ -1,18 +1,40 @@
+import 'dart:developer' as developer;
+
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 
 import 'core/app_theme.dart';
+import 'data/audio_engine_adapter.dart';
 import 'domain/app_settings.dart';
 import 'l10n/app_localizations.dart';
 import 'presentation/home_screen.dart';
 import 'presentation/music_controller.dart';
 import 'presentation/ocean_waves.dart';
 
+const String _configuredAudioEngine = String.fromEnvironment(
+  'AUDIO_ENGINE',
+  defaultValue: 'soloud',
+);
+
+AudioEngineAdapter? _createConfiguredAudioEngine() {
+  final backend = audioBackendKindFromName(_configuredAudioEngine);
+  if (backend == AudioBackendKind.media3) {
+    developer.log(
+      'AUDIO_ENGINE=media3 requested (Stage 0 scaffold active; Media3 backend '
+      'connects in Stage 1, using SoLoud fallback for now).',
+      name: 'NamsApp.Media3',
+    );
+  }
+  return null;
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final controller = MusicController();
+  final controller = MusicController(
+    audioEngine: _createConfiguredAudioEngine(),
+  );
   runApp(
     ChangeNotifierProvider.value(
       value: controller,

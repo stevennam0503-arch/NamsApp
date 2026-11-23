@@ -8,6 +8,7 @@ import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 
 import '../core/app_constants.dart';
+import '../data/audio_engine_adapter.dart';
 import '../data/audio_focus_coordinator.dart';
 import '../data/media_scanner.dart';
 import '../data/player_manager.dart';
@@ -46,10 +47,13 @@ class LeastPlayedImbalanceEvent {
 }
 
 class MusicController extends ChangeNotifier with WidgetsBindingObserver {
-  MusicController({SongRepository? repository}) {
+  MusicController({
+    SongRepository? repository,
+    AudioEngineAdapter? audioEngine,
+  }) {
     WidgetsBinding.instance.addObserver(this);
     _repository = repository ?? SongRepository(SongDatabase(), MediaScanner());
-    _playerManager = PlayerManager(_repository);
+    _playerManager = PlayerManager(_repository, audioEngine: audioEngine);
     _playerManager.onStateChanged = _queuePlayerStateSave;
     _playerManager.onPlaybackError = (song, error) {
       _error = _localizations.cannotPlay(song.title, error.toString());

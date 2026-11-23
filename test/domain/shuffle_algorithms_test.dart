@@ -44,8 +44,8 @@ void main() {
       expect(weightedLeastPlayedChoice([], Random(42)), isNull);
     });
 
-    test('weighted choice favors songs with fewer plays', () {
-      final songs = [_song(1, 0), _song(2, 100)];
+    test('weighted choice selects equal-view songs with equal probability', () {
+      final songs = [_song(1, 0), _song(2, 0)];
       var leastPlayed = 0;
       var mostPlayed = 0;
 
@@ -58,7 +58,21 @@ void main() {
         }
       }
 
-      expect(leastPlayed, greaterThan(mostPlayed * 10));
+      expect(leastPlayed, inInclusiveRange(35, 65));
+      expect(mostPlayed, inInclusiveRange(35, 65));
+    });
+
+    test('weighted choice favors the song with fewer plays', () {
+      final songs = [_song(1, 0), _song(2, 1)];
+      var leastPlayed = 0;
+
+      for (var seed = 0; seed < 200; seed++) {
+        if (weightedLeastPlayedChoice(songs, Random(seed))?.id == 1) {
+          leastPlayed++;
+        }
+      }
+
+      expect(leastPlayed, inInclusiveRange(150, 185));
     });
 
     test('exception weight is independent of play count', () {
@@ -84,14 +98,14 @@ void main() {
       final current = _song(1, 0).copyWith(moodTags: ['Chill']);
       final songs = [
         current,
-        _song(2, 2).copyWith(moodTags: ['Chill']),
+        _song(2, 2).copyWith(moodTags: ['cHiLl']),
         _song(3, 4).copyWith(moodTags: ['Workout']),
-        _song(4, 1).copyWith(moodTags: ['Chill', 'Workout']),
+        _song(4, 1).copyWith(moodTags: ['chill', 'Workout']),
       ];
 
       final queue = songsForMoodShuffle(
         songs,
-        {'Chill'},
+        {'CHILL'},
         Random(42),
         currentSong: current,
       );

@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import '../core/app_constants.dart';
 import '../domain/app_settings.dart';
+import '../domain/least_played_rules.dart';
 import '../domain/song.dart';
+import '../domain/song_spatial_preset.dart';
 import '../domain/tag_item.dart';
 import '../domain/player_state.dart';
 import '../domain/repeat_mode.dart';
@@ -36,6 +38,15 @@ class SongRepository {
       indexedFiles: await _database.getIndexedFileMetadata(),
       cachedSongs: cachedSongs,
     );
+    if (cachedSongs.isNotEmpty && scanned.songs.isEmpty) {
+      return ScanResult(
+        songs: cachedSongs,
+        errors: [
+          ...scanned.errors,
+          'Scan returned no audio files; kept existing library and play counts intact.',
+        ],
+      );
+    }
     await _database.synchronize(scanned.songs);
     await _database.synchronizeFileMetadata(scanned.songs);
     return ScanResult(
@@ -44,6 +55,12 @@ class SongRepository {
 
   Future<void> setLeastPlayedException(Song song, bool enabled) =>
       _database.setLeastPlayedException(song.id, enabled);
+
+  Future<void> setSongSpatialPreset(int songId, SongSpatialPreset? preset) =>
+      _database.setSongSpatialPreset(songId, preset);
+
+  Future<void> setLeastPlayedExceptions(Set<int> ids, bool enabled) =>
+      _database.setLeastPlayedExceptions(ids, enabled);
 
   Future<void> setMoods(Song song, List<String> moods) =>
       _database.setMoods(song.id, moods);
@@ -65,8 +82,22 @@ class SongRepository {
   Future<void> removeTagsFromSongs(Set<int> songIds, Set<int> tagIds) =>
       _database.removeTagsFromSongs(songIds, tagIds);
 
-  Future<void> incrementPlayCount(Song song) =>
+  Future<int?> incrementPlayCount(Song song) =>
       _database.incrementPlayCount(song.id);
+
+  Future<void> setPlayCounts(
+    Map<int, int> playCounts, {
+    bool preserveTagEffectiveCounts = false,
+  }) =>
+      _database.setPlayCounts(
+        playCounts,
+        preserveTagEffectiveCounts: preserveTagEffectiveCounts,
+      );
+
+  Future<void> setSongTagOffsets(
+    Map<int, Map<String, int>> offsetsBySong,
+  ) =>
+      _database.setSongTagOffsets(offsetsBySong);
 
   Future<void> deleteSong(Song song) => _database.deleteSongByPath(song.path);
 
@@ -156,18 +187,29 @@ class SongRepository {
       (value) => value.name == liveSpacePresetName,
       orElse: () => LiveSpaceRoomPreset.liveHall,
     );
+    final liveSpaceToneName =
+        values['live_space_tone'] ?? LiveSpaceTonePreset.balanced.name;
+    final liveSpaceTone = LiveSpaceTonePreset.values.firstWhere(
+      (value) => value.name == liveSpaceToneName,
+      orElse: () => LiveSpaceTonePreset.balanced,
+    );
     final depthValue = double.tryParse(
             values['spatial_depth'] ?? values['orbit_radius'] ?? '') ??
         1.0;
     final liveSpaceSpeed =
         ((double.tryParse(values['live_space_speed'] ?? '') ?? 1.0)
-                        .clamp(0.75, 1.25) *
+                        .clamp(liveSpaceMinSpeed, liveSpaceMaxSpeed) *
                     100)
                 .roundToDouble() /
             100;
+    final storedMaxGap =
+        int.tryParse(values['least_played_max_gap'] ?? '') ?? leastPlayedMaxGap;
+    final clampedMaxGap =
+        storedMaxGap.clamp(minLeastPlayedMaxGap, maxLeastPlayedMaxGap).toInt();
     return AppSettings(
       minimumDurationSeconds:
           int.tryParse(values['minimum_duration_seconds'] ?? '') ?? 30,
+      leastPlayedMaxGap: clampedMaxGap,
       scanDirectories: decodePaths('scan_directories'),
       excludedDirectories: decodePaths('excluded_directories'),
       languageCode: values['language'] ?? 'system',
@@ -186,10 +228,14 @@ class SongRepository {
       outputProfile: profile,
       spatialPattern: pattern,
       panWidth: double.tryParse(values['pan_width'] ?? '') ?? 0.85,
-      liveSpaceWidth: double.tryParse(values['live_space_width'] ?? '') ?? 0.75,
-      liveSpaceDepth: double.tryParse(values['live_space_depth'] ?? '') ?? 0.55,
+      liveSpaceWidth: double.tryParse(values['live_space_width'] ?? '') ??
+          defaultLiveSpaceWidth,
+      liveSpaceDepth: double.tryParse(values['live_space_depth'] ?? '') ??
+          defaultLiveSpaceDepth,
       liveSpacePreset: liveSpacePreset,
+      liveSpaceTone: liveSpaceTone,
       liveSpaceSpeed: liveSpaceSpeed,
+      liveSpacePreservePitch: values['live_space_preserve_pitch'] == 'true',
       warmth:
           double.tryParse(values['warmth'] ?? values['warmth_db'] ?? '') ?? 0,
       carSeatPosition: seat,
@@ -201,6 +247,7 @@ class SongRepository {
   Future<void> saveSettings(AppSettings settings) => _database.saveSettings({
         'spatial_rotation_default_v7_migrated': 'true',
         'minimum_duration_seconds': settings.minimumDurationSeconds.toString(),
+        'least_played_max_gap': settings.leastPlayedMaxGap.toString(),
         'scan_directories': jsonEncode(settings.scanDirectories),
         'excluded_directories': jsonEncode(settings.excludedDirectories),
         'language': settings.languageCode,
@@ -220,7 +267,9 @@ class SongRepository {
         'live_space_width': settings.liveSpaceWidth.toString(),
         'live_space_depth': settings.liveSpaceDepth.toString(),
         'live_space_speed': settings.liveSpaceSpeed.toStringAsFixed(2),
+        'live_space_preserve_pitch': settings.liveSpacePreservePitch.toString(),
         'live_space_preset': settings.liveSpacePreset.name,
+        'live_space_tone': settings.liveSpaceTone.name,
         'warmth': settings.warmth.toString(),
         'warmth_db': settings.warmth.toString(),
         'car_seat_position': settings.carSeatPosition.name,

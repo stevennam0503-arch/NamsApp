@@ -15,9 +15,59 @@ enum LiveSpaceRoomPreset {
   underwater,
 }
 
+enum LiveSpaceTonePreset { balanced, acoustic, bassBoost }
+
+const double liveSpaceMinSpeed = 0.5;
+const double liveSpaceMaxSpeed = 1.25;
+const double defaultLiveSpaceWidth = 0.51;
+const double defaultLiveSpaceDepth = 0.53;
+
+class LiveSpaceRoomDefaults {
+  const LiveSpaceRoomDefaults({
+    required this.tone,
+    required this.width,
+    required this.depth,
+    required this.speed,
+    required this.preservePitch,
+  });
+
+  final LiveSpaceTonePreset tone;
+  final double width;
+  final double depth;
+  final double speed;
+  final bool preservePitch;
+}
+
+LiveSpaceRoomDefaults? liveSpaceDefaultsFor(LiveSpaceRoomPreset preset) =>
+    switch (preset) {
+      LiveSpaceRoomPreset.liveHall => const LiveSpaceRoomDefaults(
+          tone: LiveSpaceTonePreset.balanced,
+          width: defaultLiveSpaceWidth,
+          depth: defaultLiveSpaceDepth,
+          speed: 1.0,
+          preservePitch: false,
+        ),
+      LiveSpaceRoomPreset.slowedReverb => const LiveSpaceRoomDefaults(
+          tone: LiveSpaceTonePreset.balanced,
+          width: 0.0,
+          depth: 0.0,
+          speed: 0.90,
+          preservePitch: false,
+        ),
+      _ => null,
+    };
+
+double pitchCompensationFor(double speed) {
+  if (!speed.isFinite || speed <= 0) {
+    throw ArgumentError.value(speed, 'speed');
+  }
+  return 1 / speed;
+}
+
 double? liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset preset) =>
     switch (preset) {
-      LiveSpaceRoomPreset.slowedReverb => 0.85,
+      LiveSpaceRoomPreset.liveHall => 1.0,
+      LiveSpaceRoomPreset.slowedReverb => 0.90,
       LiveSpaceRoomPreset.nightcore => 1.20,
       _ => null,
     };
@@ -36,9 +86,8 @@ double liveSpaceSpeedAfterPresetChange({
   return currentSpeed;
 }
 
-// Keep the dry filter chain attached so spatial-mode toggles only change
-// parameters. Set false to reduce idle DSP work at the cost of voice swaps.
-const spatialDebugAttachFiltersWhenOff = true;
+const spatialDebugAttachFiltersWhenOff = false;
+const lazyBaselineFilters = true;
 const liveSpaceDebugEq = false;
 const liveSpaceDebugEcho = false;
 const liveSpaceDebugReverb = true;
@@ -61,48 +110,49 @@ class SpatialFilterPlan {
     required this.equalizer,
     required this.echo,
     required this.freeverb,
+    required this.pitchShift,
   });
 
   final bool biquad;
   final bool equalizer;
   final bool echo;
   final bool freeverb;
+  final bool pitchShift;
 
   bool matches(SpatialFilterPlan other) =>
       biquad == other.biquad &&
       equalizer == other.equalizer &&
       echo == other.echo &&
-      freeverb == other.freeverb;
+      freeverb == other.freeverb &&
+      pitchShift == other.pitchShift;
 }
 
 SpatialFilterPlan spatialFilterPlan({
   required bool eightDEnabled,
   required bool liveSpaceEnabled,
+  LiveSpaceTonePreset liveSpaceTone = LiveSpaceTonePreset.balanced,
+  LiveSpaceRoomPreset liveSpaceRoom = LiveSpaceRoomPreset.liveHall,
   bool debugEq = liveSpaceDebugEq,
   bool debugEcho = liveSpaceDebugEcho,
   bool echoEnabled = liveSpaceEchoEnabled,
+  double liveSpaceSpeed = 1.0,
+  bool liveSpacePreservePitch = false,
+  double pitchSemitones = 0.0,
+  bool forceAttachPitchShift = false,
+  bool lazyBaselineFiltersEnabled = lazyBaselineFilters,
+  bool spatialEffectsUsedForCurrentSong = false,
 }) {
-  if (!eightDEnabled && !liveSpaceEnabled) {
-    return const SpatialFilterPlan(
-      biquad: spatialDebugAttachFiltersWhenOff,
-      equalizer: false,
-      echo: false,
-      freeverb: spatialDebugAttachFiltersWhenOff,
-    );
-  }
-  if (liveSpaceEnabled && !eightDEnabled) {
-    return SpatialFilterPlan(
-      biquad: true,
-      equalizer: debugEq,
-      echo: debugEcho && echoEnabled,
-      freeverb: true,
-    );
-  }
-  return const SpatialFilterPlan(
-    biquad: true,
+  final spatialActive = eightDEnabled || liveSpaceEnabled;
+  return SpatialFilterPlan(
+    biquad: spatialActive,
     equalizer: false,
     echo: false,
-    freeverb: true,
+    freeverb: spatialActive,
+    pitchShift: forceAttachPitchShift ||
+        pitchSemitones.abs() >= 0.01 ||
+        (liveSpaceEnabled &&
+            liveSpacePreservePitch &&
+            (liveSpaceSpeed - 1.0).abs() >= 0.01),
   );
 }
 
@@ -110,7 +160,15 @@ bool spatialFilterPlanRequiresVoiceReplacement(
   SpatialFilterPlan? currentPlan,
   SpatialFilterPlan targetPlan,
 ) =>
-    currentPlan == null || !currentPlan.matches(targetPlan);
+    targetPlan.pitchShift && (currentPlan == null || !currentPlan.pitchShift);
+
+double equalizerWetForSpatialMode({
+  required bool liveSpaceEnabled,
+  required LiveSpaceRoomPreset room,
+  required LiveSpaceTonePreset tone,
+  bool debugEq = liveSpaceDebugEq,
+}) =>
+    0.0;
 
 class LiveSpaceAcoustics {
   const LiveSpaceAcoustics({
@@ -126,6 +184,7 @@ class LiveSpaceAcoustics {
     required this.echoDecay,
     required this.echoFilter,
     required this.eqBands,
+    required this.eqPeakGain,
     required this.gainCompensationDb,
     required this.stageDistance,
   });
@@ -142,6 +201,7 @@ class LiveSpaceAcoustics {
   final double echoDecay;
   final double echoFilter;
   final List<double> eqBands;
+  final double eqPeakGain;
   final double gainCompensationDb;
   final double stageDistance;
 
@@ -150,28 +210,61 @@ class LiveSpaceAcoustics {
     LiveSpaceRoomPreset room = LiveSpaceRoomPreset.liveHall,
     double width = 0.75,
     double depth = 0.55,
+    LiveSpaceTonePreset tone = LiveSpaceTonePreset.balanced,
     bool debugExtreme = liveSpaceDebugExtreme,
+    bool debugEq = liveSpaceDebugEq,
   }) {
     final normalizedWidth = width.clamp(0.0, 1.0);
     final normalizedDepth = depth.clamp(0.0, 1.0);
     final isTws = profile == OutputProfile.tws;
     final isCar = profile == OutputProfile.car;
+    final debugEqBands = isCar
+        ? const [0.90, 0.94, 0.98, 1.0, 1.02, 1.05, 1.10, 1.15]
+        : const [0.85, 0.90, 0.95, 1.0, 1.02, 1.05, 1.12, 1.18];
+    final eqBands = debugEq && tone == LiveSpaceTonePreset.balanced
+        ? debugEqBands
+        : switch (tone) {
+            LiveSpaceTonePreset.balanced => const [
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ],
+            LiveSpaceTonePreset.acoustic => const [
+                0.92,
+                1.08,
+                0.90,
+                1.02,
+                1.16,
+                1.28,
+                1.32,
+                1.22
+              ],
+            LiveSpaceTonePreset.bassBoost => isCar
+                ? const [1.28, 1.24, 1.04, 0.94, 0.98, 1.06, 1.10, 1.04]
+                : const [1.38, 1.32, 1.06, 0.92, 0.98, 1.08, 1.12, 1.05],
+          };
     if (room == LiveSpaceRoomPreset.underwater) {
       final reverbWet = 0.08 + normalizedDepth * 0.12;
-      final freeverbPeakGain = 2.0 * (1.0 - reverbWet) + 3.0 * reverbWet;
+      final freeverbPeakGain = 1.15 + 0.75 * reverbWet;
       return LiveSpaceAcoustics(
         reverbWet: reverbWet,
-        roomSize: 0.35 + normalizedDepth * 0.15,
+        roomSize: 0.42 + normalizedDepth * 0.15,
         damp: 0.9 - normalizedDepth * 0.1,
-        width: (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0),
+        width: (0.55 + normalizedWidth * 0.45).clamp(0.55, 1.0),
         biquadFrequencyHz: 900.0 * pow(350.0 / 900.0, normalizedDepth),
         biquadWet: 0.95 + normalizedDepth * 0.05,
-        biquadResonance: 1.6,
+        biquadResonance: 1.1,
         echoDelaySeconds: 0.0,
         echoWet: 0.0,
         echoDecay: 0.0,
         echoFilter: 0.0,
-        eqBands: const [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        eqBands: eqBands,
+        eqPeakGain: eqBands.reduce(max),
         gainCompensationDb:
             (-20.0 * log(freeverbPeakGain) / ln10) + underwaterGainOffsetDb,
         stageDistance: (0.72 + normalizedDepth * 0.30).clamp(0.5, 1.2),
@@ -179,6 +272,7 @@ class LiveSpaceAcoustics {
     }
 
     if (debugExtreme) {
+      const eqBands = [0.85, 0.90, 0.95, 1.0, 1.02, 1.05, 1.12, 1.18];
       return LiveSpaceAcoustics(
         reverbWet: 0.7,
         roomSize: 0.95,
@@ -186,12 +280,13 @@ class LiveSpaceAcoustics {
         width: 1.0,
         biquadFrequencyHz: 3000.0,
         biquadWet: 0.8,
-        biquadResonance: 0.70,
+        biquadResonance: 0.65,
         echoDelaySeconds: 0.026,
         echoWet: 0.08,
         echoDecay: 0.20,
         echoFilter: 0.35,
-        eqBands: const [0.85, 0.90, 0.95, 1.0, 1.02, 1.05, 1.12, 1.18],
+        eqBands: eqBands,
+        eqPeakGain: eqBands.reduce(max),
         gainCompensationDb: -3.0,
         stageDistance: (0.72 +
                 normalizedDepth * 0.30 +
@@ -208,12 +303,12 @@ class LiveSpaceAcoustics {
     }
 
     final roomSizeBase = switch (room) {
-      LiveSpaceRoomPreset.smallClub => 0.58,
-      LiveSpaceRoomPreset.liveHall => 0.76,
-      LiveSpaceRoomPreset.openStage => 0.88,
-      LiveSpaceRoomPreset.slowedReverb => 0.92,
-      LiveSpaceRoomPreset.nightcore => 0.40,
-      LiveSpaceRoomPreset.underwater => 0.35,
+      LiveSpaceRoomPreset.smallClub => 0.65,
+      LiveSpaceRoomPreset.liveHall => 0.84,
+      LiveSpaceRoomPreset.openStage => 0.94,
+      LiveSpaceRoomPreset.slowedReverb => 0.96,
+      LiveSpaceRoomPreset.nightcore => 0.52,
+      LiveSpaceRoomPreset.underwater => 0.42,
     };
     final roomWetScale = switch (room) {
       LiveSpaceRoomPreset.smallClub => 0.85,
@@ -224,20 +319,20 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.underwater => 1.0,
     };
     final profileWet = isTws
-        ? 0.28
+        ? 0.35
         : isCar
-            ? 0.24
-            : 0.34;
+            ? 0.30
+            : 0.42;
     final maxReverbWet = isTws
-        ? 0.38
+        ? 0.48
         : isCar
-            ? 0.32
-            : 0.45;
-    final reverbWet =
-        (profileWet * roomWetScale * (0.72 + normalizedDepth * 0.45))
+            ? 0.42
+            : 0.55;
+    var reverbWet =
+        (profileWet * roomWetScale * (0.78 + normalizedDepth * 0.45))
             .clamp(0.0, maxReverbWet);
     final roomSize = (roomSizeBase + normalizedDepth * 0.12).clamp(0.0, 1.0);
-    final damp = switch (room) {
+    final balancedDamp = switch (room) {
       LiveSpaceRoomPreset.smallClub => isTws ? 0.38 : 0.32,
       LiveSpaceRoomPreset.liveHall => isTws ? 0.28 : 0.22,
       LiveSpaceRoomPreset.openStage => isTws ? 0.20 : 0.16,
@@ -245,30 +340,56 @@ class LiveSpaceAcoustics {
       LiveSpaceRoomPreset.nightcore => isTws ? 0.14 : 0.10,
       LiveSpaceRoomPreset.underwater => 0.9,
     };
-    final stereoWidth = (0.60 + normalizedWidth * 0.40).clamp(0.60, 1.0);
-    final biquadFrequencyHz = switch (room) {
+    var damp = balancedDamp;
+    final stereoWidth = (0.55 + normalizedWidth * 0.45).clamp(0.55, 1.0);
+    var biquadFrequencyHz = switch (room) {
+      LiveSpaceRoomPreset.smallClub => 13500.0 - normalizedDepth * 2500.0,
+      LiveSpaceRoomPreset.liveHall => 12500.0 - normalizedDepth * 2500.0,
+      LiveSpaceRoomPreset.openStage => 14000.0 - normalizedDepth * 2000.0,
       LiveSpaceRoomPreset.slowedReverb =>
-        (9500.0 - normalizedDepth * 2500.0).clamp(7000.0, 9500.0),
+        (8500.0 - normalizedDepth * 2500.0).clamp(6000.0, 8500.0),
       LiveSpaceRoomPreset.nightcore =>
         (16000.0 - normalizedDepth * 1500.0).clamp(14500.0, 16000.0),
-      _ => 11500.0 - normalizedDepth * 2500.0,
+      LiveSpaceRoomPreset.underwater => 11500.0 - normalizedDepth * 2500.0,
     };
-    final biquadWet = switch (room) {
+    var biquadResonance = 0.707;
+    var biquadWet = switch (room) {
       LiveSpaceRoomPreset.slowedReverb =>
-        (0.30 + normalizedDepth * 0.20).clamp(0.30, 0.50),
+        (0.38 + normalizedDepth * 0.22).clamp(0.38, 0.60),
       LiveSpaceRoomPreset.nightcore =>
-        (0.12 + normalizedDepth * 0.08).clamp(0.12, 0.20),
-      _ => (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40),
+        (0.10 + normalizedDepth * 0.08).clamp(0.10, 0.18),
+      LiveSpaceRoomPreset.smallClub ||
+      LiveSpaceRoomPreset.liveHall ||
+      LiveSpaceRoomPreset.openStage =>
+        (0.20 + normalizedDepth * 0.15).clamp(0.20, 0.35),
+      LiveSpaceRoomPreset.underwater =>
+        (0.22 + normalizedDepth * 0.16).clamp(0.20, 0.40),
     };
     const echoWet = 0.08;
-    final eqBands = isCar
-        ? const [0.90, 0.94, 0.98, 1.0, 1.02, 1.05, 1.10, 1.15]
-        : const [0.85, 0.90, 0.95, 1.0, 1.02, 1.05, 1.12, 1.18];
-    final freeverbPeakGain = 2.0 * (1.0 - reverbWet) + 3.0 * reverbWet;
-    final echoPeakGain =
-        liveSpaceDebugEcho && liveSpaceEchoEnabled ? 1.0 + echoWet * 0.20 : 1.0;
-    final eqPeakGain = liveSpaceDebugEq ? 1.1885 : 1.0;
-    final estimatedPeakGain = freeverbPeakGain * echoPeakGain * eqPeakGain;
+    final echoDelaySeconds = switch (room) {
+      LiveSpaceRoomPreset.smallClub => 0.018,
+      LiveSpaceRoomPreset.liveHall => 0.028,
+      LiveSpaceRoomPreset.openStage => 0.038,
+      LiveSpaceRoomPreset.slowedReverb => 0.045,
+      LiveSpaceRoomPreset.nightcore => 0.015,
+      LiveSpaceRoomPreset.underwater => 0.0,
+    };
+    if (tone == LiveSpaceTonePreset.acoustic) {
+      biquadFrequencyHz = 17500.0;
+      biquadResonance = 0.75;
+      biquadWet = 0.04;
+      reverbWet = (reverbWet * 1.08).clamp(0.0, maxReverbWet);
+      damp = (balancedDamp * 0.45).clamp(0.05, 0.18);
+    } else if (tone == LiveSpaceTonePreset.bassBoost) {
+      biquadFrequencyHz =
+          (4800.0 - normalizedDepth * 1200.0).clamp(3200.0, 4800.0);
+      biquadResonance = 0.80;
+      biquadWet = (0.38 + normalizedDepth * 0.14).clamp(0.35, 0.52);
+      reverbWet = (reverbWet * 0.95).clamp(0.0, maxReverbWet);
+      damp = (balancedDamp + 0.25).clamp(0.40, 0.72);
+    }
+    final freeverbPeakGain = 1.15 + 0.75 * reverbWet;
+    final eqPeakGain = eqBands.reduce(max);
     return LiveSpaceAcoustics(
       reverbWet: reverbWet,
       roomSize: roomSize,
@@ -276,13 +397,14 @@ class LiveSpaceAcoustics {
       width: stereoWidth,
       biquadFrequencyHz: biquadFrequencyHz,
       biquadWet: biquadWet,
-      biquadResonance: 0.70,
-      echoDelaySeconds: 0.026,
+      biquadResonance: biquadResonance,
+      echoDelaySeconds: echoDelaySeconds,
       echoWet: echoWet,
       echoDecay: 0.20,
       echoFilter: 0.35,
       eqBands: eqBands,
-      gainCompensationDb: (-20.0 * log(estimatedPeakGain) / ln10) +
+      eqPeakGain: eqPeakGain,
+      gainCompensationDb: (-20.0 * log(freeverbPeakGain) / ln10) +
           liveSpaceDebugExtraHeadroomDb,
       stageDistance: (0.72 +
               normalizedDepth * 0.30 +
@@ -352,6 +474,7 @@ double spatialVoiceTargetVolume({
   required double liveSpaceWidth,
   required double liveSpaceDepth,
   required LiveSpaceRoomPreset liveSpacePreset,
+  LiveSpaceTonePreset liveSpaceTone = LiveSpaceTonePreset.balanced,
 }) {
   if (!eightDEnabled && !liveSpaceEnabled) {
     return baseVolume.clamp(0.0, 1.0);
@@ -362,6 +485,7 @@ double spatialVoiceTargetVolume({
       room: liveSpacePreset,
       width: liveSpaceWidth,
       depth: liveSpaceDepth,
+      tone: liveSpaceTone,
     );
     final headroomGain =
         pow(10.0, (acoustics.gainCompensationDb / 20.0)).clamp(0.1, 1.0);

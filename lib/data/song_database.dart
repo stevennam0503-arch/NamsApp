@@ -4,8 +4,10 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../core/app_constants.dart';
+import '../domain/least_played_rules.dart';
 import '../domain/player_state.dart';
 import '../domain/song.dart';
+import '../domain/song_spatial_preset.dart';
 import '../domain/shuffle_mode.dart';
 import '../domain/tag_item.dart';
 import '../domain/user_playlist.dart';
@@ -19,7 +21,7 @@ class SongDatabase {
   static const _settingsTable = 'app_settings';
   static const _listenEventsTable = 'listen_events';
   static const _scanFilesTable = 'scan_files';
-  static const _databaseVersion = 8;
+  static const _databaseVersion = 12;
   static const _tagsTable = 'tags';
   static const _songTagsTable = 'song_tags';
   static const _defaultTags = [
@@ -39,9 +41,26 @@ class SongDatabase {
   final DatabaseFactory _factory;
   final String? _databasePath;
   Database? _database;
+  Future<Database>? _openingDatabase;
+  int _openEpoch = 0;
 
   Future<Database> get database async {
     if (_database case final database?) return database;
+    final inFlight = _openingDatabase;
+    if (inFlight != null) return inFlight;
+    final epoch = _openEpoch;
+    final opening = _openDatabase(epoch);
+    _openingDatabase = opening;
+    try {
+      return await opening;
+    } finally {
+      if (identical(_openingDatabase, opening)) {
+        _openingDatabase = null;
+      }
+    }
+  }
+
+  Future<Database> _openDatabase(int epoch) async {
     final path = _databasePath ??
         p.join(await _factory.getDatabasesPath(), _databaseName);
     final database = await _factory.openDatabase(
@@ -61,6 +80,10 @@ class SongDatabase {
           await _upgradeToVersion6(db);
           await _upgradeToVersion7(db);
           await _upgradeToVersion8(db);
+          await _upgradeToVersion9(db);
+          await _upgradeToVersion10(db);
+          await _upgradeToVersion11(db);
+          await _upgradeToVersion12(db);
         },
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 1) {
@@ -74,9 +97,17 @@ class SongDatabase {
           if (oldVersion < 6) await _upgradeToVersion6(db);
           if (oldVersion < 7) await _upgradeToVersion7(db);
           if (oldVersion < 8) await _upgradeToVersion8(db);
+          if (oldVersion < 9) await _upgradeToVersion9(db);
+          if (oldVersion < 10) await _upgradeToVersion10(db);
+          if (oldVersion < 11) await _upgradeToVersion11(db);
+          if (oldVersion < 12) await _upgradeToVersion12(db);
         },
       ),
     );
+    if (epoch != _openEpoch) {
+      await database.close();
+      throw StateError('SongDatabase was closed while opening.');
+    }
     _database = database;
     return database;
   }
@@ -247,6 +278,86 @@ class SongDatabase {
   Future<void> _upgradeToVersion8(DatabaseExecutor db) =>
       db.execute('DROP INDEX IF EXISTS songs_favorite_idx');
 
+  Future<void> _upgradeToVersion9(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info($_songTagsTable)');
+    if (columns.any((column) => column['name'] == 'lp_offset')) return;
+    await db.execute(
+      'ALTER TABLE $_songTagsTable '
+      'ADD COLUMN lp_offset INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+
+  Future<void> _upgradeToVersion10(DatabaseExecutor db) async {
+    final tables = await db.rawQuery(
+      'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
+      ['table', _playerStateTable],
+    );
+    if (tables.isEmpty) await _createPlayerStateTable(db);
+    final columns = await db.rawQuery('PRAGMA table_info($_playerStateTable)');
+    final existingColumns =
+        columns.map((column) => column['name'] as String).toSet();
+    if (!existingColumns.contains('play_count_counted')) {
+      await db.execute(
+        'ALTER TABLE $_playerStateTable ADD COLUMN '
+        'play_count_counted INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!existingColumns.contains('play_count_accumulated_ms')) {
+      await db.execute(
+        'ALTER TABLE $_playerStateTable ADD COLUMN '
+        'play_count_accumulated_ms INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (!existingColumns.contains('pending_listen_ms')) {
+      await db.execute(
+        'ALTER TABLE $_playerStateTable ADD COLUMN '
+        'pending_listen_ms INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+  }
+
+  Future<void> _upgradeToVersion11(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info($_table)');
+    if (columns.isEmpty) return;
+    if (columns.any((column) => column['name'] == 'spatial_preset')) return;
+    await db.execute('ALTER TABLE $_table ADD COLUMN spatial_preset TEXT');
+  }
+
+  Future<void> _upgradeToVersion12(DatabaseExecutor db) async {
+    final tables = await db.rawQuery(
+      'SELECT name FROM sqlite_master WHERE type = ? AND name = ?',
+      ['table', _playerStateTable],
+    );
+    if (tables.isEmpty) await _createPlayerStateTable(db);
+    final columns = await db.rawQuery('PRAGMA table_info($_playerStateTable)');
+    final existingColumns =
+        columns.map((column) => column['name'] as String).toSet();
+    if (!existingColumns.contains('queue_index')) {
+      await db.execute(
+        'ALTER TABLE $_playerStateTable ADD COLUMN '
+        'queue_index INTEGER NOT NULL DEFAULT -1',
+      );
+    }
+    if (!existingColumns.contains('cycle_song_ids')) {
+      await db.execute(
+        "ALTER TABLE $_playerStateTable ADD COLUMN "
+        "cycle_song_ids TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+  }
+
+  Future<void> setSongSpatialPreset(
+      int songId, SongSpatialPreset? preset) async {
+    await (await database).update(
+      _table,
+      {
+        'spatial_preset': preset == null ? null : jsonEncode(preset.toJson()),
+      },
+      where: 'id = ?',
+      whereArgs: [songId],
+    );
+  }
+
   Future<PlayerState?> getPlayerState() async {
     final rows = await (await database).query(
       _playerStateTable,
@@ -260,16 +371,34 @@ class SongDatabase {
     if (mode.isEmpty) {
       throw FormatException('Unsupported stored shuffle mode: $modeName');
     }
-    final selectedMoods =
+    final rawSelectedMoods =
         (jsonDecode(row['selected_moods'] as String) as List<dynamic>)
             .map((mood) => mood as String)
-            .toSet();
+            .toList(growable: false);
     final tagRows = await (await database).query(
       _tagsTable,
       columns: ['name'],
     );
-    final existingTags = tagRows.map((tag) => tag['name'] as String).toSet();
-    selectedMoods.removeWhere((mood) => !existingTags.contains(mood));
+    final canonicalTagsByLower = {
+      for (final tag in tagRows)
+        (tag['name'] as String).toLowerCase(): tag['name'] as String,
+    };
+    final selectedMoods = <String>{};
+    for (final mood in rawSelectedMoods) {
+      final canonical = canonicalTagsByLower[mood.toLowerCase()];
+      if (canonical != null) selectedMoods.add(canonical);
+    }
+    final requiresMoods = switch (mode.first) {
+      ShuffleMode.mood || ShuffleMode.leastPlayedMood => true,
+      ShuffleMode.off ||
+      ShuffleMode.uniform ||
+      ShuffleMode.leastPlayed =>
+        false,
+    };
+    final rawCycleIds = row['cycle_song_ids'] as String? ?? '[]';
+    final cycleSongIds = (jsonDecode(rawCycleIds) as List<dynamic>)
+        .map((id) => id as int)
+        .toList(growable: false);
     return PlayerState(
       currentSongId: row['current_song_id'] as int?,
       positionMs: row['position_ms'] as int,
@@ -277,29 +406,107 @@ class SongDatabase {
           (jsonDecode(row['queue_song_ids'] as String) as List<dynamic>)
               .map((id) => id as int)
               .toList(growable: false),
-      shuffleMode: mode.first == ShuffleMode.mood && selectedMoods.isEmpty
-          ? ShuffleMode.off
-          : mode.first,
+      shuffleMode:
+          requiresMoods && selectedMoods.isEmpty ? ShuffleMode.off : mode.first,
       selectedMoods: selectedMoods,
       isEightDEnabled: row['is_eight_d_enabled'] == 1,
       isLiveSpaceEnabled: row['is_live_space_enabled'] == 1,
+      playCountCounted: row['play_count_counted'] == 1,
+      playCountAccumulatedMs: row['play_count_accumulated_ms'] as int,
+      pendingListenMs: row['pending_listen_ms'] as int,
+      queueIndex: row['queue_index'] as int? ?? -1,
+      cycleSongIds: cycleSongIds,
     );
   }
 
+  List<int>? _cachedQueueSongIds;
+  String? _cachedQueueSongIdsJson;
+  List<int>? _cachedCycleSongIds;
+  String? _cachedCycleSongIdsJson;
+  Set<String>? _cachedSelectedMoods;
+  String? _cachedSelectedMoodsJson;
+
+  static bool _intListEquals(List<int>? a, List<int> b) {
+    if (a == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  static bool _stringSetEquals(Set<String>? a, Set<String> b) =>
+      a != null && a.length == b.length && a.containsAll(b);
+
   Future<void> savePlayerState(PlayerState state) async {
-    await (await database).insert(
-      _playerStateTable,
-      {
-        'id': 1,
-        'current_song_id': state.currentSongId,
-        'position_ms': state.positionMs,
-        'queue_song_ids': jsonEncode(state.queueSongIds),
-        'shuffle_mode': state.shuffleMode.name,
-        'selected_moods': jsonEncode(state.selectedMoods.toList()),
-        'is_eight_d_enabled': state.isEightDEnabled ? 1 : 0,
-        'is_live_space_enabled': state.isLiveSpaceEnabled ? 1 : 0,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+    final queueJson = _intListEquals(_cachedQueueSongIds, state.queueSongIds)
+        ? _cachedQueueSongIdsJson!
+        : () {
+            final encoded = jsonEncode(state.queueSongIds);
+            _cachedQueueSongIds = List<int>.of(state.queueSongIds);
+            _cachedQueueSongIdsJson = encoded;
+            return encoded;
+          }();
+    final cycleJson = _intListEquals(_cachedCycleSongIds, state.cycleSongIds)
+        ? _cachedCycleSongIdsJson!
+        : () {
+            final encoded = jsonEncode(state.cycleSongIds);
+            _cachedCycleSongIds = List<int>.of(state.cycleSongIds);
+            _cachedCycleSongIdsJson = encoded;
+            return encoded;
+          }();
+    final moodsJson =
+        _stringSetEquals(_cachedSelectedMoods, state.selectedMoods)
+            ? _cachedSelectedMoodsJson!
+            : () {
+                final encoded = jsonEncode(state.selectedMoods.toList());
+                _cachedSelectedMoods = Set<String>.of(state.selectedMoods);
+                _cachedSelectedMoodsJson = encoded;
+                return encoded;
+              }();
+    await (await database).rawInsert(
+      '''
+      INSERT INTO $_playerStateTable (
+        id, current_song_id, position_ms, queue_song_ids, shuffle_mode,
+        selected_moods, is_eight_d_enabled, is_live_space_enabled,
+        play_count_counted, play_count_accumulated_ms, pending_listen_ms,
+        queue_index, cycle_song_ids
+      )
+      VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        current_song_id = excluded.current_song_id,
+        position_ms = excluded.position_ms,
+        queue_song_ids = excluded.queue_song_ids,
+        shuffle_mode = excluded.shuffle_mode,
+        selected_moods = excluded.selected_moods,
+        is_eight_d_enabled = excluded.is_eight_d_enabled,
+        is_live_space_enabled = excluded.is_live_space_enabled,
+        play_count_counted = CASE
+          WHEN $_playerStateTable.current_song_id = excluded.current_song_id
+            AND $_playerStateTable.play_count_counted = 1
+            AND excluded.play_count_counted = 0
+            AND excluded.play_count_accumulated_ms >= 2000
+          THEN 1
+          ELSE excluded.play_count_counted
+        END,
+        play_count_accumulated_ms = excluded.play_count_accumulated_ms,
+        pending_listen_ms = excluded.pending_listen_ms,
+        queue_index = excluded.queue_index,
+        cycle_song_ids = excluded.cycle_song_ids
+      ''',
+      [
+        state.currentSongId,
+        state.positionMs,
+        queueJson,
+        state.shuffleMode.name,
+        moodsJson,
+        state.isEightDEnabled ? 1 : 0,
+        state.isLiveSpaceEnabled ? 1 : 0,
+        state.playCountCounted ? 1 : 0,
+        state.playCountAccumulatedMs,
+        state.pendingListenMs,
+        state.queueIndex,
+        cycleJson,
+      ],
     );
   }
 
@@ -320,7 +527,9 @@ class SongDatabase {
     final rows = await (await database).rawQuery('''
       SELECT s.*,
         COALESCE(json_group_array(t.name)
-          FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags
+          FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags,
+        COALESCE(json_group_object(t.name, st.lp_offset)
+          FILTER (WHERE t.id IS NOT NULL), '{}') AS tag_offsets
       FROM $_table s
       LEFT JOIN $_songTagsTable st ON st.song_id = s.id
       LEFT JOIN $_tagsTable t ON t.id = st.tag_id
@@ -341,7 +550,9 @@ class SongDatabase {
       final rows = await db.rawQuery('''
         SELECT s.*,
           COALESCE(json_group_array(t.name)
-            FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags
+            FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags,
+          COALESCE(json_group_object(t.name, st.lp_offset)
+            FILTER (WHERE t.id IS NOT NULL), '{}') AS tag_offsets
         FROM $_table s
         LEFT JOIN $_songTagsTable st ON st.song_id = s.id
         LEFT JOIN $_tagsTable t ON t.id = st.tag_id
@@ -356,20 +567,95 @@ class SongDatabase {
   Future<void> synchronize(List<Song> songs) async {
     final db = await database;
     await db.transaction((transaction) async {
-      final existingPaths = (await transaction.query(_table, columns: ['path']))
-          .map((row) => row['path'] as String)
-          .toSet();
+      final existingRows = await transaction.query(
+        _table,
+        columns: [
+          'id',
+          'path',
+          'title',
+          'artist',
+          'duration',
+          'file_size_bytes',
+          'play_count',
+          'least_played_exception',
+        ],
+      );
+      final existingPaths =
+          existingRows.map((row) => row['path'] as String).toSet();
       final scannedPaths = songs.map((song) => song.path).toSet();
+
+      final staleRows = existingRows
+          .where((row) => !scannedPaths.contains(row['path'] as String))
+          .toList(growable: false);
+      final seenNewPaths = <String>{};
+      final newSongs = songs
+          .where((song) =>
+              !existingPaths.contains(song.path) && seenNewPaths.add(song.path))
+          .toList(growable: false);
+      final matchedMoves = _matchMovedSongs(staleRows, newSongs);
+      final matchedStaleIds = {
+        for (final pair in matchedMoves) pair.$1['id'] as int,
+      };
+      final matchedNewPaths = {
+        for (final pair in matchedMoves) pair.$2.path,
+      };
+
+      final survivingRegularPlayCounts = existingRows
+          .where((row) =>
+              (scannedPaths.contains(row['path']) ||
+                  matchedStaleIds.contains(row['id'] as int)) &&
+              (row['least_played_exception'] as int? ?? 0) != 1)
+          .map((row) => row['play_count'] as int);
+      final survivingCounts = survivingRegularPlayCounts.toList();
+      final referenceCounts = survivingCounts.isNotEmpty
+          ? survivingCounts
+          : songs
+              .where((song) => !song.isLeastPlayedException)
+              .map((song) => song.playCount)
+              .toList();
+      int? referenceMin;
+      for (final count in referenceCounts) {
+        if (referenceMin == null || count < referenceMin) {
+          referenceMin = count;
+        }
+      }
+
       final batch = transaction.batch();
-      for (final stalePath in existingPaths.difference(scannedPaths)) {
-        batch.delete(_table, where: 'path = ?', whereArgs: [stalePath]);
+      for (final row in staleRows) {
+        if (matchedStaleIds.contains(row['id'] as int)) continue;
+        batch.delete(
+          _table,
+          where: 'path = ?',
+          whereArgs: [row['path'] as String],
+        );
+      }
+      for (final (staleRow, movedSong) in matchedMoves) {
+        batch.update(
+          _table,
+          {
+            'path': movedSong.path,
+            'title': movedSong.title,
+            'artist': movedSong.artist,
+            'album': movedSong.album,
+            'duration': movedSong.durationMs,
+            'file_modified_ms': movedSong.fileModifiedMs,
+            'file_size_bytes': movedSong.fileSizeBytes,
+          },
+          where: 'id = ?',
+          whereArgs: [staleRow['id'] as int],
+        );
       }
       for (final song in songs) {
+        if (matchedNewPaths.contains(song.path)) continue;
+        final initialPlayCount = referenceMin == null
+            ? song.playCount
+            : referenceMin +
+                (song.playCount - referenceMin).clamp(0, 1).toInt();
         batch.rawInsert(
           '''
           INSERT INTO $_table
             (title,artist,album,duration,path,play_count,mood_tags,added_date,file_modified_ms,file_size_bytes)
-          VALUES (?,?,?,?,?,0,'',?,?,?)
+          VALUES (?,?,?,?,?,?,'',?,?,?)
           ON CONFLICT(path) DO UPDATE SET
             title=excluded.title,
             artist=excluded.artist,
@@ -384,6 +670,7 @@ class SongDatabase {
             song.album,
             song.durationMs,
             song.path,
+            initialPlayCount,
             song.addedDate,
             song.fileModifiedMs,
             song.fileSizeBytes,
@@ -394,6 +681,81 @@ class SongDatabase {
     });
   }
 
+  List<(Map<String, Object?>, Song)> _matchMovedSongs(
+    List<Map<String, Object?>> staleRows,
+    List<Song> newSongs,
+  ) {
+    if (staleRows.isEmpty || newSongs.isEmpty) return const [];
+    final staleByFingerprint = <String, List<Map<String, Object?>>>{};
+    for (final row in staleRows) {
+      final size = row['file_size_bytes'] as int? ?? 0;
+      final duration = row['duration'] as int? ?? 0;
+      if (size <= 0 || duration <= 0) continue;
+      staleByFingerprint.putIfAbsent('$size:$duration', () => []).add(row);
+    }
+    if (staleByFingerprint.isEmpty) return const [];
+    final newByFingerprint = <String, List<Song>>{};
+    for (final song in newSongs) {
+      if (song.fileSizeBytes <= 0 || song.durationMs <= 0) continue;
+      final key = '${song.fileSizeBytes}:${song.durationMs}';
+      if (!staleByFingerprint.containsKey(key)) continue;
+      newByFingerprint.putIfAbsent(key, () => []).add(song);
+    }
+    final matches = <(Map<String, Object?>, Song)>[];
+    for (final entry in newByFingerprint.entries) {
+      final staleBucket = staleByFingerprint[entry.key]!;
+      final newBucket = entry.value;
+      if (staleBucket.length == 1 && newBucket.length == 1) {
+        matches.add((staleBucket.single, newBucket.single));
+        continue;
+      }
+      final remainingStale = List<Map<String, Object?>>.of(staleBucket);
+      final remainingNew = List<Song>.of(newBucket);
+      void matchUniqueByKey(
+        String Function(Map<String, Object?>) staleKey,
+        String Function(Song) newKey,
+      ) {
+        final staleGroups = <String, List<Map<String, Object?>>>{};
+        for (final row in remainingStale) {
+          staleGroups.putIfAbsent(staleKey(row), () => []).add(row);
+        }
+        final newGroups = <String, List<Song>>{};
+        for (final song in remainingNew) {
+          newGroups.putIfAbsent(newKey(song), () => []).add(song);
+        }
+        for (final groupEntry in newGroups.entries) {
+          final stales = staleGroups[groupEntry.key];
+          if (stales != null &&
+              stales.length == 1 &&
+              groupEntry.value.length == 1) {
+            final staleRow = stales.single;
+            final newSong = groupEntry.value.single;
+            matches.add((staleRow, newSong));
+            remainingStale.remove(staleRow);
+            remainingNew.remove(newSong);
+          }
+        }
+      }
+
+      matchUniqueByKey(
+        (row) => '${(row['title'] as String? ?? '').trim().toLowerCase()}\u0000'
+            '${(row['artist'] as String? ?? '').trim().toLowerCase()}',
+        (song) => '${song.title.trim().toLowerCase()}\u0000'
+            '${song.artist.trim().toLowerCase()}',
+      );
+      if (remainingStale.isNotEmpty && remainingNew.isNotEmpty) {
+        matchUniqueByKey(
+          (row) => p
+              .basenameWithoutExtension(row['path'] as String? ?? '')
+              .trim()
+              .toLowerCase(),
+          (song) => p.basenameWithoutExtension(song.path).trim().toLowerCase(),
+        );
+      }
+    }
+    return matches;
+  }
+
   Future<void> setLeastPlayedException(int id, bool enabled) async {
     await (await database).update(
       _table,
@@ -401,6 +763,26 @@ class SongDatabase {
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  Future<void> setLeastPlayedExceptions(
+    Set<int> ids,
+    bool enabled,
+  ) async {
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.transaction((transaction) async {
+      final batch = transaction.batch();
+      for (final id in ids) {
+        batch.update(
+          _table,
+          {'least_played_exception': enabled ? 1 : 0},
+          where: 'id = ? AND least_played_exception != ?',
+          whereArgs: [id, enabled ? 1 : 0],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   Future<void> setMoods(int id, List<String> moods) async {
@@ -472,10 +854,48 @@ class SongDatabase {
       if (!validIds.containsAll(tagIds)) {
         throw const TagException(TagError.missing);
       }
-      await txn
-          .delete(_songTagsTable, where: 'song_id = ?', whereArgs: [songId]);
-      for (final tagId in tagIds) {
-        await txn.insert(_songTagsTable, {'song_id': songId, 'tag_id': tagId});
+      final songRows = await txn.query(
+        _table,
+        columns: ['play_count', 'least_played_exception'],
+        where: 'id = ?',
+        whereArgs: [songId],
+        limit: 1,
+      );
+      if (songRows.isEmpty) throw StateError('Song $songId no longer exists.');
+      final songPlayCount = songRows.single['play_count'] as int;
+      final isException =
+          (songRows.single['least_played_exception'] as int? ?? 0) != 0;
+      final currentTagIds = (await txn.query(
+        _songTagsTable,
+        columns: ['tag_id'],
+        where: 'song_id = ?',
+        whereArgs: [songId],
+      ))
+          .map((row) => row['tag_id'] as int)
+          .toSet();
+
+      for (final removedTagId in currentTagIds.difference(tagIds)) {
+        await txn.delete(
+          _songTagsTable,
+          where: 'song_id = ? AND tag_id = ?',
+          whereArgs: [songId, removedTagId],
+        );
+      }
+      for (final addedTagId in tagIds.difference(currentTagIds)) {
+        final reference = await _tagReferenceCount(
+          txn,
+          addedTagId,
+          joiningSongs: [(songPlayCount, isException)],
+        );
+        final targetEffective = initialCountForJoin(
+          playCount: songPlayCount,
+          referenceEffectiveCounts: [reference],
+        );
+        await txn.insert(_songTagsTable, {
+          'song_id': songId,
+          'tag_id': addedTagId,
+          'lp_offset': targetEffective - songPlayCount,
+        });
       }
     });
   }
@@ -493,17 +913,151 @@ class SongDatabase {
         );
         if (rows.isEmpty) throw const TagException(TagError.missing);
       }
+      if (songIds.isEmpty || tagIds.isEmpty) return;
+      const chunkSize = 400;
+      final songIdList = songIds.toList(growable: false);
+      final tagIdList = tagIds.toList(growable: false);
+      final existingPairKeys = <String>{};
+      final songsById = <int, Map<String, Object?>>{};
+      for (var songOffset = 0;
+          songOffset < songIdList.length;
+          songOffset += chunkSize) {
+        final songBatch =
+            songIdList.skip(songOffset).take(chunkSize).toList(growable: false);
+        final songPlaceholders = List.filled(songBatch.length, '?').join(',');
+        final songRows = await txn.rawQuery(
+          '''
+          SELECT id, play_count, least_played_exception
+          FROM $_table WHERE id IN ($songPlaceholders)
+          ''',
+          songBatch,
+        );
+        for (final row in songRows) {
+          songsById[row['id'] as int] = row;
+        }
+        for (var tagOffset = 0;
+            tagOffset < tagIdList.length;
+            tagOffset += chunkSize) {
+          final tagBatch =
+              tagIdList.skip(tagOffset).take(chunkSize).toList(growable: false);
+          final tagPlaceholders = List.filled(tagBatch.length, '?').join(',');
+          final existingPairs = await txn.rawQuery(
+            '''
+            SELECT song_id, tag_id FROM $_songTagsTable
+            WHERE song_id IN ($songPlaceholders) AND tag_id IN ($tagPlaceholders)
+            ''',
+            [...songBatch, ...tagBatch],
+          );
+          for (final row in existingPairs) {
+            existingPairKeys.add('${row['song_id']}:${row['tag_id']}');
+          }
+        }
+      }
       final batch = txn.batch();
-      for (final songId in songIds) {
-        for (final tagId in tagIds) {
+      for (final tagId in tagIds) {
+        final joiningSongs = <(int, bool)>[];
+        for (final songId in songIds) {
+          if (existingPairKeys.contains('$songId:$tagId')) continue;
+          final row = songsById[songId];
+          if (row == null) continue;
+          joiningSongs.add((
+            row['play_count'] as int,
+            (row['least_played_exception'] as int? ?? 0) != 0,
+          ));
+        }
+        final reference = await _tagReferenceCount(
+          txn,
+          tagId,
+          joiningSongs: joiningSongs,
+        );
+        for (final songId in songIds) {
+          if (existingPairKeys.contains('$songId:$tagId')) continue;
+          final row = songsById[songId];
+          if (row == null) {
+            batch.insert(
+              _songTagsTable,
+              {'song_id': songId, 'tag_id': tagId, 'lp_offset': 0},
+            );
+            continue;
+          }
+          final songPlayCount = row['play_count'] as int;
+          final targetEffective = initialCountForJoin(
+            playCount: songPlayCount,
+            referenceEffectiveCounts: [reference],
+          );
           batch.insert(
             _songTagsTable,
-            {'song_id': songId, 'tag_id': tagId},
+            {
+              'song_id': songId,
+              'tag_id': tagId,
+              'lp_offset': targetEffective - songPlayCount,
+            },
             conflictAlgorithm: ConflictAlgorithm.ignore,
           );
         }
       }
       await batch.commit(noResult: true);
+    });
+  }
+
+  Future<int> _tagReferenceCount(
+    DatabaseExecutor txn,
+    int tagId, {
+    required List<(int playCount, bool isException)> joiningSongs,
+  }) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT MAX(0, s.play_count + st.lp_offset) AS effective_count
+      FROM $_songTagsTable st
+      JOIN $_table s ON s.id = st.song_id
+      WHERE st.tag_id = ? AND s.least_played_exception = 0
+      ''',
+      [tagId],
+    );
+    if (rows.isNotEmpty) {
+      return rows
+          .map((row) => row['effective_count'] as int)
+          .reduce((minimum, count) => count < minimum ? count : minimum);
+    }
+    final joiningRegularCounts =
+        joiningSongs.where((song) => !song.$2).map((song) => song.$1).toList();
+    if (joiningRegularCounts.isEmpty) return 0;
+    return joiningRegularCounts.reduce(
+      (minimum, count) => count < minimum ? count : minimum,
+    );
+  }
+
+  Future<void> setSongTagOffsets(
+    Map<int, Map<String, int>> offsetsBySong,
+  ) async {
+    if (offsetsBySong.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final tagRows = await txn.query(_tagsTable, columns: ['id', 'name']);
+      final tagIdsByLowerName = {
+        for (final row in tagRows)
+          (row['name'] as String).toLowerCase(): row['id'] as int,
+      };
+      for (final songEntry in offsetsBySong.entries) {
+        for (final offsetEntry in songEntry.value.entries) {
+          final tagId = tagIdsByLowerName[offsetEntry.key.toLowerCase()];
+          if (tagId == null) {
+            throw StateError('Tag "${offsetEntry.key}" no longer exists.');
+          }
+          final updated = await txn.update(
+            _songTagsTable,
+            {'lp_offset': offsetEntry.value},
+            where: 'song_id = ? AND tag_id = ?',
+            whereArgs: [songEntry.key, tagId],
+          );
+          if (updated != 1) {
+            throw StateError(
+              'Song ${songEntry.key} is no longer assigned to '
+              'tag "${offsetEntry.key}".',
+            );
+          }
+        }
+      }
     });
   }
 
@@ -571,11 +1125,72 @@ class SongDatabase {
   String _normalizeLegacyTag(String name) =>
       name.trim().replaceAll(RegExp(r'\s+'), ' ');
 
-  Future<void> incrementPlayCount(int id) async {
-    await (await database).rawUpdate(
-      'UPDATE $_table SET play_count = play_count + 1 WHERE id = ?',
-      [id],
-    );
+  Future<int?> incrementPlayCount(int id) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      await txn.rawUpdate(
+        'UPDATE $_table SET play_count = play_count + 1 WHERE id = ?',
+        [id],
+      );
+      await txn.rawUpdate(
+        'UPDATE $_playerStateTable SET play_count_counted = 1 '
+        'WHERE id = 1 AND current_song_id = ?',
+        [id],
+      );
+      final rows = await txn.query(
+        _table,
+        columns: ['play_count'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      return rows.isEmpty ? null : rows.single['play_count'] as int;
+    });
+  }
+
+  Future<void> setPlayCounts(
+    Map<int, int> playCounts, {
+    bool preserveTagEffectiveCounts = false,
+  }) async {
+    if (playCounts.isEmpty) return;
+    final db = await database;
+    await db.transaction((transaction) async {
+      final previousCounts = <int, int>{};
+      if (preserveTagEffectiveCounts) {
+        final ids = playCounts.keys.toList(growable: false);
+        for (var offset = 0; offset < ids.length; offset += 400) {
+          final chunk = ids.skip(offset).take(400).toList(growable: false);
+          final placeholders = List.filled(chunk.length, '?').join(',');
+          final rows = await transaction.rawQuery(
+            'SELECT id, play_count FROM $_table WHERE id IN ($placeholders)',
+            chunk,
+          );
+          for (final row in rows) {
+            previousCounts[row['id'] as int] = row['play_count'] as int;
+          }
+        }
+      }
+      final batch = transaction.batch();
+      for (final entry in playCounts.entries) {
+        if (preserveTagEffectiveCounts) {
+          final oldCount = previousCounts[entry.key];
+          if (oldCount != null && oldCount != entry.value) {
+            batch.rawUpdate(
+              'UPDATE $_songTagsTable SET lp_offset = lp_offset + ? '
+              'WHERE song_id = ?',
+              [oldCount - entry.value, entry.key],
+            );
+          }
+        }
+        batch.update(
+          _table,
+          {'play_count': entry.value},
+          where: 'id = ?',
+          whereArgs: [entry.key],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   Future<List<UserPlaylist>> getPlaylists() async {
@@ -588,7 +1203,9 @@ class SongDatabase {
         s.*,
         s.id AS song_id,
         COALESCE(json_group_array(t.name)
-          FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags
+          FILTER (WHERE t.id IS NOT NULL), '[]') AS mood_tags,
+        COALESCE(json_group_object(t.name, st.lp_offset)
+          FILTER (WHERE t.id IS NOT NULL), '{}') AS tag_offsets
       FROM $_playlistTable p
       LEFT JOIN $_playlistSongsTable ps ON ps.playlist_id = p.id
       LEFT JOIN $_table s ON s.id = ps.song_id
@@ -716,7 +1333,9 @@ class SongDatabase {
         WITH daily_totals AS (
           SELECT date(listened_at / 1000, 'unixepoch', 'localtime') AS day,
             SUM(listened_seconds) AS listened_seconds,
-            COUNT(*) AS plays
+            COUNT(DISTINCT song_id) AS plays,
+            COUNT(DISTINCT song_id) AS unique_songs,
+            COUNT(*) AS listen_chunks
           FROM $_listenEventsTable
           GROUP BY day
         ),
@@ -742,8 +1361,8 @@ class SongDatabase {
             ON s.day = m.day AND s.listened_seconds = m.listened_seconds
           GROUP BY m.day
         )
-        SELECT d.day, d.listened_seconds, d.plays,
-          COALESCE(m.name, '') AS top_mood
+        SELECT d.day, d.listened_seconds, d.plays, d.unique_songs,
+          d.listen_chunks, COALESCE(m.name, '') AS top_mood
         FROM daily_totals d
         LEFT JOIN top_moods m ON m.day = d.day
         ORDER BY d.day DESC
@@ -777,6 +1396,8 @@ class SongDatabase {
   }
 
   Future<void> close() async {
+    _openEpoch++;
+    _openingDatabase = null;
     final db = _database;
     _database = null;
     if (db != null) await db.close();

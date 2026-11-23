@@ -4,6 +4,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val isOceanEyeDemo = System.getenv("OCEAN_EYE_DEMO") == "true"
+
 val releaseSigningValues = listOf(
     System.getenv("ANDROID_KEYSTORE_PATH"),
     System.getenv("ANDROID_KEYSTORE_PASSWORD"),
@@ -12,7 +14,7 @@ val releaseSigningValues = listOf(
 )
 val configuredSigningValues = releaseSigningValues.count { !it.isNullOrBlank() }
 require(configuredSigningValues == 0 || configuredSigningValues == releaseSigningValues.size) {
-    "Set all signing environment variables or leave them unset for an unsigned release."
+    "Set all signing environment variables or leave them unset for a debug-signed test release."
 }
 
 android {
@@ -27,7 +29,16 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.eight_d_pulse_player"
+        applicationId = if (isOceanEyeDemo) {
+            "com.example.eight_d_pulse_player.eyedemo"
+        } else {
+            "com.example.eight_d_pulse_player"
+        }
+        manifestPlaceholders["appLabel"] = if (isOceanEyeDemo) {
+            "Ocean Eye Demo"
+        } else {
+            "NamsApp"
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -59,6 +70,8 @@ android {
             )
             if (configuredSigningValues == releaseSigningValues.size) {
                 signingConfig = signingConfigs.getByName("release")
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
     }

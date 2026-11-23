@@ -1,0 +1,149 @@
+# ReadmeIndex - NamsApp project map
+
+Auto-generated map: each file with its line count and main classes/functions. Used to pick which files to read.
+
+- `.github/workflows/flutter.yml` (69 lines)
+
+- `.gitignore` (51 lines)
+
+- `analysis_options.yaml` (10 lines)
+
+- `android/.gitignore` (15 lines)
+
+- `android/app/build.gradle.kts` (78 lines)
+
+- `android/app/src/debug/AndroidManifest.xml` (8 lines)
+
+- `android/app/src/main/AndroidManifest.xml` (53 lines)
+
+- `android/app/src/main/kotlin/com/example/eight_d_pulse_player/MainActivity.kt` (329 lines)
+
+- `android/app/src/profile/AndroidManifest.xml` (8 lines)
+
+- `android/build.gradle.kts` (53 lines)
+
+- `android/gradle.properties` (8 lines)
+
+- `android/gradle/wrapper/gradle-wrapper.properties` (6 lines)
+
+- `android/settings.gradle.kts` (27 lines)
+
+- `l10n.yaml` (5 lines)
+
+- `lib/core/app_constants.dart` (9 lines)
+
+- `lib/core/app_theme.dart` (70 lines): class AppTheme, from
+
+- `lib/data/artwork_cache.dart` (206 lines): class ArtworkThumbnailCache, class ArtworkDecodeLimiter, class ArtworkCache, get, put, async, _acquire, try, action, _release, load, mediaItemUri, await, _writeMediaItem, _cleanupTemporaryArtwork, _performTemporaryArtworkCleanup, _load, _createThumbnail
+
+- `lib/data/audio_focus_coordinator.dart` (55 lines): class AudioFocusCoordinator, cancelPendingResume, _handleInterruption, _run, unawaited, dispose
+
+- `lib/data/lyrics_repository.dart` (71 lines): class LyricsRepository, load, _loadInIsolate, try, _loadLyricsFromFile, parseId3SynchronizedLyrics
+
+- `lib/data/media_scanner.dart` (222 lines): class MediaScanner, hasAudioPermission, scan, _scanDirectoryTask, try, _deduplicatePath, _normalizePath
+
+- `lib/data/player_manager.dart` (2554 lines): class PlayerManager, positionPollingIntervalFor, initialize, _waitForAudioDeinit, try, _initializeEngine, _applySpatialEngineSettings, _playSource, _applyVoiceSpeed, _requestSpatialModeTransition, _scheduleSpatialModeTransition, scheduleMicrotask, unawaited, _runSpatialModeTransitions, _switchSpatialVoice, _disposeSourceWhenUnused, _boundedPosition, _crossfadeModeVoices, _listenForCurrentSourceEnd, _debugValidateSpatialVoice, _requestPendingModeTransition, _waitForModeTransition, _startCrossfade, _finishCrossfade, async, _flushListenTime, _cancelCurrentSourceEndListener, _publishPosition, _refreshLeastPlayedNextCandidate, _cancelCrossfade, _recordPlayCount, _writePlayCount, _incrementPlayCount, callback, updateSong, setCatalog, updateSongs, _replaceSongs, setRepeatMode, _cancelOnceRepeat, setSpatialSettings, _applySpatialVoiceImmediately, setCrossfadeDuration, _syncPositionTimer, _syncSpatialEngineState, restorePlayerState, setSleepAtTrackEnd, _scheduleAudioDeinit, setSleepTimerActive, playFrom, _setQueue, setShuffleMode, _replaceQueueKeepingCurrent, _leastPlayedQueue, songsForMoodShuffle, reconcileMoodTags, _moodSongs, playSong, _startSong, _cancelAudioDeinitTimer, _stopCurrentSource, _setPlaying, _setAudioSessionActive, _handleUnavailableSong, play, _play, _logAudioResumeDuration, _startSpatialRotation, pause, _pause, _accumulatePlayCount, _accumulateListenPosition, _releaseAudioResources, pauseAndReleaseAudio, _runPlaybackOperation, _pauseAndReleaseAudio, stop, shutdownForTaskRemoval, _shutdownForTaskRemoval, _captureCurrentPosition, _flushPendingPlaybackWrites, togglePlayback, seek, next, _startNextShuffleCycle, previous, skipToQueueItem, reorderQueue, removeFromQueue, playNext, playQueue, _handleTrackCompleted, _updatePosition, _recordShortTrackPlayCount, _recordListenTime, _recordLoopCompletion, setUiActive, flushListenTime, setVolume, setSpatialMode, _applyCurrentModeToExistingVoice, setEightDEnabled, setLiveSpaceEnabled, spatialCoordinatesFor, identical, _performAudioRelease, dispose
+
+- `lib/data/pulse_audio_handler.dart` (132 lines): class PulseAudioHandler, _publishPlaybackState, _onQueueChanged, _onSongChanged, play, pause, stop, onTaskRemoved, try, seek, skipToNext, skipToPrevious, skipToQueueItem, unawaited, _publishMediaItem, _toMediaItem
+
+- `lib/data/song_database.dart` (785 lines): class SongDatabase, async, _createSongsTable, _createSongIndexes, _createPlayerStateTable, _upgradeToVersion3, _upgradeToVersion4, _upgradeToVersion5, _upgradeToVersion6, _upgradeToVersion7, _upgradeToVersion8, getPlayerState, savePlayerState, await, deleteSongByPath, getSongs, getSongsByIds, synchronize, setLeastPlayedException, setMoods, createTag, setSongTags, getTags, _ensureTagNameAvailable, renameTag, deleteTag, addTagsToSongs, removeTagsFromSongs, _findTagIdByName, _normalizeTag, _normalizeLegacyTag, incrementPlayCount, getPlaylists, createPlaylist, renamePlaylist, deletePlaylist, setPlaylistSongs, getSettings, saveSettings, recordListen, getListenStatistics, getDailyListenStatistics, date, getIndexedFileMetadata, synchronizeFileMetadata, close
+
+- `lib/data/song_repository.dart` (239 lines): class SongRepository, loadSongs, loadSongsByIds, scanAndSynchronize, setLeastPlayedException, setMoods, loadTags, createTag, renameTag, deleteTag, setSongTags, addTagsToSongs, removeTagsFromSongs, incrementPlayCount, deleteSong, hasAudioPermission, loadPlayerState, savePlayerState, loadPlaylists, createPlaylist, renamePlaylist, deletePlaylist, setPlaylistSongs, loadListenStatistics, loadDailyListenStatistics, recordListen, loadSettings, decodePaths, decodeDeviceMap, saveSettings
+
+- `lib/data/spatial_audio_engine.dart` (639 lines): class SpatialAudioEngine, class _VoiceDspState, targetVoiceVolume, spatialVoiceTargetVolume, setWarmth, attach, detach, setEnabled, pauseRotation, resumeRotation, setLiveSpaceEnabled, setLiveSpaceTuning, setProfile, attachSpatialFilters, detachSpatialFilters, update, _effectivePreset, applyEightDVoice, headphonesRearCutoffFor, spatialBiquadWetFor, _setSourceFilters, applyLiveSpaceVoice, _setLiveSpaceFilters, applyVoice, resetVoice, applyVoiceState, dispose, _near
+
+- `lib/domain/app_settings.dart` (120 lines): enum ThemePreference, class AppSettings, copyWith
+
+- `lib/domain/id3_lyrics_parser.dart` (121 lines): parseId3SynchronizedLyrics, _uint24, _synchsafe, _parseSynchronizedFrame, _findTerminator, _decode, _decodeUtf16, _uint32
+
+- `lib/domain/listen_accumulator.dart` (41 lines): class ListenAccumulator, assert, addPosition, addElapsed, flush, resetPosition
+
+- `lib/domain/lyric_line.dart` (48 lines): class LyricLine, activeLyricLineIndex, parseLrc
+
+- `lib/domain/player_state.dart` (25 lines): class PlayerState
+
+- `lib/domain/repeat_mode.dart` (24 lines): enum RepeatMode, enum RepeatDecision, decideAfterCompletion
+
+- `lib/domain/scan_result.dart` (9 lines): class ScanResult
+
+- `lib/domain/scrub_position_hold.dart` (26 lines): class ScrubPositionHold, hold, update, clear
+
+- `lib/domain/shuffle_algorithms.dart` (67 lines): fisherYatesShuffle, weightedLeastPlayedChoice, leastPlayedSelectionProbability, leastPlayedSelectionProbabilityWithTotal, leastPlayedWeight, songsForMoodShuffle
+
+- `lib/domain/shuffle_mode.dart` (2 lines): enum ShuffleMode
+
+- `lib/domain/sleep_timer.dart` (134 lines): class SleepTimer, setAtTrackEnd, _restoreVolume, _notifyActivityChanged, start, _startFade, cancel, onPosition, onPlaybackChanged, dispose, _run, setVolume, pause, unawaited
+
+- `lib/domain/song.dart` (202 lines): class Song, normalizeVietnameseSearch, toDatabaseMap, copyWith
+
+- `lib/domain/spatial_audio.dart` (738 lines): enum SpatialPattern, enum OutputProfile, enum CarSeatPosition, enum LiveSpaceRoomPreset, enum LiveSpaceTonePreset, class SpatialFilterPlan, class LiveSpaceAcoustics, class StereoPan, class SpatialCoordinates, class SpatialAudioPreset, class SpatialPhaseIntegrator, extension _WrapDouble, class SpatialPresetCatalog, class SpatialPresets, liveSpaceDefaultSpeedFor, liveSpaceSpeedAfterPresetChange, matches, spatialFilterPlan, spatialFilterPlanRequiresVoiceReplacement, forProfile, liveSpaceCoordinatesFor, spatialVoiceTargetVolume, pow, spatialCoordinatesFor, shapedLateral, copyWith, start, pause, reset, advanceBySeconds, syncToClock, double, wrapAt, constantPowerPan, spatialDepthToReverb, rearnessToLowPassCutoffHz, elevationToEqGainDb, headphonesRearCutoffFor, spatialBiquadWetFor, fromProfile
+
+- `lib/domain/spatial_presets.dart` (2 lines)
+
+- `lib/domain/tag_item.dart` (20 lines): class TagItem, enum TagError, class TagException
+
+- `lib/domain/user_playlist.dart` (30 lines): class UserPlaylist, songsForPlaylistSelection
+
+- `lib/l10n/app_en.arb` (487 lines)
+
+- `lib/l10n/app_vi.arb` (487 lines)
+
+- `lib/main.dart` (89 lines): class EightDPulseApp, class _EightDPulseAppState, main, runApp, createState, _theme, build, final
+
+- `lib/presentation/bulk_tags_sheet.dart` (189 lines): showBulkTagsSheet, try, selectOrCreateTag, setSheetState
+
+- `lib/presentation/home_screen.dart` (1157 lines): class HomeScreen, class _HomeScreenState, class _SongList, class _AlphabetRail, class _GroupedSongList, class _MiniPlayer, class _EmptyLibrary, createState, initState, unawaited, dispose, build, _openLibraryDestination, setState, _showMoodCheckIn, _allSongsSelected, _toggleSelectAll, _beginSelection, _toggleSelection, _exitSelectionMode, _applyBulkTags, try, _openNowPlaying, async, _showShuffleSheet, _shuffleOption, showAddToPlaylistSheet, _setSystemSound, _editMoods, onToggleSelection, min, _folderName, _select, onLetter, showSongTagsSheet, _duration
+
+- `lib/presentation/lyrics_screen.dart` (119 lines): class LyricsScreen, class _LyricsScreenState, createState, initState, dispose, _updateActiveLine, unawaited, setState, build
+
+- `lib/presentation/music_controller.dart` (850 lines): enum LibraryTab, class MusicController, notifyListeners, setScrubbing, _localizations, lookupAppLocalizations, currentSong, takeNotice, _normalizedSongSearchText, visibleSongs, leastPlayedSelectionProbabilityFor, leastPlayedSelectionProbabilityWithTotal, initializeAudioService, try, initializeApp, initialize, _replaceSongs, _replaceTags, scan, setSearchInput, _invalidateVisibleSongs, updateSettings, createPlaylist, _refreshPlaylists, renamePlaylist, deletePlaylist, savePlaylist, removeSongsFromPlaylist, async, playPlaylist, loadStatistics, setAlbumArtSeedColor, reorderQueue, removeFromQueue, playNext, playQueue, selectTab, play, addSongToPlaylist, next, previous, seek, togglePlayback, toggleEightD, toggleLiveSpace, cycleRepeatMode, setSongAsRingtone, _setSongAsSystemSound, setSongAsAlarm, setShuffle, setSleepAtTrackEnd, setSleepTimer, cancelSleepTimer, _handlePosition, _handlePlaybackChange, _queuePlayerStateSave, unawaited, _persistPlayerState, didChangeAppLifecycleState, toggleLeastPlayedException, _patchSongs, saveMoods, _refreshSongIds, loadTags, createTag, renameTag, _patchMoodName, deleteTag, setSongTags, addTagsToSongs, removeTagsFromSongs, toggleSongTag, _refreshPlayCount, dispose
+
+- `lib/presentation/now_playing_screen.dart` (1950 lines): class NowPlayingScreen, class _NowPlayingScreenState, class _VinylArtwork, class _PlaybackProgress, class _PlaybackProgressState, class _Lyrics, class _LyricsState, class _SpaceAura, class _SpaceOrbitPainter, class _EightDButton, class _SpaceButton, class _EightDTuningSheet, class _EightDTuningSheetState, class _SpaceTuningSheet, class _SpaceTuningSheetState, class _SpaceSlider, createState, initState, _syncRotation, didChangeDependencies, didChangeAppLifecycleState, didPush, didPushNext, didPopNext, didPop, _setRouteTop, _handleControllerChanged, _showEightDTuning, _showSpaceTuning, dispose, build, _playbackControls, _loadPalette, _extractPalette, async, try, setState, _repeatIcon, _toggleRepeat, _setSystemSound, _showSleepTimer, _finishScrubbing, didUpdateWidget, _format, _repeatModeLabel, _outputProfileLabel, _spatialPatternLabel, _liveSpacePresetLabel, _buildStageAura, _buildOrbitAura, paint, shouldRepaint, onTap, _update, _save, _setLiveSpaceTone
+
+- `lib/presentation/ocean_waves.dart` (250 lines): class OceanWaveBackdrop, class _OceanWaveBackdropState, createState, initState, didChangeDependencies, _syncVideo, didUpdateWidget, didChangeAppLifecycleState, didPush, didPushNext, didPopNext, didPop, _setRouteTop, _releaseVideo, unawaited, setState, _initializeVideo, try, dispose, build
+
+- `lib/presentation/playlist_screen.dart` (419 lines): class PlaylistScreen, class _PlaylistDetail, class _PlaylistDetailState, build, _renamePlaylist, _createPlaylist, async, createState, _toggleSong, _enterSelectionMode, setState, _exitSelectionMode, _allPlaylistSongsSelected, _toggleSelectAll, _removeSelected, _addSongs, try, _askName
+
+- `lib/presentation/queue_screen.dart` (99 lines): class QueueScreen, build, showAddToPlaylistSheet
+
+- `lib/presentation/settings_screen.dart` (384 lines): class SettingsScreen, class _SettingsScreenState, createState, initState, _syncFields, dispose, build, _update, _showError, _slider, _outputProfileLabel, _patternLabel, _carSeatLabel, try, _lines
+
+- `lib/presentation/song_tags_sheet.dart` (160 lines): showSongTagsSheet, async, save, createAndAttach, try
+
+- `lib/presentation/statistics_screen.dart` (85 lines): class StatisticsScreen, class _StatisticsScreenState, createState, initState, build, _duration
+
+- `lib/presentation/tag_error_message.dart` (11 lines): tagErrorMessage
+
+- `lib/presentation/tag_management_screen.dart` (371 lines): class TagManagementScreen, class _TagSongsScreen, build, _editTag, _deleteTag, _bulkEditSongs, try, async
+
+- `pubspec.yaml` (58 lines)
+
+- `README.md` (142 lines)
+
+- `test/data/artwork_cache_test.dart` (65 lines)
+
+- `test/data/audio_focus_coordinator_test.dart` (86 lines)
+
+- `test/data/player_manager_state_test.dart` (384 lines)
+
+- `test/data/song_database_test.dart` (817 lines)
+
+- `test/domain/id3_lyrics_parser_test.dart` (57 lines)
+
+- `test/domain/listen_accumulator_test.dart` (69 lines)
+
+- `test/domain/lyric_line_test.dart` (43 lines)
+
+- `test/domain/repeat_mode_test.dart` (54 lines)
+
+- `test/domain/scrub_position_hold_test.dart` (26 lines)
+
+- `test/domain/shuffle_algorithms_test.dart` (105 lines)
+
+- `test/domain/sleep_timer_test.dart` (114 lines)
+
+- `test/domain/spatial_audio_test.dart` (998 lines)
+
+- `test/domain/user_playlist_test.dart` (53 lines)
+
+- `tools/generate_readme_all.ps1` (209 lines)

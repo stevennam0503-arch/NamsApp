@@ -1,1 +1,1 @@
-enum ShuffleMode { off, uniform, leastPlayed, mood }
+enum ShuffleMode { off, uniform, leastPlayed, mood, leastPlayedMood }

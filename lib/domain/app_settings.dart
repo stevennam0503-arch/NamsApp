@@ -1,3 +1,4 @@
+import 'least_played_rules.dart' as least_played;
 import 'repeat_mode.dart';
 import 'spatial_audio.dart';
 
@@ -6,6 +7,7 @@ enum ThemePreference { system, light, dark }
 class AppSettings {
   const AppSettings({
     this.minimumDurationSeconds = 30,
+    this.leastPlayedMaxGap = least_played.leastPlayedMaxGap,
     this.scanDirectories = const [],
     this.excludedDirectories = const [],
     this.languageCode = 'system',
@@ -21,10 +23,12 @@ class AppSettings {
     this.outputProfile = OutputProfile.auto,
     this.spatialPattern = SpatialPattern.orbit,
     this.panWidth = 0.85,
-    this.liveSpaceWidth = 0.75,
-    this.liveSpaceDepth = 0.55,
+    this.liveSpaceWidth = defaultLiveSpaceWidth,
+    this.liveSpaceDepth = defaultLiveSpaceDepth,
     this.liveSpacePreset = LiveSpaceRoomPreset.liveHall,
+    this.liveSpaceTone = LiveSpaceTonePreset.balanced,
     this.liveSpaceSpeed = 1.0,
+    this.liveSpacePreservePitch = false,
     this.warmth = 0.0,
     this.carSeatPosition = CarSeatPosition.center,
     this.autoSuggestProfile = false,
@@ -33,6 +37,7 @@ class AppSettings {
         spatialDepth = spatialDepth ?? orbitRadius ?? 1.0;
 
   final int minimumDurationSeconds;
+  final int leastPlayedMaxGap;
   final List<String> scanDirectories;
   final List<String> excludedDirectories;
   final String languageCode;
@@ -51,7 +56,9 @@ class AppSettings {
   final double liveSpaceWidth;
   final double liveSpaceDepth;
   final LiveSpaceRoomPreset liveSpacePreset;
+  final LiveSpaceTonePreset liveSpaceTone;
   final double liveSpaceSpeed;
+  final bool liveSpacePreservePitch;
   final double warmth;
   final CarSeatPosition carSeatPosition;
   final bool autoSuggestProfile;
@@ -59,6 +66,7 @@ class AppSettings {
 
   AppSettings copyWith({
     int? minimumDurationSeconds,
+    int? leastPlayedMaxGap,
     List<String>? scanDirectories,
     List<String>? excludedDirectories,
     String? languageCode,
@@ -77,7 +85,9 @@ class AppSettings {
     double? liveSpaceWidth,
     double? liveSpaceDepth,
     LiveSpaceRoomPreset? liveSpacePreset,
+    LiveSpaceTonePreset? liveSpaceTone,
     double? liveSpaceSpeed,
+    bool? liveSpacePreservePitch,
     double? warmth,
     CarSeatPosition? carSeatPosition,
     bool? autoSuggestProfile,
@@ -86,6 +96,7 @@ class AppSettings {
       AppSettings(
         minimumDurationSeconds:
             minimumDurationSeconds ?? this.minimumDurationSeconds,
+        leastPlayedMaxGap: leastPlayedMaxGap ?? this.leastPlayedMaxGap,
         scanDirectories: scanDirectories ?? this.scanDirectories,
         excludedDirectories: excludedDirectories ?? this.excludedDirectories,
         languageCode: languageCode ?? this.languageCode,
@@ -105,11 +116,36 @@ class AppSettings {
         liveSpaceWidth: liveSpaceWidth ?? this.liveSpaceWidth,
         liveSpaceDepth: liveSpaceDepth ?? this.liveSpaceDepth,
         liveSpacePreset: liveSpacePreset ?? this.liveSpacePreset,
+        liveSpaceTone: liveSpaceTone ?? this.liveSpaceTone,
         liveSpaceSpeed: liveSpaceSpeed ?? this.liveSpaceSpeed,
+        liveSpacePreservePitch:
+            liveSpacePreservePitch ?? this.liveSpacePreservePitch,
         warmth: warmth ?? this.warmth,
         carSeatPosition: carSeatPosition ?? this.carSeatPosition,
         autoSuggestProfile: autoSuggestProfile ?? this.autoSuggestProfile,
         outputProfileByDevice:
             outputProfileByDevice ?? this.outputProfileByDevice,
       );
+
+  AppSettings withLiveSpacePreset(LiveSpaceRoomPreset room) {
+    final defaults = liveSpaceDefaultsFor(room);
+    if (defaults != null) {
+      return copyWith(
+        liveSpacePreset: room,
+        liveSpaceTone: defaults.tone,
+        liveSpaceWidth: defaults.width,
+        liveSpaceDepth: defaults.depth,
+        liveSpaceSpeed: defaults.speed,
+        liveSpacePreservePitch: defaults.preservePitch,
+      );
+    }
+    return copyWith(
+      liveSpacePreset: room,
+      liveSpaceSpeed: liveSpaceSpeedAfterPresetChange(
+        from: liveSpacePreset,
+        to: room,
+        currentSpeed: liveSpaceSpeed,
+      ),
+    );
+  }
 }

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart'
+    show listEquals, ValueListenable, ValueNotifier;
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 
@@ -14,9 +16,11 @@ import '../data/song_database.dart';
 import '../data/song_repository.dart';
 import '../domain/sleep_timer.dart';
 import '../domain/app_settings.dart';
+import '../domain/least_played_rules.dart';
 import '../domain/shuffle_algorithms.dart';
 import '../domain/shuffle_mode.dart';
 import '../domain/song.dart';
+import '../domain/song_spatial_preset.dart';
 import '../domain/spatial_audio.dart';
 import '../domain/tag_item.dart';
 import '../domain/repeat_mode.dart';
@@ -25,15 +29,37 @@ import '../l10n/app_localizations.dart';
 
 enum LibraryTab { all, mostPlayed, moods, folders, albums, artists }
 
+class LeastPlayedImbalanceEvent {
+  const LeastPlayedImbalanceEvent({
+    required this.song,
+    required this.moods,
+    required this.blockedCount,
+    required this.threshold,
+    this.autoAdvanceOnRescue = false,
+  });
+
+  final Song song;
+  final Set<String> moods;
+  final int blockedCount;
+  final int threshold;
+  final bool autoAdvanceOnRescue;
+}
+
 class MusicController extends ChangeNotifier with WidgetsBindingObserver {
-  MusicController() {
+  MusicController({SongRepository? repository}) {
     WidgetsBinding.instance.addObserver(this);
-    _repository = SongRepository(SongDatabase(), MediaScanner());
+    _repository = repository ?? SongRepository(SongDatabase(), MediaScanner());
     _playerManager = PlayerManager(_repository);
     _playerManager.onStateChanged = _queuePlayerStateSave;
     _playerManager.onPlaybackError = (song, error) {
       _error = _localizations.cannotPlay(song.title, error.toString());
       notifyListeners();
+    };
+    _playerManager.onPlayingChanged = (playing) {
+      if (playing && _error != null) {
+        _error = null;
+        notifyListeners();
+      }
     };
     _playerManager.onAudioEngineError = (error) {
       _audioError = _localizations.audioStartupFailure(error.toString());
@@ -56,20 +82,65 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _playerManager.onTaskRemovalCleanup = () async {
       _stateSaveTimer?.cancel();
       _stateSaveTimer = null;
+      _playerStateCheckpointTimer?.cancel();
+      _playerStateCheckpointTimer = null;
+      _playerStateCheckpointInterval = null;
       _sleepTimer.dispose();
+      setScrubbing(false);
       _playerManager.setSleepAtTrackEnd(false);
     };
     _playerManager.onPlayCountChanged = _refreshPlayCount;
+    _playerManager.onNoLeastPlayedCandidate = () {
+      _notice = _localizations.noSongMeetsCondition;
+      if (!_disposed) notifyListeners();
+    };
+    _playerManager.onLeastPlayedImbalance = (
+      soleSong,
+      moods,
+      blockedCount,
+      threshold, {
+      required bool autoAdvanceOnRescue,
+    }) {
+      _imbalanceEvent = LeastPlayedImbalanceEvent(
+        song: _songsById[soleSong.id] ?? soleSong,
+        moods: moods,
+        blockedCount: blockedCount,
+        threshold: threshold,
+        autoAdvanceOnRescue: autoAdvanceOnRescue,
+      );
+      if (!_disposed) notifyListeners();
+    };
+    _playerManager.onLeastPlayedImbalanceCleared = () {
+      if (_imbalanceEvent == null) return;
+      _imbalanceEvent = null;
+      if (!_disposed) notifyListeners();
+    };
+    _playerManager.onRepeatModeChanged = (mode) {
+      if (_globalSettings.repeatMode == mode && _settings.repeatMode == mode) {
+        return;
+      }
+      _globalSettings = _globalSettings.copyWith(repeatMode: mode);
+      _settings = _settings.copyWith(repeatMode: mode);
+      if (!_disposed) notifyListeners();
+    };
+    _playerManager.onSpatialModeChanged = () {
+      if (!_disposed) notifyListeners();
+    };
     _playerManager.onPlayCountError = (song, error) {
       _error = _localizations.playCountUpdateFailure(error.toString());
       notifyListeners();
     };
     _playingSubscription =
         _playerManager.playingStream.listen(_handlePlaybackChange);
-    _songSubscription =
-        _playerManager.songStream.listen((_) => notifyListeners());
+    _songSubscription = _playerManager.songStream.listen(_handleSongChanged);
     _positionSubscription =
         _playerManager.positionStream.listen(_handlePosition);
+  }
+
+  void setScrubbing(bool scrubbing) {
+    if (_isScrubbing == scrubbing) return;
+    _isScrubbing = scrubbing;
+    _scrubbingNotifier.value = scrubbing;
   }
 
   late final StreamSubscription<bool> _playingSubscription;
@@ -78,15 +149,20 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   late final SongRepository _repository;
   late final PlayerManager _playerManager;
   List<Song> _songs = [];
+  late LeastPlayedRules _leastPlayedRules = LeastPlayedRules(_songs);
   List<Song> _songsView = const [];
   Map<int, Song> _songsById = {};
   Map<int, int> _songIndexById = {};
   bool _loading = false;
+  bool _initialized = false;
   bool _disposed = false;
   String? _error;
   String _searchQuery = '';
   String _searchInput = '';
   AppSettings _settings = const AppSettings();
+  AppSettings _globalSettings = const AppSettings();
+  int? _settingsSongId;
+  SongSpatialPreset? _settingsSongPreset;
   List<UserPlaylist> _playlists = [];
   List<TagItem> _tags = [];
   List<TagItem> _tagsView = const [];
@@ -94,12 +170,23 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   List<Map<String, Object?>> _dailyListenStatistics = [];
   Color? _albumArtSeedColor;
   Timer? _searchTimer;
+  Timer? _playerStateCheckpointTimer;
+  Duration? _playerStateCheckpointInterval;
+  bool _appResumed = true;
   LibraryTab _tab = LibraryTab.all;
   Set<String> _moodFilter = {};
   Set<String> _moodFilterView = const {};
   List<Song>? _visibleSongsCache;
   final Map<int, String> _normalizedSongSearchCache = {};
   double _totalLeastPlayedWeight = 0;
+  int _songsRevision = 0;
+  int? _cachedMoodRulesRevision;
+  String? _cachedMoodRulesKey;
+  int? _cachedMoodRulesMaxGap;
+  LeastPlayedRules? _cachedMoodRules;
+  double _cachedMoodTotalWeight = 0;
+  final Expando<Map<int, Map<String, int>>> _tagOffsetUndo =
+      Expando('tag-scoped least-played undo');
   late final SleepTimer _sleepTimer;
   Timer? _stateSaveTimer;
   AudioHandler? _audioHandler;
@@ -108,6 +195,10 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   AudioFocusCoordinator? _audioFocusCoordinator;
   String? _audioError;
   String? _notice;
+  LeastPlayedImbalanceEvent? _imbalanceEvent;
+  Future<void> _settingsOperation = Future<void>.value();
+  bool _isScrubbing = false;
+  final ValueNotifier<bool> _scrubbingNotifier = ValueNotifier<bool>(false);
 
   AppLocalizations get _localizations {
     final languageCode = _settings.languageCode == 'system'
@@ -117,6 +208,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   List<Song> get songs => _songsView;
+  String? get notice => _notice;
+  LeastPlayedImbalanceEvent? get imbalanceEvent => _imbalanceEvent;
+  LeastPlayedRules get leastPlayedRules => _leastPlayedRules;
   bool get loading => _loading;
   String? get error => _error;
   LibraryTab get tab => _tab;
@@ -129,6 +223,16 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         : _songsById[currentId] ?? _playerManager.currentSong;
   }
 
+  bool get currentSongSpatialPresetMatchesSettings {
+    final preset = currentSong?.spatialPreset;
+    return preset != null &&
+        preset.matches(
+          _settings,
+          eightDEnabled: _playerManager.isEightDEnabled,
+          liveSpaceEnabled: _playerManager.isLiveSpaceEnabled,
+        );
+  }
+
   ShuffleMode get shuffleMode => _playerManager.shuffleMode;
   RepeatMode get repeatMode => _playerManager.repeatMode;
   AudioHandler? get audioHandler => _audioHandler;
@@ -136,6 +240,8 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   bool get isEightDEnabled => _playerManager.isEightDEnabled;
   bool get isLiveSpaceEnabled => _playerManager.isLiveSpaceEnabled;
   bool get isPlaying => _playerManager.isPlaying;
+  bool get isScrubbing => _isScrubbing;
+  ValueListenable<bool> get scrubbingListenable => _scrubbingNotifier;
   String get searchInput => _searchInput;
   AppSettings get settings => _settings;
   List<UserPlaylist> get playlists => List.unmodifiable(_playlists);
@@ -150,6 +256,28 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     final notice = _notice;
     _notice = null;
     return notice;
+  }
+
+  LeastPlayedImbalanceEvent? takeImbalanceEvent() {
+    final event = _imbalanceEvent;
+    _imbalanceEvent = null;
+    return event;
+  }
+
+  Future<Map<int, int>> rescueImbalanceAndContinue(
+    LeastPlayedImbalanceEvent event,
+  ) async {
+    final previousCounts = await rescueLowestSongs(
+      {event.song.id},
+      moods: event.moods,
+    );
+    _playerManager.refreshLeastPlayedCandidate();
+    if (event.autoAdvanceOnRescue &&
+        !_playerManager.isPlaying &&
+        previousCounts.isNotEmpty) {
+      await _playerManager.next();
+    }
+    return previousCounts;
   }
 
   String _normalizedSongSearchText(Song song) {
@@ -171,10 +299,16 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
               ..sort((a, b) => b.playCount.compareTo(a.playCount)))
             .take(20)
             .toList(),
-      LibraryTab.moods => _songs.where((song) {
-          if (song.moodTags.isEmpty) return false;
-          return _moodFilter.isEmpty || song.moodTags.any(_moodFilter.contains);
-        }).toList(),
+      LibraryTab.moods => () {
+          final normalizedFilter =
+              _moodFilter.map((mood) => mood.toLowerCase()).toSet();
+          return _songs.where((song) {
+            if (song.moodTags.isEmpty) return false;
+            return normalizedFilter.isEmpty ||
+                song.moodTags.any(
+                    (mood) => normalizedFilter.contains(mood.toLowerCase()));
+          }).toList();
+        }(),
       LibraryTab.folders => _songs.toList()
         ..sort((a, b) => a.path.compareTo(b.path)),
       LibraryTab.albums => _songs.toList()
@@ -194,34 +328,56 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     return _visibleSongsCache!;
   }
 
-  double leastPlayedSelectionProbabilityFor(Song song) =>
-      leastPlayedSelectionProbabilityWithTotal(song, _totalLeastPlayedWeight);
+  double leastPlayedSelectionProbabilityFor(Song song) {
+    final librarySong = _songsById[song.id];
+    if (librarySong == null) return 0;
+    final moods = _playerManager.shuffleMode == ShuffleMode.leastPlayedMood
+        ? _playerManager.selectedMoods
+        : const <String>{};
+    final (rules, totalWeight) = _cachedRulesAndWeightForMoods(moods);
+    final eligible = rules.isEligible(librarySong) &&
+        rules.songs.any((candidate) => candidate.id == librarySong.id);
+    return leastPlayedSelectionProbabilityWithTotal(
+      rules.weightOf(librarySong),
+      totalWeight,
+      eligible: eligible,
+    );
+  }
+
+  (LeastPlayedRules, double) _cachedRulesAndWeightForMoods(Set<String> moods) {
+    if (moods.isEmpty) {
+      return (_leastPlayedRules, _totalLeastPlayedWeight);
+    }
+    final maxGap = _globalSettings.leastPlayedMaxGap;
+    final sorted = moods.map((mood) => mood.toLowerCase()).toList()..sort();
+    final key = sorted.join('\u0000');
+    final cached = _cachedMoodRules;
+    if (cached != null &&
+        _cachedMoodRulesRevision == _songsRevision &&
+        _cachedMoodRulesMaxGap == maxGap &&
+        _cachedMoodRulesKey == key) {
+      return (cached, _cachedMoodTotalWeight);
+    }
+    final rules = LeastPlayedRules(_songs, moods: moods, maxGap: maxGap);
+    final totalWeight = rules.totalWeight();
+    _cachedMoodRules = rules;
+    _cachedMoodTotalWeight = totalWeight;
+    _cachedMoodRulesRevision = _songsRevision;
+    _cachedMoodRulesMaxGap = maxGap;
+    _cachedMoodRulesKey = key;
+    return (rules, totalWeight);
+  }
 
   Future<void> initializeAudioService() async {
     _audioError = null;
     try {
-      await _playerManager.initialize();
-      await _playerManager.setSpatialSettings(
-        rotationSeconds: _settings.orbitSpeedSeconds,
-        radius: _settings.orbitRadius,
-        outputProfile: _settings.outputProfile,
-        pattern: _settings.spatialPattern,
-        depth: _settings.spatialDepth,
-        warmthDb: _settings.warmth,
-        panWidth: _settings.panWidth,
-        carSeatPosition: _settings.carSeatPosition,
-        liveSpaceWidth: _settings.liveSpaceWidth,
-        liveSpaceDepth: _settings.liveSpaceDepth,
-        liveSpaceSpeed: _settings.liveSpaceSpeed,
-        liveSpacePreset: _settings.liveSpacePreset,
-      );
-      await _playerManager.setSpatialMode(
-        eightDEnabled: _settings.eightDEnabled,
-        liveSpaceEnabled: _settings.liveSpaceEnabled,
-      );
-      await _playerManager.setCrossfadeDuration(
-        Duration(seconds: _settings.crossfadeSeconds),
-      );
+      if (!_initialized) {
+        _playerManager.setDefaultSpatialSettings(_globalSettings);
+        await _configureSpatialSettings(_settings);
+        await _playerManager.setCrossfadeDuration(
+          Duration(seconds: _settings.crossfadeSeconds),
+        );
+      }
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
       await _audioFocusCoordinator?.dispose();
@@ -243,7 +399,11 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         }
       };
       _audioHandler = await AudioService.init<PulseAudioHandler>(
-        builder: () => PulseAudioHandler(_playerManager),
+        builder: () => PulseAudioHandler(
+          _playerManager,
+          onExternalCommand: () =>
+              _audioFocusCoordinator?.cancelPendingResume(),
+        ),
         config: const AudioServiceConfig(
           androidNotificationChannelId: audioNotificationChannelId,
           androidNotificationChannelName: audioNotificationChannelName,
@@ -266,37 +426,34 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _error = null;
     notifyListeners();
     try {
-      _replaceSongs(await _repository.loadSongs());
-      _replaceTags(await _repository.loadTags());
+      final (songs, tags, loadedSettings, playerState, playlists) = await (
+        _repository.loadSongs(),
+        _repository.loadTags(),
+        _repository.loadSettings(),
+        _repository.loadPlayerState(),
+        _repository.loadPlaylists(),
+      ).wait;
+      _replaceSongs(songs);
+      _replaceTags(tags);
+      _globalSettings = loadedSettings;
+      _settings = _globalSettings;
+      _playlists = playlists;
+      _rebuildLeastPlayedRules();
+      _playerManager.setLeastPlayedMaxGap(_globalSettings.leastPlayedMaxGap);
+      _playerManager.setDefaultSpatialSettings(_globalSettings);
       await _playerManager.setCatalog(_songs);
       _playerManager.restorePlayerState(
-        await _repository.loadPlayerState(),
+        playerState,
         availableMoods: _tags.map((tag) => tag.name).toSet(),
+        applySpatialSettings: false,
       );
-      _settings = await _repository.loadSettings();
-      _playerManager.setRepeatMode(_settings.repeatMode);
-      await _playerManager.setSpatialSettings(
-        rotationSeconds: _settings.orbitSpeedSeconds,
-        radius: _settings.orbitRadius,
-        outputProfile: _settings.outputProfile,
-        pattern: _settings.spatialPattern,
-        depth: _settings.spatialDepth,
-        warmthDb: _settings.warmth,
-        panWidth: _settings.panWidth,
-        carSeatPosition: _settings.carSeatPosition,
-        liveSpaceWidth: _settings.liveSpaceWidth,
-        liveSpaceDepth: _settings.liveSpaceDepth,
-        liveSpaceSpeed: _settings.liveSpaceSpeed,
-        liveSpacePreset: _settings.liveSpacePreset,
-      );
+      _settings = _settingsForSong(_playerManager.currentSong);
+      _playerManager.setRepeatMode(_globalSettings.repeatMode);
+      await _playerManager.applySpatialSettingsForCurrentSong();
       await _playerManager.setCrossfadeDuration(
-        Duration(seconds: _settings.crossfadeSeconds),
+        Duration(seconds: _globalSettings.crossfadeSeconds),
       );
-      await _playerManager.setSpatialMode(
-        eightDEnabled: _settings.eightDEnabled,
-        liveSpaceEnabled: _settings.liveSpaceEnabled,
-      );
-      _playlists = await _repository.loadPlaylists();
+      _initialized = true;
     } catch (error) {
       _error = _localizations.databaseOpenFailure(error.toString());
     } finally {
@@ -338,12 +495,93 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  Future<void> updateSettings(AppSettings value) async {
+  Future<void> updateSettings(AppSettings value) {
+    final normalized = _normalizeSettings(value);
+    final operation = _settingsOperation.then((_) async {
+      final previousGlobal = _globalSettings;
+      final previousSettings = _settings;
+      final hasSongPreset = currentSong?.spatialPreset != null;
+      final nextGlobal = hasSongPreset
+          ? _globalSettings.copyWith(
+              minimumDurationSeconds: normalized.minimumDurationSeconds,
+              leastPlayedMaxGap: normalized.leastPlayedMaxGap,
+              scanDirectories: normalized.scanDirectories,
+              excludedDirectories: normalized.excludedDirectories,
+              languageCode: normalized.languageCode,
+              themePreference: normalized.themePreference,
+              crossfadeSeconds: normalized.crossfadeSeconds,
+              repeatMode: normalized.repeatMode,
+              animatedBackgroundEnabled: normalized.animatedBackgroundEnabled,
+              autoSuggestProfile: normalized.autoSuggestProfile,
+              outputProfileByDevice: normalized.outputProfileByDevice,
+            )
+          : normalized;
+      await _repository.saveSettings(nextGlobal);
+      _globalSettings = nextGlobal;
+      _settings = normalized;
+      if (previousGlobal.leastPlayedMaxGap !=
+          _globalSettings.leastPlayedMaxGap) {
+        _rebuildLeastPlayedRules();
+        _playerManager.setLeastPlayedMaxGap(_globalSettings.leastPlayedMaxGap);
+      }
+      _playerManager.setDefaultSpatialSettings(_globalSettings);
+      if (_spatialSettingsChanged(previousSettings, _settings)) {
+        await _configureSpatialSettings(_settings);
+      }
+      if (previousGlobal.crossfadeSeconds != _globalSettings.crossfadeSeconds) {
+        await _playerManager.setCrossfadeDuration(
+          Duration(seconds: _globalSettings.crossfadeSeconds),
+        );
+      }
+      if (_playerManager.repeatMode != _globalSettings.repeatMode) {
+        _playerManager.setRepeatMode(_globalSettings.repeatMode);
+      }
+      if (!_disposed) notifyListeners();
+    });
+    _settingsOperation = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return operation;
+  }
+
+  bool _spatialSettingsChanged(AppSettings previous, AppSettings next) =>
+      previous.eightDEnabled != next.eightDEnabled ||
+      previous.liveSpaceEnabled != next.liveSpaceEnabled ||
+      previous.orbitSpeedSeconds != next.orbitSpeedSeconds ||
+      previous.orbitRadius != next.orbitRadius ||
+      previous.spatialDepth != next.spatialDepth ||
+      previous.outputProfile != next.outputProfile ||
+      previous.spatialPattern != next.spatialPattern ||
+      previous.panWidth != next.panWidth ||
+      previous.liveSpaceWidth != next.liveSpaceWidth ||
+      previous.liveSpaceDepth != next.liveSpaceDepth ||
+      previous.liveSpacePreset != next.liveSpacePreset ||
+      previous.liveSpaceTone != next.liveSpaceTone ||
+      previous.liveSpaceSpeed != next.liveSpaceSpeed ||
+      previous.liveSpacePreservePitch != next.liveSpacePreservePitch ||
+      previous.warmth != next.warmth ||
+      previous.carSeatPosition != next.carSeatPosition;
+
+  Future<void> previewSpatialSettings(AppSettings value) async {
+    _settings = _normalizeSettings(value);
+    await _configureSpatialSettings(_settings);
+    notifyListeners();
+  }
+
+  AppSettings _normalizeSettings(AppSettings value) {
     if (value.minimumDurationSeconds < 0 ||
         value.minimumDurationSeconds > 3600) {
       throw ArgumentError.value(
         value.minimumDurationSeconds,
         'minimumDurationSeconds',
+      );
+    }
+    if (value.leastPlayedMaxGap < minLeastPlayedMaxGap ||
+        value.leastPlayedMaxGap > maxLeastPlayedMaxGap) {
+      throw ArgumentError.value(
+        value.leastPlayedMaxGap,
+        'leastPlayedMaxGap',
       );
     }
     var normalized = value.eightDEnabled && value.liveSpaceEnabled
@@ -381,35 +619,109 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         normalized.liveSpaceDepth < 0 ||
         normalized.liveSpaceDepth > 1 ||
         !normalized.liveSpaceSpeed.isFinite ||
-        normalized.liveSpaceSpeed < 0.75 ||
-        normalized.liveSpaceSpeed > 1.25 ||
+        normalized.liveSpaceSpeed < liveSpaceMinSpeed ||
+        normalized.liveSpaceSpeed > liveSpaceMaxSpeed ||
         normalized.crossfadeSeconds < 0 ||
         normalized.crossfadeSeconds > 12) {
       throw ArgumentError('Audio settings are outside supported limits.');
     }
-    _settings = normalized;
-    await _repository.saveSettings(normalized);
+    return normalized;
+  }
+
+  AppSettings _settingsForSong(Song? song) =>
+      song?.spatialPreset?.applyTo(_globalSettings) ?? _globalSettings;
+
+  Future<void> _configureSpatialSettings(AppSettings settings) async {
     await _playerManager.setSpatialSettings(
-      rotationSeconds: normalized.orbitSpeedSeconds,
-      radius: normalized.orbitRadius,
-      outputProfile: normalized.outputProfile,
-      pattern: normalized.spatialPattern,
-      depth: normalized.spatialDepth,
-      warmthDb: normalized.warmth,
-      panWidth: normalized.panWidth,
-      carSeatPosition: normalized.carSeatPosition,
-      liveSpaceWidth: normalized.liveSpaceWidth,
-      liveSpaceDepth: normalized.liveSpaceDepth,
-      liveSpaceSpeed: normalized.liveSpaceSpeed,
-      liveSpacePreset: normalized.liveSpacePreset,
+      rotationSeconds: settings.orbitSpeedSeconds,
+      radius: settings.orbitRadius,
+      outputProfile: settings.outputProfile,
+      pattern: settings.spatialPattern,
+      depth: settings.spatialDepth,
+      warmthDb: settings.warmth,
+      panWidth: settings.panWidth,
+      carSeatPosition: settings.carSeatPosition,
+      liveSpaceWidth: settings.liveSpaceWidth,
+      liveSpaceDepth: settings.liveSpaceDepth,
+      liveSpaceSpeed: settings.liveSpaceSpeed,
+      liveSpacePreservePitch: settings.liveSpacePreservePitch,
+      liveSpacePreset: settings.liveSpacePreset,
+      liveSpaceTone: settings.liveSpaceTone,
     );
     await _playerManager.setSpatialMode(
-      eightDEnabled: normalized.eightDEnabled,
-      liveSpaceEnabled: normalized.liveSpaceEnabled,
+      eightDEnabled: settings.eightDEnabled,
+      liveSpaceEnabled: settings.liveSpaceEnabled,
     );
-    await _playerManager.setCrossfadeDuration(
-      Duration(seconds: normalized.crossfadeSeconds),
+  }
+
+  void _handleSongChanged(Song? song) {
+    final songId = song?.id;
+    final preset = song?.spatialPreset;
+    if (_settingsSongId != songId || _settingsSongPreset != preset) {
+      _settings = _settingsForSong(song);
+    }
+    _settingsSongId = songId;
+    _settingsSongPreset = preset;
+    notifyListeners();
+  }
+
+  Future<void> saveCurrentSongSpatialPreset() async {
+    final song = currentSong;
+    if (song == null) {
+      throw StateError('Cannot save a spatial preset without a current song.');
+    }
+    final preset = SongSpatialPreset.fromSettings(
+      _settings,
+      eightDEnabled: _playerManager.isEightDEnabled,
+      liveSpaceEnabled: _playerManager.isLiveSpaceEnabled,
     );
+    await saveSongSpatialPreset(song, preset);
+  }
+
+  Future<void> clearCurrentSongSpatialPreset() async {
+    final song = currentSong;
+    if (song == null || song.spatialPreset == null) return;
+    await clearSongSpatialPreset(song);
+  }
+
+  Future<void> saveSongSpatialPreset(
+    Song song,
+    SongSpatialPreset preset,
+  ) async {
+    await _repository.setSongSpatialPreset(song.id, preset);
+    final storedSong = _songsById[song.id] ?? song;
+    final updated = storedSong.copyWith(spatialPreset: preset);
+    _patchSongs([updated]);
+    if (_playerManager.currentSong?.id == song.id) {
+      _settings = preset.applyTo(_globalSettings);
+      await _playerManager.applySpatialSettingsForCurrentSong();
+    }
+    notifyListeners();
+  }
+
+  Future<void> clearSongSpatialPreset(Song song) async {
+    if ((_songsById[song.id] ?? song).spatialPreset == null) return;
+    await _repository.setSongSpatialPreset(song.id, null);
+    final storedSong = _songsById[song.id] ?? song;
+    _patchSongs([storedSong.copyWith(clearSpatialPreset: true)]);
+    if (_playerManager.currentSong?.id == song.id) {
+      _playerManager.setDefaultSpatialSettings(_globalSettings);
+      _settings = _globalSettings;
+      await _playerManager.applySpatialSettingsForCurrentSong();
+    }
+    notifyListeners();
+  }
+
+  Future<void> previewSegmentSettings(SongSpatialSegment segment) async {
+    _playerManager.setSegmentAutomationPaused(true);
+    await _playerManager.applySegmentSettings(segment);
+    notifyListeners();
+  }
+
+  Future<void> endSegmentPreview() async {
+    _playerManager.setSegmentAutomationPaused(false);
+    _settings = _settingsForSong(currentSong);
+    await _playerManager.applySpatialSettingsForCurrentSong();
     notifyListeners();
   }
 
@@ -504,32 +816,37 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     return _playerManager.togglePlayback();
   }
 
-  Future<void> toggleEightD(bool enabled) async {
-    final updated = _settings.copyWith(
-      eightDEnabled: enabled,
-      liveSpaceEnabled: enabled ? false : _settings.liveSpaceEnabled,
-    );
-    _settings = updated;
-    notifyListeners();
-    await _playerManager.setSpatialMode(
-      eightDEnabled: updated.eightDEnabled,
-      liveSpaceEnabled: updated.liveSpaceEnabled,
-    );
-    await _repository.saveSettings(updated);
-  }
+  Future<void> toggleEightD(bool enabled) => _toggleSpatialMode(
+        _settings.copyWith(
+          eightDEnabled: enabled,
+          liveSpaceEnabled: enabled ? false : _settings.liveSpaceEnabled,
+        ),
+      );
 
-  Future<void> toggleLiveSpace(bool enabled) async {
-    final updated = _settings.copyWith(
-      eightDEnabled: enabled ? false : _settings.eightDEnabled,
-      liveSpaceEnabled: enabled,
-    );
-    _settings = updated;
+  Future<void> toggleLiveSpace(bool enabled) => _toggleSpatialMode(
+        _settings.copyWith(
+          eightDEnabled: enabled ? false : _settings.eightDEnabled,
+          liveSpaceEnabled: enabled,
+        ),
+      );
+
+  Future<void> _toggleSpatialMode(AppSettings value) async {
+    final normalized = _normalizeSettings(value);
+    final hasSongPreset = currentSong?.spatialPreset != null;
+    if (!hasSongPreset) {
+      _globalSettings = normalized;
+      _playerManager.setDefaultSpatialSettings(_globalSettings);
+    }
+    _settings = normalized;
     notifyListeners();
-    await _playerManager.setSpatialMode(
-      eightDEnabled: updated.eightDEnabled,
-      liveSpaceEnabled: updated.liveSpaceEnabled,
+    final modeFuture = _playerManager.setSpatialMode(
+      eightDEnabled: _settings.eightDEnabled,
+      liveSpaceEnabled: _settings.liveSpaceEnabled,
     );
-    await _repository.saveSettings(updated);
+    final saveFuture = hasSongPreset
+        ? Future<void>.value()
+        : _repository.saveSettings(_globalSettings);
+    await Future.wait([modeFuture, saveFuture]);
   }
 
   Future<RepeatMode> cycleRepeatMode() async {
@@ -539,8 +856,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       RepeatMode.forever => RepeatMode.off,
     };
     _playerManager.setRepeatMode(nextMode);
+    _globalSettings = _globalSettings.copyWith(repeatMode: nextMode);
     _settings = _settings.copyWith(repeatMode: nextMode);
-    await _repository.saveSettings(_settings);
+    await _repository.saveSettings(_globalSettings);
     notifyListeners();
     return nextMode;
   }
@@ -588,7 +906,32 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _sleepTimer.onPosition(position, _playerManager.duration);
   }
 
+  void _syncPlayerStateCheckpointTimer() {
+    if (_disposed || !_playerManager.isPlaying) {
+      _playerStateCheckpointTimer?.cancel();
+      _playerStateCheckpointTimer = null;
+      _playerStateCheckpointInterval = null;
+      return;
+    }
+    final interval =
+        _appResumed ? const Duration(seconds: 30) : const Duration(seconds: 60);
+    if (_playerStateCheckpointTimer != null &&
+        _playerStateCheckpointInterval == interval) {
+      return;
+    }
+    _playerStateCheckpointTimer?.cancel();
+    _playerStateCheckpointInterval = interval;
+    _playerStateCheckpointTimer = Timer.periodic(interval, (_) {
+      if (_disposed || !_playerManager.isPlaying) {
+        _syncPlayerStateCheckpointTimer();
+        return;
+      }
+      unawaited(_persistPlayerState());
+    });
+  }
+
   void _handlePlaybackChange(bool playing) {
+    _syncPlayerStateCheckpointTimer();
     final song = currentSong;
     if (song != null &&
         _sleepTimer.onPlaybackChanged(
@@ -620,7 +963,9 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _playerManager.setUiActive(state == AppLifecycleState.resumed);
+    _appResumed = state == AppLifecycleState.resumed;
+    _playerManager.setUiActive(_appResumed);
+    _syncPlayerStateCheckpointTimer();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       _playerManager.flushListenTime();
@@ -640,6 +985,250 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       updated.isLeastPlayedException,
     );
     _patchSongs([updated]);
+    notifyListeners();
+  }
+
+  Future<Set<int>> disableLeastPlayedExceptions(Set<int> songIds) async {
+    final updatedSongs = <Song>[];
+    for (final id in songIds) {
+      final song = _songsById[id];
+      if (song != null && song.isLeastPlayedException) {
+        updatedSongs.add(song.copyWith(isLeastPlayedException: false));
+      }
+    }
+    if (updatedSongs.isEmpty) return const {};
+    final changedIds = updatedSongs.map((song) => song.id).toSet();
+    await _repository.setLeastPlayedExceptions(changedIds, false);
+    _patchSongs(updatedSongs);
+    _playerManager.refreshLeastPlayedCandidate();
+    notifyListeners();
+    return changedIds;
+  }
+
+  Future<void> restoreLeastPlayedExceptions(Set<int> songIds) async {
+    final updatedSongs = <Song>[];
+    for (final id in songIds) {
+      final song = _songsById[id];
+      if (song != null && !song.isLeastPlayedException) {
+        updatedSongs.add(song.copyWith(isLeastPlayedException: true));
+      }
+    }
+    if (updatedSongs.isEmpty) return;
+    await _repository.setLeastPlayedExceptions(
+      updatedSongs.map((song) => song.id).toSet(),
+      true,
+    );
+    _patchSongs(updatedSongs);
+    _playerManager.refreshLeastPlayedCandidate();
+    notifyListeners();
+  }
+
+  Future<Map<int, int>> releaseBlockedSongs(
+    Set<int> songIds, {
+    Set<String> moods = const {},
+    Map<int, Set<String>>? moodsBySong,
+  }) async {
+    final maxGap = _globalSettings.leastPlayedMaxGap;
+    final newCounts = <int, int>{};
+    final tagScopesBySong = <int, Set<String>>{};
+    for (final songId in songIds) {
+      final songMoods = moodsBySong?[songId] ?? moods;
+      final rules = songMoods.isEmpty
+          ? _leastPlayedRules
+          : LeastPlayedRules(_songs, moods: songMoods, maxGap: maxGap);
+      final released = rules.releasePlayCounts({songId});
+      newCounts.addAll(released);
+      if (released.isNotEmpty && songMoods.isNotEmpty) {
+        final selectedMoodNames =
+            songMoods.map((mood) => mood.toLowerCase()).toSet();
+        tagScopesBySong[songId] = _songsById[songId]!
+            .moodTags
+            .where((mood) => selectedMoodNames.contains(mood.toLowerCase()))
+            .toSet();
+      }
+    }
+    if (newCounts.isEmpty) return const {};
+    final previousCounts = <int, int>{};
+    final updatedGlobalSongs = <Song>[];
+    final oldOffsetsBySong = <int, Map<String, int>>{};
+    final newOffsetsBySong = <int, Map<String, int>>{};
+    for (final entry in newCounts.entries) {
+      final song = _songsById[entry.key]!;
+      previousCounts[entry.key] = song.playCount;
+      final scopedTags = tagScopesBySong[entry.key];
+      if (scopedTags == null || scopedTags.isEmpty) {
+        updatedGlobalSongs.add(song.copyWith(playCount: entry.value));
+        continue;
+      }
+      oldOffsetsBySong[entry.key] = {
+        for (final tag in scopedTags) tag: _tagOffsetFor(song, tag),
+      };
+      newOffsetsBySong[entry.key] = {
+        for (final tag in scopedTags) tag: entry.value - song.playCount,
+      };
+    }
+    if (newOffsetsBySong.isNotEmpty) {
+      await _repository.setSongTagOffsets(newOffsetsBySong);
+      _patchSongs([
+        for (final entry in newOffsetsBySong.entries)
+          _songsById[entry.key]!.copyWith(
+            tagOffsets: {
+              ..._songsById[entry.key]!.tagOffsets,
+              ...entry.value,
+            },
+          ),
+      ]);
+      _tagOffsetUndo[previousCounts] = oldOffsetsBySong;
+    }
+    if (updatedGlobalSongs.isNotEmpty) {
+      await _applyPlayCountChanges(updatedGlobalSongs);
+    } else {
+      notifyListeners();
+    }
+    return previousCounts;
+  }
+
+  Future<Map<int, int>> rescueLowestSongs(
+    Set<int> songIds, {
+    Set<String> moods = const {},
+    Map<int, Set<String>>? moodsBySong,
+  }) async {
+    final maxGap = _globalSettings.leastPlayedMaxGap;
+    final newCounts = <int, int>{};
+    final tagScopesBySong = <int, Set<String>>{};
+    for (final songId in songIds) {
+      final songMoods = moodsBySong?[songId] ?? moods;
+      final rules = songMoods.isEmpty
+          ? _leastPlayedRules
+          : LeastPlayedRules(_songs, moods: songMoods, maxGap: maxGap);
+      final rescued = rules.rescuePlayCounts({songId});
+      newCounts.addAll(rescued);
+      if (rescued.isNotEmpty && songMoods.isNotEmpty) {
+        final selectedMoodNames =
+            songMoods.map((mood) => mood.toLowerCase()).toSet();
+        tagScopesBySong[songId] = _songsById[songId]!
+            .moodTags
+            .where((mood) => selectedMoodNames.contains(mood.toLowerCase()))
+            .toSet();
+      }
+    }
+    if (newCounts.isEmpty) return const {};
+    final previousCounts = <int, int>{};
+    final updatedGlobalSongs = <Song>[];
+    final oldOffsetsBySong = <int, Map<String, int>>{};
+    final newOffsetsBySong = <int, Map<String, int>>{};
+    for (final entry in newCounts.entries) {
+      final song = _songsById[entry.key]!;
+      previousCounts[entry.key] = song.playCount;
+      final scopedTags = tagScopesBySong[entry.key];
+      if (scopedTags == null || scopedTags.isEmpty) {
+        updatedGlobalSongs.add(song.copyWith(playCount: entry.value));
+        continue;
+      }
+      oldOffsetsBySong[entry.key] = {
+        for (final tag in scopedTags) tag: _tagOffsetFor(song, tag),
+      };
+      newOffsetsBySong[entry.key] = {
+        for (final tag in scopedTags) tag: entry.value - song.playCount,
+      };
+    }
+    if (newOffsetsBySong.isNotEmpty) {
+      await _repository.setSongTagOffsets(newOffsetsBySong);
+      _patchSongs([
+        for (final entry in newOffsetsBySong.entries)
+          _songsById[entry.key]!.copyWith(
+            tagOffsets: {
+              ..._songsById[entry.key]!.tagOffsets,
+              ...entry.value,
+            },
+          ),
+      ]);
+      _tagOffsetUndo[previousCounts] = oldOffsetsBySong;
+    }
+    if (updatedGlobalSongs.isNotEmpty) {
+      await _applyPlayCountChanges(updatedGlobalSongs);
+    } else {
+      notifyListeners();
+    }
+    return previousCounts;
+  }
+
+  int _tagOffsetFor(Song song, String tagName) {
+    for (final entry in song.tagOffsets.entries) {
+      if (entry.key.toLowerCase() == tagName.toLowerCase()) {
+        return entry.value;
+      }
+    }
+    return 0;
+  }
+
+  Future<void> restorePlayCounts(Map<int, int> playCounts) async {
+    final oldTagOffsets = _tagOffsetUndo[playCounts] ?? const {};
+    final updatedSongs = <Song>[];
+    for (final entry in playCounts.entries) {
+      if (oldTagOffsets.containsKey(entry.key)) continue;
+      final song = _songsById[entry.key];
+      if (song != null) {
+        updatedSongs.add(song.copyWith(playCount: entry.value));
+      }
+    }
+    if (updatedSongs.isNotEmpty) {
+      await _applyPlayCountChanges(updatedSongs);
+    }
+    if (oldTagOffsets.isNotEmpty) {
+      await _repository.setSongTagOffsets(oldTagOffsets);
+      _patchSongs([
+        for (final entry in oldTagOffsets.entries)
+          if (_songsById[entry.key] case final song?)
+            song.copyWith(
+              tagOffsets: {...song.tagOffsets, ...entry.value},
+            ),
+      ]);
+      _tagOffsetUndo[playCounts] = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyPlayCountChanges(List<Song> updatedSongs) async {
+    final playCounts = {
+      for (final song in updatedSongs) song.id: song.playCount,
+    };
+    await _repository.setPlayCounts(
+      playCounts,
+      preserveTagEffectiveCounts: true,
+    );
+    final adjustedSongs = [
+      for (final song in updatedSongs)
+        () {
+          final previous = _songsById[song.id];
+          if (previous == null ||
+              (previous.tagOffsets.isEmpty && previous.moodTags.isEmpty) ||
+              previous.playCount == song.playCount) {
+            return song;
+          }
+          final delta = previous.playCount - song.playCount;
+          final adjustedOffsets = <String, int>{
+            for (final entry in previous.tagOffsets.entries)
+              entry.key: entry.value + delta,
+          };
+          final existingLower =
+              adjustedOffsets.keys.map((key) => key.toLowerCase()).toSet();
+          for (final tag in previous.moodTags) {
+            if (!existingLower.contains(tag.toLowerCase())) {
+              adjustedOffsets[tag] = delta;
+            }
+          }
+          return song.copyWith(tagOffsets: adjustedOffsets);
+        }(),
+    ];
+    _patchSongs(adjustedSongs, allowPlayCountDecrease: true);
+    _listenStatistics = _listenStatistics.map((row) {
+      final playCount = playCounts[row['id'] as int];
+      return playCount == null ? row : {...row, 'play_count': playCount};
+    }).toList()
+      ..sort(
+        (a, b) => (b['play_count'] as int).compareTo(a['play_count'] as int),
+      );
     notifyListeners();
   }
 
@@ -748,7 +1337,22 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _refreshPlayCount(Song song) async {
-    _patchSongs([song]);
+    final existing = _songsById[song.id];
+    final merged =
+        existing == null ? song : existing.copyWith(playCount: song.playCount);
+    _patchSongs([merged]);
+    if (_listenStatistics.isNotEmpty) {
+      _listenStatistics = _listenStatistics.map((row) {
+        if (row['id'] as int != merged.id) return row;
+        return {...row, 'play_count': merged.playCount};
+      }).toList()
+        ..sort(
+          (a, b) => (b['play_count'] as int).compareTo(a['play_count'] as int),
+        );
+    }
+    _stateSaveTimer?.cancel();
+    _stateSaveTimer = null;
+    unawaited(_persistPlayerState());
     notifyListeners();
   }
 
@@ -773,27 +1377,47 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
           .where((mood) => mood.toLowerCase() != oldName.toLowerCase())
           .toList();
       if (newName != null) moods.add(newName);
-      updated.add(song.copyWith(moodTags: moods));
+      final updatedOffsets = <String, int>{};
+      for (final entry in song.tagOffsets.entries) {
+        if (entry.key.toLowerCase() == oldName.toLowerCase()) {
+          if (newName != null) updatedOffsets[newName] = entry.value;
+        } else {
+          updatedOffsets[entry.key] = entry.value;
+        }
+      }
+      updated.add(song.copyWith(moodTags: moods, tagOffsets: updatedOffsets));
     }
     _patchSongs(updated);
   }
 
-  void _patchSongs(Iterable<Song> updates) {
+  void _patchSongs(
+    Iterable<Song> updates, {
+    bool allowPlayCountDecrease = false,
+  }) {
     final changed = <Song>[];
-    var totalWeight = _totalLeastPlayedWeight;
     for (final song in updates) {
       final index = _songIndexById[song.id];
       final previous = _songsById[song.id];
       if (index == null || previous == null) continue;
-      totalWeight -= leastPlayedWeight(previous);
-      totalWeight += leastPlayedWeight(song);
-      _songs[index] = song;
-      _songsById[song.id] = song;
-      changed.add(song);
+      final patchedSong =
+          (!allowPlayCountDecrease && song.playCount < previous.playCount)
+              ? song.copyWith(playCount: previous.playCount)
+              : song;
+      if (previous.title != song.title ||
+          previous.artist != song.artist ||
+          previous.album != song.album ||
+          !listEquals(previous.moodTags, song.moodTags)) {
+        _normalizedSongSearchCache.remove(song.id);
+      }
+      _songs[index] = patchedSong;
+      _songsById[song.id] = patchedSong;
+      changed.add(patchedSong);
     }
-    _totalLeastPlayedWeight = totalWeight;
+    if (changed.isNotEmpty) {
+      _songsRevision++;
+      _rebuildLeastPlayedRules();
+    }
     _songsView = List.unmodifiable(_songs);
-    _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
     _playerManager.updateSongs(changed);
   }
@@ -804,6 +1428,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _searchTimer?.cancel();
     _stateSaveTimer?.cancel();
+    _playerStateCheckpointTimer?.cancel();
     unawaited(_persistPlayerState());
     unawaited(_playingSubscription.cancel());
     unawaited(_songSubscription.cancel());
@@ -811,6 +1436,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _sleepTimer.dispose();
     unawaited(_audioFocusCoordinator?.dispose());
     unawaited(_playerManager.dispose());
+    _scrubbingNotifier.dispose();
     super.dispose();
   }
 
@@ -821,10 +1447,19 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _songIndexById = {
       for (var index = 0; index < songs.length; index++) songs[index].id: index,
     };
-    _totalLeastPlayedWeight =
-        songs.fold<double>(0, (sum, song) => sum + leastPlayedWeight(song));
+    _songsRevision++;
+    _rebuildLeastPlayedRules();
     _normalizedSongSearchCache.clear();
     _invalidateVisibleSongs();
+  }
+
+  void _rebuildLeastPlayedRules() {
+    _leastPlayedRules = LeastPlayedRules(
+      _songs,
+      maxGap: _globalSettings.leastPlayedMaxGap,
+    );
+    _totalLeastPlayedWeight = _leastPlayedRules.totalWeight();
+    _cachedMoodRules = null;
   }
 
   void _replaceTags(List<TagItem> tags) {

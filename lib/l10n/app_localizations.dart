@@ -116,6 +116,12 @@ abstract class AppLocalizations {
   /// **'Tất cả'**
   String get allSongs;
 
+  /// No description provided for @favorites.
+  ///
+  /// In vi, this message translates to:
+  /// **'Yêu thích'**
+  String get favorites;
+
   /// No description provided for @mostPlayed.
   ///
   /// In vi, this message translates to:
@@ -422,77 +428,11 @@ abstract class AppLocalizations {
   /// **'Lưu và quét lại'**
   String get saveAndScan;
 
-  /// No description provided for @outputProfile.
-  ///
-  /// In vi, this message translates to:
-  /// **'Hồ sơ đầu ra'**
-  String get outputProfile;
-
-  /// No description provided for @outputProfileAuto.
-  ///
-  /// In vi, this message translates to:
-  /// **'Tự động'**
-  String get outputProfileAuto;
-
-  /// No description provided for @outputProfileHeadphones.
-  ///
-  /// In vi, this message translates to:
-  /// **'Tai nghe'**
-  String get outputProfileHeadphones;
-
-  /// No description provided for @outputProfileCar.
-  ///
-  /// In vi, this message translates to:
-  /// **'Ô tô'**
-  String get outputProfileCar;
-
-  /// No description provided for @outputProfileSpeaker.
-  ///
-  /// In vi, this message translates to:
-  /// **'Loa'**
-  String get outputProfileSpeaker;
-
-  /// No description provided for @carMode.
-  ///
-  /// In vi, this message translates to:
-  /// **'Chế độ xe'**
-  String get carMode;
-
-  /// No description provided for @carSeatPosition.
-  ///
-  /// In vi, this message translates to:
-  /// **'Vị trí ngồi'**
-  String get carSeatPosition;
-
-  /// No description provided for @carSeatCenter.
-  ///
-  /// In vi, this message translates to:
-  /// **'Giữa'**
-  String get carSeatCenter;
-
-  /// No description provided for @carSeatDriver.
-  ///
-  /// In vi, this message translates to:
-  /// **'Ghế lái'**
-  String get carSeatDriver;
-
-  /// No description provided for @carSeatPassenger.
-  ///
-  /// In vi, this message translates to:
-  /// **'Ghế phụ'**
-  String get carSeatPassenger;
-
   /// No description provided for @eightD.
   ///
   /// In vi, this message translates to:
   /// **'Hiệu ứng 8D'**
   String get eightD;
-
-  /// No description provided for @animatedBackground.
-  ///
-  /// In vi, this message translates to:
-  /// **'Hiệu ứng nền động'**
-  String get animatedBackground;
 
   /// No description provided for @rotationPeriod.
   ///
@@ -764,30 +704,6 @@ abstract class AppLocalizations {
   /// **'Bài có play_count thấp được ưu tiên.'**
   String get leastPlayedDescription;
 
-  /// No description provided for @leastPlayedException.
-  ///
-  /// In vi, this message translates to:
-  /// **'Ngoại lệ'**
-  String get leastPlayedException;
-
-  /// No description provided for @leastPlayedExceptionOn.
-  ///
-  /// In vi, this message translates to:
-  /// **'Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.'**
-  String get leastPlayedExceptionOn;
-
-  /// No description provided for @leastPlayedExceptionOff.
-  ///
-  /// In vi, this message translates to:
-  /// **'Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.'**
-  String get leastPlayedExceptionOff;
-
-  /// No description provided for @leastPlayedChance.
-  ///
-  /// In vi, this message translates to:
-  /// **'Tỷ lệ chọn {percentage}'**
-  String leastPlayedChance(String percentage);
-
   /// No description provided for @byMood.
   ///
   /// In vi, this message translates to:
@@ -847,6 +763,18 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Gắn hoặc sửa mood'**
   String get editMood;
+
+  /// No description provided for @removeFavorite.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bỏ yêu thích'**
+  String get removeFavorite;
+
+  /// No description provided for @addFavorite.
+  ///
+  /// In vi, this message translates to:
+  /// **'Yêu thích'**
+  String get addFavorite;
 
   /// No description provided for @unknown.
   ///
@@ -1136,6 +1064,12 @@ abstract class AppLocalizations {
   /// **'Chưa có bài hát ngoại tuyến.'**
   String get emptyAllSongs;
 
+  /// No description provided for @emptyFavorites.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chưa có bài hát yêu thích.'**
+  String get emptyFavorites;
+
   /// No description provided for @emptyMostPlayed.
   ///
   /// In vi, this message translates to:
@@ -1183,6 +1117,150 @@ abstract class AppLocalizations {
   /// In vi, this message translates to:
   /// **'Âm thanh 3D SoLoud: nguồn âm quay quanh vị trí người nghe.'**
   String get spatialAudioDescription;
+
+  /// No description provided for @unknownTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không rõ tên bài'**
+  String get unknownTitle;
+
+  /// No description provided for @renamePlaylistTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đổi tên playlist'**
+  String get renamePlaylistTitle;
+
+  /// No description provided for @cannotPlay.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể phát \"{title}\": {error}'**
+  String cannotPlay(String title, String error);
+
+  /// No description provided for @sleepTimerFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể hoàn tất hẹn giờ tắt: {error}'**
+  String sleepTimerFailure(String error);
+
+  /// No description provided for @audioFocusFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Lỗi xử lý quyền ưu tiên âm thanh: {error}'**
+  String audioFocusFailure(String error);
+
+  /// No description provided for @audioFocusDenied.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể lấy quyền ưu tiên âm thanh.'**
+  String get audioFocusDenied;
+
+  /// No description provided for @audioStartupFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể khởi động âm thanh: {error}'**
+  String audioStartupFailure(String error);
+
+  /// No description provided for @databaseOpenFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể mở cơ sở dữ liệu: {error}'**
+  String databaseOpenFailure(String error);
+
+  /// No description provided for @playerStateSaveFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể lưu trạng thái phát: {error}'**
+  String playerStateSaveFailure(String error);
+
+  /// No description provided for @outputProfile.
+  ///
+  /// In vi, this message translates to:
+  /// **'Hồ sơ đầu ra'**
+  String get outputProfile;
+
+  /// No description provided for @outputProfileAuto.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tự động'**
+  String get outputProfileAuto;
+
+  /// No description provided for @outputProfileHeadphones.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tai nghe'**
+  String get outputProfileHeadphones;
+
+  /// No description provided for @outputProfileCar.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ô tô'**
+  String get outputProfileCar;
+
+  /// No description provided for @outputProfileSpeaker.
+  ///
+  /// In vi, this message translates to:
+  /// **'Loa'**
+  String get outputProfileSpeaker;
+
+  /// No description provided for @carMode.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chế độ xe'**
+  String get carMode;
+
+  /// No description provided for @carSeatPosition.
+  ///
+  /// In vi, this message translates to:
+  /// **'Vị trí ngồi'**
+  String get carSeatPosition;
+
+  /// No description provided for @carSeatCenter.
+  ///
+  /// In vi, this message translates to:
+  /// **'Giữa'**
+  String get carSeatCenter;
+
+  /// No description provided for @carSeatDriver.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ghế lái'**
+  String get carSeatDriver;
+
+  /// No description provided for @carSeatPassenger.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ghế phụ'**
+  String get carSeatPassenger;
+
+  /// No description provided for @animatedBackground.
+  ///
+  /// In vi, this message translates to:
+  /// **'Hiệu ứng nền động'**
+  String get animatedBackground;
+
+  /// No description provided for @leastPlayedException.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ngoại lệ'**
+  String get leastPlayedException;
+
+  /// No description provided for @leastPlayedExceptionOn.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.'**
+  String get leastPlayedExceptionOn;
+
+  /// No description provided for @leastPlayedExceptionOff.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.'**
+  String get leastPlayedExceptionOff;
+
+  /// No description provided for @leastPlayedChance.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tỷ lệ chọn {percentage}'**
+  String leastPlayedChance(String percentage);
 
   /// No description provided for @eightDStatus.
   ///
@@ -1400,59 +1478,414 @@ abstract class AppLocalizations {
   /// **'Không thể lưu tinh chỉnh không gian.'**
   String get quickSpaceSaveFailed;
 
-  /// No description provided for @unknownTitle.
+  /// No description provided for @songSpatialPresetSaveTooltip.
   ///
   /// In vi, this message translates to:
-  /// **'Không rõ tên bài'**
-  String get unknownTitle;
+  /// **'Mở NamsIdea để chỉnh không gian, tốc độ và cao độ'**
+  String get songSpatialPresetSaveTooltip;
 
-  /// No description provided for @renamePlaylistTitle.
+  /// No description provided for @songSpatialPresetSavedTooltip.
   ///
   /// In vi, this message translates to:
-  /// **'Đổi tên playlist'**
-  String get renamePlaylistTitle;
+  /// **'Chỉnh cấu hình NamsIdea đã lưu'**
+  String get songSpatialPresetSavedTooltip;
 
-  /// No description provided for @cannotPlay.
+  /// No description provided for @songSpatialPresetSaved.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể phát \"{title}\": {error}'**
-  String cannotPlay(String title, String error);
+  /// **'Đã lưu cấu hình không gian cho {song}.'**
+  String songSpatialPresetSaved(Object song);
 
-  /// No description provided for @sleepTimerFailure.
+  /// No description provided for @songSpatialPresetCleared.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể hoàn tất hẹn giờ tắt: {error}'**
-  String sleepTimerFailure(String error);
+  /// **'Đã xóa cấu hình riêng của {song}.'**
+  String songSpatialPresetCleared(Object song);
 
-  /// No description provided for @audioFocusFailure.
+  /// No description provided for @songSpatialPresetClearTitle.
   ///
   /// In vi, this message translates to:
-  /// **'Lỗi xử lý quyền ưu tiên âm thanh: {error}'**
-  String audioFocusFailure(String error);
+  /// **'Xóa cấu hình không gian riêng?'**
+  String get songSpatialPresetClearTitle;
 
-  /// No description provided for @audioFocusDenied.
+  /// No description provided for @songSpatialPresetClearConfirmation.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể lấy quyền ưu tiên âm thanh.'**
-  String get audioFocusDenied;
+  /// **'{song} sẽ dùng cấu hình không gian mặc định của ứng dụng.'**
+  String songSpatialPresetClearConfirmation(Object song);
 
-  /// No description provided for @audioStartupFailure.
+  /// No description provided for @songSpatialPresetRemoveAction.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể khởi động âm thanh: {error}'**
-  String audioStartupFailure(String error);
+  /// **'Xóa'**
+  String get songSpatialPresetRemoveAction;
 
-  /// No description provided for @databaseOpenFailure.
+  /// No description provided for @songSpatialPresetSaveFailure.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể mở cơ sở dữ liệu: {error}'**
-  String databaseOpenFailure(String error);
+  /// **'Không thể lưu cấu hình không gian riêng: {error}'**
+  String songSpatialPresetSaveFailure(Object error);
 
-  /// No description provided for @playerStateSaveFailure.
+  /// No description provided for @leastPlayedMoodShuffle.
   ///
   /// In vi, this message translates to:
-  /// **'Không thể lưu trạng thái phát: {error}'**
-  String playerStateSaveFailure(String error);
+  /// **'Ưu tiên bài ít nghe theo tag'**
+  String get leastPlayedMoodShuffle;
+
+  /// No description provided for @leastPlayedMoodDescription.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chỉ phát bài có tag đã chọn và chưa vượt ngưỡng lượt nghe.'**
+  String get leastPlayedMoodDescription;
+
+  /// No description provided for @blockedLeastPlayedTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bài vượt ngưỡng lượt nghe'**
+  String get blockedLeastPlayedTitle;
+
+  /// No description provided for @lowestLeastPlayedTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bài ít nghe nhất'**
+  String get lowestLeastPlayedTitle;
+
+  /// No description provided for @leastPlayedExceptionsTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ngoại lệ lượt nghe'**
+  String get leastPlayedExceptionsTitle;
+
+  /// No description provided for @disableSelectedExceptions.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tắt ngoại lệ đã chọn'**
+  String get disableSelectedExceptions;
+
+  /// No description provided for @exceptionsDisabled.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đã tắt ngoại lệ cho {count} bài.'**
+  String exceptionsDisabled(int count);
+
+  /// No description provided for @leastPlayedExceptionUpdateFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể cập nhật ngoại lệ: {error}'**
+  String leastPlayedExceptionUpdateFailure(String error);
+
+  /// No description provided for @leastPlayedViewBounds.
+  ///
+  /// In vi, this message translates to:
+  /// **'Lượt nghe: {minViews}–{maxViews}; ngưỡng: {threshold}.'**
+  String leastPlayedViewBounds(int minViews, int maxViews, int threshold);
+
+  /// No description provided for @noBlockedLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không có bài nào vượt ngưỡng lượt nghe.'**
+  String get noBlockedLeastPlayedSongs;
+
+  /// No description provided for @noLeastPlayedExceptions.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chưa có bài nào được đánh dấu ngoại lệ.'**
+  String get noLeastPlayedExceptions;
+
+  /// No description provided for @noLowestLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không có bài nào trong nhóm ít nghe nhất.'**
+  String get noLowestLeastPlayedSongs;
+
+  /// No description provided for @noPlayCountChanges.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không có bài nào thay đổi.'**
+  String get noPlayCountChanges;
+
+  /// No description provided for @noSongMeetsCondition.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không có bài hát nào thỏa điều kiện.'**
+  String get noSongMeetsCondition;
+
+  /// No description provided for @releaseLeastPlayedSong.
+  ///
+  /// In vi, this message translates to:
+  /// **'Mở khóa bài hát'**
+  String get releaseLeastPlayedSong;
+
+  /// No description provided for @releaseSelectedLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Mở khóa bài đã chọn'**
+  String get releaseSelectedLeastPlayedSongs;
+
+  /// No description provided for @releasedLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đã mở khóa {count} bài.'**
+  String releasedLeastPlayedSongs(int count);
+
+  /// No description provided for @rescueLeastPlayedSong.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cứu bài hát'**
+  String get rescueLeastPlayedSong;
+
+  /// No description provided for @rescueSelectedLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cứu bài đã chọn'**
+  String get rescueSelectedLeastPlayedSongs;
+
+  /// No description provided for @rescuedLeastPlayedSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đã cứu {count} bài.'**
+  String rescuedLeastPlayedSongs(int count);
+
+  /// No description provided for @selectSongs.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chọn bài hát'**
+  String get selectSongs;
+
+  /// No description provided for @spaceLivePitchDistort.
+  ///
+  /// In vi, this message translates to:
+  /// **'Thay đổi cao độ'**
+  String get spaceLivePitchDistort;
+
+  /// No description provided for @spaceLivePitchHint.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cao độ thay đổi theo tốc độ phát.'**
+  String get spaceLivePitchHint;
+
+  /// No description provided for @spaceLivePitchNeutralHint.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cao độ ở mức bình thường tại tốc độ 1×.'**
+  String get spaceLivePitchNeutralHint;
+
+  /// No description provided for @spaceLivePitchPreserve.
+  ///
+  /// In vi, this message translates to:
+  /// **'Giữ cao độ'**
+  String get spaceLivePitchPreserve;
+
+  /// No description provided for @spaceLiveTone.
+  ///
+  /// In vi, this message translates to:
+  /// **'Màu âm'**
+  String get spaceLiveTone;
+
+  /// No description provided for @spaceToneAcoustic.
+  ///
+  /// In vi, this message translates to:
+  /// **'Acoustic'**
+  String get spaceToneAcoustic;
+
+  /// No description provided for @spaceToneBalanced.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cân bằng'**
+  String get spaceToneBalanced;
+
+  /// No description provided for @spaceToneBassBoost.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tăng bass'**
+  String get spaceToneBassBoost;
+
+  /// No description provided for @namsIdea.
+  ///
+  /// In vi, this message translates to:
+  /// **'NamsIdea'**
+  String get namsIdea;
+
+  /// No description provided for @namsIdeaTimeline.
+  ///
+  /// In vi, this message translates to:
+  /// **'Timeline phân đoạn'**
+  String get namsIdeaTimeline;
+
+  /// No description provided for @namsIdeaAddSegment.
+  ///
+  /// In vi, this message translates to:
+  /// **'Thêm khúc tại vị trí đang phát'**
+  String get namsIdeaAddSegment;
+
+  /// No description provided for @namsIdeaApplyWholeSong.
+  ///
+  /// In vi, this message translates to:
+  /// **'Áp dụng cho cả bài'**
+  String get namsIdeaApplyWholeSong;
+
+  /// No description provided for @namsIdeaSegmentSettings.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cấu hình phân đoạn'**
+  String get namsIdeaSegmentSettings;
+
+  /// No description provided for @namsIdeaWholeSong.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cấu hình cả bài'**
+  String get namsIdeaWholeSong;
+
+  /// No description provided for @namsIdeaFrom.
+  ///
+  /// In vi, this message translates to:
+  /// **'Từ'**
+  String get namsIdeaFrom;
+
+  /// No description provided for @namsIdeaTo.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đến'**
+  String get namsIdeaTo;
+
+  /// No description provided for @namsIdeaSetStart.
+  ///
+  /// In vi, this message translates to:
+  /// **'Lấy mốc bắt đầu'**
+  String get namsIdeaSetStart;
+
+  /// No description provided for @namsIdeaSetEnd.
+  ///
+  /// In vi, this message translates to:
+  /// **'Lấy mốc kết thúc'**
+  String get namsIdeaSetEnd;
+
+  /// No description provided for @namsIdeaEndOfSong.
+  ///
+  /// In vi, this message translates to:
+  /// **'Hết bài'**
+  String get namsIdeaEndOfSong;
+
+  /// No description provided for @namsIdeaDeleteSegment.
+  ///
+  /// In vi, this message translates to:
+  /// **'Xóa phân đoạn'**
+  String get namsIdeaDeleteSegment;
+
+  /// No description provided for @namsIdeaPitch.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cao độ'**
+  String get namsIdeaPitch;
+
+  /// No description provided for @namsIdeaPreview.
+  ///
+  /// In vi, this message translates to:
+  /// **'Nghe thử'**
+  String get namsIdeaPreview;
+
+  /// No description provided for @namsIdeaOriginalPitch.
+  ///
+  /// In vi, this message translates to:
+  /// **'Gốc'**
+  String get namsIdeaOriginalPitch;
+
+  /// No description provided for @namsIdeaResetPitch.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đặt lại 0 st'**
+  String get namsIdeaResetPitch;
+
+  /// No description provided for @namsIdeaSpeed.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tốc độ phát'**
+  String get namsIdeaSpeed;
+
+  /// No description provided for @namsIdeaResetSpeed.
+  ///
+  /// In vi, this message translates to:
+  /// **'Đặt lại 1.00x'**
+  String get namsIdeaResetSpeed;
+
+  /// No description provided for @namsIdeaSpatialMode.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chế độ không gian'**
+  String get namsIdeaSpatialMode;
+
+  /// No description provided for @namsIdeaRoom.
+  ///
+  /// In vi, this message translates to:
+  /// **'Phòng'**
+  String get namsIdeaRoom;
+
+  /// No description provided for @namsIdeaPreviewFailure.
+  ///
+  /// In vi, this message translates to:
+  /// **'Không thể áp dụng thử cấu hình âm thanh.'**
+  String get namsIdeaPreviewFailure;
+
+  /// No description provided for @play.
+  ///
+  /// In vi, this message translates to:
+  /// **'Phát'**
+  String get play;
+
+  /// No description provided for @pause.
+  ///
+  /// In vi, this message translates to:
+  /// **'Tạm dừng'**
+  String get pause;
+
+  /// No description provided for @undo.
+  ///
+  /// In vi, this message translates to:
+  /// **'Hoàn tác'**
+  String get undo;
+
+  /// No description provided for @leastPlayedMaxGapTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Ngưỡng hợp lệ ít nghe (min + {gap})'**
+  String leastPlayedMaxGapTitle(int gap);
+
+  /// No description provided for @leastPlayedMaxGapHelp.
+  ///
+  /// In vi, this message translates to:
+  /// **'Bài hát có lượt nghe <= thấp nhất + {gap} sẽ được tham gia trộn Ít nghe nhất (mặc định: 4).'**
+  String leastPlayedMaxGapHelp(int gap);
+
+  /// No description provided for @leastPlayedImbalanceTitle.
+  ///
+  /// In vi, this message translates to:
+  /// **'Mất cân bằng lượt nghe'**
+  String get leastPlayedImbalanceTitle;
+
+  /// No description provided for @leastPlayedImbalanceMessage.
+  ///
+  /// In vi, this message translates to:
+  /// **'Chỉ còn duy nhất bài \"{title}\" hợp lệ ({blockedCount} bài khác đều vượt ngưỡng {threshold} lượt nghe). Bạn có muốn cứu bài này để khôi phục cân bằng không?'**
+  String leastPlayedImbalanceMessage(
+      String title, int blockedCount, int threshold);
+
+  /// No description provided for @leastPlayedImbalanceRescueAction.
+  ///
+  /// In vi, this message translates to:
+  /// **'Cứu bài này'**
+  String get leastPlayedImbalanceRescueAction;
+
+  /// No description provided for @leastPlayedImbalanceLaterAction.
+  ///
+  /// In vi, this message translates to:
+  /// **'Để sau'**
+  String get leastPlayedImbalanceLaterAction;
+
+  /// No description provided for @tagEffectiveViews.
+  ///
+  /// In vi, this message translates to:
+  /// **'{effective} lượt trong tag (tổng {total})'**
+  String tagEffectiveViews(int effective, int total);
 }
 
 class _AppLocalizationsDelegate

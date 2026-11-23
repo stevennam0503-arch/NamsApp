@@ -1,0 +1,23 @@
+Lệnh
+Tạo ra
+Dùng khi nào
+
+.\tools\generate_readme_all.ps1 -Index
+Tạo ra: ReadmeIndex (nhỏ)
+Dùng khi nào: Bắt đầu việc mới, bạn không biết cần gửi file nào
+
+.\tools\generate_readme_all.ps1 -Changed
+Tạo ra: ReadmeChanged
+Dùng khi nào: Sau khi AI trong VS Code sửa code, để mình kiểm tra
+
+.\tools\generate_readme_all.ps1 -Lite	
+ReadmeAllLite	
+Bản đầy đủ như ReadmeAll cũ (gồm cả test/ và file dịch chuỗi .arb), dùng khi cần kiểm tra cả bộ test hoặc lưu trữ trọn gói.
+
+.\tools\generate_readme_all.ps1 -Files "lib/data/*.dart"
+Tạo ra: ReadmeFiles
+Dùng khi nào: Mình nói cần đọc file nào thì bạn gửi đúng file đó
+
+.\tools\generate_readme_all.ps1
+Tạo ra: ReadmeAll
+Dùng khi nào: Như cũ, đã bỏ phần thừa

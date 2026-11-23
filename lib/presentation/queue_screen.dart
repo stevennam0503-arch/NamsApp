@@ -31,9 +31,13 @@ class QueueScreen extends StatelessWidget {
               onReorderItem: controller.reorderQueue,
               itemBuilder: (context, index) {
                 final song = queue[index];
-                final isCurrent = song.id == controller.currentSong?.id;
+                var occurrence = 0;
+                for (var i = 0; i < index; i++) {
+                  if (queue[i].id == song.id) occurrence++;
+                }
+                final isCurrent = index == controller.player.queueIndex;
                 return ListTile(
-                  key: ValueKey(song.id),
+                  key: ValueKey('${song.id}#$occurrence'),
                   leading: Icon(
                     isCurrent ? Icons.equalizer : Icons.music_note,
                     color: isCurrent

@@ -82,4 +82,51 @@ void main() {
     await interruptions.close();
     await noisy.close();
   });
+
+  test(
+      'does not resume after cancellation or an interruption over five minutes',
+      () async {
+    final interruptions = StreamController<AudioInterruptionEvent>.broadcast();
+    final noisy = StreamController<void>.broadcast();
+    var playing = true;
+    var now = DateTime(2026, 1, 1);
+    var playCount = 0;
+    final coordinator = AudioFocusCoordinator(
+      interruptions: interruptions.stream,
+      becomingNoisy: noisy.stream,
+      isPlaying: () => playing,
+      pause: () async {
+        playing = false;
+      },
+      play: () async {
+        playing = true;
+        playCount++;
+      },
+      onError: (error) => fail('$error'),
+      clock: () => now,
+    );
+
+    interruptions
+        .add(AudioInterruptionEvent(true, AudioInterruptionType.pause));
+    await Future<void>.delayed(Duration.zero);
+    coordinator.cancelPendingResume();
+    interruptions
+        .add(AudioInterruptionEvent(false, AudioInterruptionType.pause));
+    await Future<void>.delayed(Duration.zero);
+    expect(playCount, 0);
+
+    playing = true;
+    interruptions
+        .add(AudioInterruptionEvent(true, AudioInterruptionType.pause));
+    await Future<void>.delayed(Duration.zero);
+    now = now.add(const Duration(minutes: 5, seconds: 1));
+    interruptions
+        .add(AudioInterruptionEvent(false, AudioInterruptionType.pause));
+    await Future<void>.delayed(Duration.zero);
+    expect(playCount, 0);
+
+    await coordinator.dispose();
+    await interruptions.close();
+    await noisy.close();
+  });
 }

@@ -7,16 +7,28 @@ final RouteObserver<PageRoute<dynamic>> oceanWaveRouteObserver =
     RouteObserver<PageRoute<dynamic>>();
 Future<void> _videoDisposalBarrier = Future<void>.value();
 
+Future<void> waitForVideoDisposalBarrier() => _videoDisposalBarrier;
+
+void enqueueVideoDisposal(Future<void> Function() disposeTask) {
+  _videoDisposalBarrier = _videoDisposalBarrier.then(
+    (_) => disposeTask().catchError((Object _, StackTrace __) {}),
+  );
+}
+
 class OceanWaveBackdrop extends StatefulWidget {
   const OceanWaveBackdrop({
     required this.child,
     required this.animated,
+    this.readyForPlayback = true,
+    this.paused = false,
     this.borderRadius,
     super.key,
   });
 
   final Widget child;
   final bool animated;
+  final bool readyForPlayback;
+  final bool paused;
   final BorderRadius? borderRadius;
 
   @override
@@ -27,11 +39,14 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
     with WidgetsBindingObserver, RouteAware {
   VideoPlayerController? _videoController;
   Future<bool>? _videoInitialization;
+  Timer? _videoStartTimer;
   PageRoute<dynamic>? _route;
   bool _routeIsTop = true;
   bool _appResumed = true;
 
-  bool get _shouldPlay => widget.animated && _routeIsTop && _appResumed;
+  bool get _shouldRetainVideo =>
+      widget.animated && widget.readyForPlayback && _routeIsTop && _appResumed;
+  bool get _shouldPlay => _shouldRetainVideo && !widget.paused;
 
   @override
   void initState() {
@@ -55,7 +70,11 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
   @override
   void didUpdateWidget(covariant OceanWaveBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.animated != widget.animated) _syncVideo();
+    if (oldWidget.animated != widget.animated ||
+        oldWidget.readyForPlayback != widget.readyForPlayback ||
+        oldWidget.paused != widget.paused) {
+      _syncVideo();
+    }
   }
 
   @override
@@ -83,9 +102,19 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
   }
 
   void _syncVideo() {
-    if (!_shouldPlay) {
+    if (!_shouldRetainVideo) {
       _releaseVideo();
       return;
+    }
+
+    if (widget.paused) {
+      _videoStartTimer?.cancel();
+      _videoStartTimer = null;
+      final pausedController = _videoController;
+      if (pausedController?.value.isInitialized == true &&
+          pausedController!.value.isPlaying) {
+        unawaited(pausedController.pause());
+      }
     }
 
     final existingController = _videoController;
@@ -97,30 +126,45 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
       return;
     }
 
-    final controller = VideoPlayerController.asset(
-      'assets/branding/ocean_wave.mp4',
-      videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-    );
-    _videoController = controller;
-    _videoInitialization = _initializeVideo(controller);
+    if (_videoStartTimer != null) return;
+    _videoStartTimer = Timer(const Duration(milliseconds: 900), () {
+      _videoStartTimer = null;
+      if (!mounted || !_shouldRetainVideo || _videoController != null) return;
+      final controller = VideoPlayerController.asset(
+        'assets/branding/ocean_wave.mp4',
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      );
+      _videoController = controller;
+      _videoInitialization = _initializeVideo(controller);
+      setState(() {});
+    });
   }
 
   Future<bool> _initializeVideo(VideoPlayerController controller) async {
     try {
-      await _videoDisposalBarrier;
-      if (!mounted || !widget.animated || _videoController != controller) {
+      await waitForVideoDisposalBarrier();
+      if (!mounted || !_shouldRetainVideo || _videoController != controller) {
         return false;
       }
       await controller.initialize();
-      if (!mounted || !widget.animated || _videoController != controller) {
+      if (!mounted || !_shouldRetainVideo || _videoController != controller) {
         return false;
       }
       await controller.setLooping(true);
       await controller.setVolume(0);
-      if (!mounted || !widget.animated || _videoController != controller) {
+      if (!mounted || !_shouldRetainVideo || _videoController != controller) {
         return false;
       }
-      if (_shouldPlay) await controller.play();
+      if (widget.paused) {
+        await controller.seekTo(const Duration(milliseconds: 500));
+        if (widget.paused) {
+          await controller.pause();
+        } else if (_shouldPlay) {
+          await controller.play();
+        }
+      } else if (_shouldPlay) {
+        await controller.play();
+      }
       if (mounted) setState(() {});
       return true;
     } on Object catch (error, stackTrace) {
@@ -142,12 +186,14 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
   }
 
   void _releaseVideo() {
+    _videoStartTimer?.cancel();
+    _videoStartTimer = null;
     final controller = _videoController;
     final initialization = _videoInitialization;
     _videoController = null;
     _videoInitialization = null;
     if (controller != null && initialization != null) {
-      _videoDisposalBarrier = _videoDisposalBarrier.then((_) async {
+      enqueueVideoDisposal(() async {
         await initialization;
         await controller.dispose();
       });
@@ -176,29 +222,35 @@ class _OceanWaveBackdropState extends State<OceanWaveBackdrop>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            FutureBuilder<bool>(
-              future: _videoInitialization,
-              builder: (context, snapshot) {
-                final controller = _videoController;
-                if (snapshot.data != true ||
-                    controller == null ||
-                    !controller.value.isInitialized) {
-                  return const SizedBox.shrink();
-                }
-                final size = controller.value.size;
-                if (size.isEmpty) return const SizedBox.shrink();
-
-                return Positioned.fill(
-                  child: FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                      width: size.width,
-                      height: size.height,
-                      child: VideoPlayer(controller),
-                    ),
-                  ),
-                );
-              },
+            Positioned.fill(
+              child: FutureBuilder<bool>(
+                future: _videoInitialization,
+                builder: (context, snapshot) {
+                  final controller = _videoController;
+                  final ready = snapshot.data == true &&
+                      controller != null &&
+                      controller.value.isInitialized &&
+                      !controller.value.size.isEmpty;
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: ready
+                        ? SizedBox.expand(
+                            key: ValueKey(controller),
+                            child: FittedBox(
+                              fit: BoxFit.cover,
+                              child: SizedBox(
+                                width: controller.value.size.width,
+                                height: controller.value.size.height,
+                                child: VideoPlayer(controller),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.expand(
+                            key: ValueKey('video-not-ready'),
+                          ),
+                  );
+                },
+              ),
             ),
             const Positioned.fill(
               child: ColoredBox(color: Color(0x3306162D)),

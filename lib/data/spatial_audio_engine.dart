@@ -19,9 +19,14 @@ class SpatialAudioEngine {
   double? _rotationSeconds;
   double? _panWidth;
   CarSeatPosition _carSeatPosition = CarSeatPosition.center;
-  double _liveSpaceWidth = 0.75;
-  double _liveSpaceDepth = 0.55;
+  double _liveSpaceWidth = defaultLiveSpaceWidth;
+  double _liveSpaceDepth = defaultLiveSpaceDepth;
   LiveSpaceRoomPreset _liveSpacePreset = LiveSpaceRoomPreset.liveHall;
+  LiveSpaceTonePreset _liveSpaceTone = LiveSpaceTonePreset.balanced;
+  bool _globalBiquadActive = false;
+  bool _globalEqualizerActive = false;
+  bool _globalEchoActive = false;
+  bool _globalFreeverbActive = false;
 
   bool get enabled => _enabled;
   bool get liveSpaceEnabled => _liveSpaceEnabled;
@@ -46,6 +51,7 @@ class SpatialAudioEngine {
         liveSpaceWidth: _liveSpaceWidth,
         liveSpaceDepth: _liveSpaceDepth,
         liveSpacePreset: _liveSpacePreset,
+        liveSpaceTone: _liveSpaceTone,
       );
 
   void setWarmth(double warmthDb) {
@@ -89,10 +95,12 @@ class SpatialAudioEngine {
     required double width,
     required double depth,
     required LiveSpaceRoomPreset preset,
+    required LiveSpaceTonePreset tone,
   }) {
     _liveSpaceWidth = width.clamp(0.0, 1.0);
     _liveSpaceDepth = depth.clamp(0.0, 1.0);
     _liveSpacePreset = preset;
+    _liveSpaceTone = tone;
   }
 
   void setProfile(OutputProfile profile,
@@ -109,50 +117,220 @@ class SpatialAudioEngine {
     if (!preservePhase) _phase.reset(phase: 0);
   }
 
-  void attachSpatialFilters(
-    AudioSource source, {
-    required SpatialFilterPlan plan,
-  }) {
+  ({
+    ({bool Function() isActive, void Function() activate}) biquad,
+    ({bool Function() isActive, void Function() activate}) equalizer,
+    ({bool Function() isActive, void Function() activate}) echo,
+    ({bool Function() isActive, void Function() activate}) freeverb,
+    ({bool Function() isActive, void Function() activate}) pitchShift,
+  }) sourceFilterControls(AudioSource source) {
     final filters = source.filters;
-    final removesFilterFromActiveSource = source.handles.isNotEmpty &&
-        ((filters.biquadFilter.isActive && !plan.biquad) ||
-            (filters.equalizerFilter.isActive && !plan.equalizer) ||
-            (filters.echoFilter.isActive && !plan.echo) ||
-            (filters.freeverbFilter.isActive && !plan.freeverb));
-    if (removesFilterFromActiveSource) {
-      throw StateError('Cannot remove filters while source voices are active.');
-    }
-    if (plan.biquad && !filters.biquadFilter.isActive) {
-      filters.biquadFilter.activate();
-    } else if (!plan.biquad && filters.biquadFilter.isActive) {
-      filters.biquadFilter.deactivate();
-    }
-    if (plan.equalizer && !filters.equalizerFilter.isActive) {
-      filters.equalizerFilter.activate();
-    } else if (!plan.equalizer && filters.equalizerFilter.isActive) {
-      filters.equalizerFilter.deactivate();
-    }
-    if (plan.echo && !filters.echoFilter.isActive) {
-      filters.echoFilter.activate();
-    } else if (!plan.echo && filters.echoFilter.isActive) {
-      filters.echoFilter.deactivate();
-    }
-    if (plan.freeverb && !filters.freeverbFilter.isActive) {
-      filters.freeverbFilter.activate();
-    } else if (!plan.freeverb && filters.freeverbFilter.isActive) {
-      filters.freeverbFilter.deactivate();
+    return (
+      biquad: (
+        isActive: () => filters.biquadFilter.isActive,
+        activate: filters.biquadFilter.activate,
+      ),
+      equalizer: (
+        isActive: () => filters.equalizerFilter.isActive,
+        activate: filters.equalizerFilter.activate,
+      ),
+      echo: (
+        isActive: () => filters.echoFilter.isActive,
+        activate: filters.echoFilter.activate,
+      ),
+      freeverb: (
+        isActive: () => filters.freeverbFilter.isActive,
+        activate: filters.freeverbFilter.activate,
+      ),
+      pitchShift: (
+        isActive: () => filters.pitchShiftFilter.isActive,
+        activate: filters.pitchShiftFilter.activate,
+      ),
+    );
+  }
+
+  ({
+    ({
+      bool Function() isActive,
+      void Function() activate,
+      void Function() deactivate,
+    }) biquad,
+    ({
+      bool Function() isActive,
+      void Function() activate,
+      void Function() deactivate,
+    }) equalizer,
+    ({
+      bool Function() isActive,
+      void Function() activate,
+      void Function() deactivate,
+    }) echo,
+    ({
+      bool Function() isActive,
+      void Function() activate,
+      void Function() deactivate,
+    }) freeverb,
+  }) globalFilterControls() {
+    final filters = _soloud.filters;
+    return (
+      biquad: (
+        isActive: () => filters.biquadResonantFilter.isActive,
+        activate: filters.biquadResonantFilter.activate,
+        deactivate: filters.biquadResonantFilter.deactivate,
+      ),
+      equalizer: (
+        isActive: () => filters.equalizerFilter.isActive,
+        activate: filters.equalizerFilter.activate,
+        deactivate: filters.equalizerFilter.deactivate,
+      ),
+      echo: (
+        isActive: () => filters.echoFilter.isActive,
+        activate: filters.echoFilter.activate,
+        deactivate: filters.echoFilter.deactivate,
+      ),
+      freeverb: (
+        isActive: () => filters.freeverbFilter.isActive,
+        activate: filters.freeverbFilter.activate,
+        deactivate: filters.freeverbFilter.deactivate,
+      ),
+    );
+  }
+
+  void initializeActivatedGlobalFilter(String kind) {
+    final filters = _soloud.filters;
+    switch (kind) {
+      case 'biquad':
+        final biquad = filters.biquadResonantFilter;
+        biquad.wet.value = 0.0;
+        biquad.type.value = 0.0;
+        biquad.frequency.value = 16000.0;
+        biquad.resonance.value = 0.65;
+      case 'freeverb':
+        final freeverb = filters.freeverbFilter;
+        freeverb.wet.value = 0.0;
+        freeverb.damp.value = 0.5;
+        freeverb.width.value = 1.0;
+        freeverb.roomSize.value = 0.35;
+      case 'echo':
+        final echo = filters.echoFilter;
+        echo.wet.value = 0.0;
+        echo.delay.value = 0.08;
+        echo.decay.value = 0.25;
+        echo.filter.value = 0.5;
+      case 'equalizer':
+        filters.equalizerFilter.wet.value = 0.0;
     }
   }
 
-  void detachSpatialFilters(AudioSource source) {
-    if (source.handles.isNotEmpty) {
-      throw StateError('Cannot detach filters while source voices are active.');
+  void resetGlobalFilterCache() {
+    _globalBiquadActive = false;
+    _globalEqualizerActive = false;
+    _globalEchoActive = false;
+    _globalFreeverbActive = false;
+    _voiceDspStates.clear();
+  }
+
+  void syncGlobalSpatialFilters(SpatialFilterPlan plan) {
+    final controls = globalFilterControls();
+
+    if (plan.biquad && !controls.biquad.isActive()) {
+      controls.biquad.activate();
+      initializeActivatedGlobalFilter('biquad');
     }
-    final filters = source.filters;
-    if (filters.biquadFilter.isActive) filters.biquadFilter.deactivate();
-    if (filters.equalizerFilter.isActive) filters.equalizerFilter.deactivate();
-    if (filters.echoFilter.isActive) filters.echoFilter.deactivate();
-    if (filters.freeverbFilter.isActive) filters.freeverbFilter.deactivate();
+    _globalBiquadActive = plan.biquad;
+
+    if (plan.freeverb && !controls.freeverb.isActive()) {
+      controls.freeverb.activate();
+      initializeActivatedGlobalFilter('freeverb');
+    }
+    _globalFreeverbActive = plan.freeverb;
+
+    if (plan.equalizer && !controls.equalizer.isActive()) {
+      controls.equalizer.activate();
+      initializeActivatedGlobalFilter('equalizer');
+    }
+    _globalEqualizerActive = plan.equalizer;
+
+    if (plan.echo && !controls.echo.isActive()) {
+      controls.echo.activate();
+      initializeActivatedGlobalFilter('echo');
+    }
+    _globalEchoActive = plan.echo;
+
+    // Deactivate unneeded global filters in reverse activation order so SoLoud
+    // removes from the tail of the global filter array without slot shifting.
+    if (!plan.echo && controls.echo.isActive()) {
+      controls.echo.deactivate();
+    }
+    if (!plan.equalizer && controls.equalizer.isActive()) {
+      controls.equalizer.deactivate();
+    }
+    if (!plan.freeverb && controls.freeverb.isActive()) {
+      controls.freeverb.deactivate();
+    }
+    if (!plan.biquad && controls.biquad.isActive()) {
+      controls.biquad.deactivate();
+    }
+
+    if (!plan.biquad && !plan.freeverb && !plan.equalizer && !plan.echo) {
+      _voiceDspStates.clear();
+    }
+  }
+
+  void attachSpatialFilters(
+    AudioSource source, {
+    required SpatialFilterPlan plan,
+    bool syncGlobal = true,
+  }) {
+    final filters = sourceFilterControls(source);
+    final removesFilter = (filters.biquad.isActive() && !plan.biquad) ||
+        (filters.equalizer.isActive() && !plan.equalizer) ||
+        (filters.echo.isActive() && !plan.echo) ||
+        (filters.freeverb.isActive() && !plan.freeverb) ||
+        (filters.pitchShift.isActive() && !plan.pitchShift);
+    if (removesFilter) {
+      throw StateError(
+        'Cannot remove per-source filters from an AudioSource; replace it instead.',
+      );
+    }
+    if (plan.pitchShift && !filters.pitchShift.isActive()) {
+      filters.pitchShift.activate();
+    }
+    if (syncGlobal) {
+      syncGlobalSpatialFilters(plan);
+    }
+  }
+
+  bool pitchShiftFilterActive(AudioSource source) =>
+      sourceFilterControls(source).pitchShift.isActive();
+
+  void setPitchShiftFilterActive(
+    AudioSource source, {
+    required bool active,
+  }) {
+    final filter = sourceFilterControls(source).pitchShift;
+    if (active && !filter.isActive()) {
+      filter.activate();
+    } else if (!active && filter.isActive()) {
+      throw StateError(
+        'Cannot deactivate pitch-shift filter on an existing AudioSource.',
+      );
+    }
+  }
+
+  void setPitchShiftForVoice(
+    AudioSource source,
+    SoundHandle handle, {
+    required double shift,
+    required double wet,
+  }) {
+    final filter = source.filters.pitchShiftFilter;
+    if (wet == 0) {
+      filter.wet(soundHandle: handle).value = 0.0;
+      return;
+    }
+    filter.shift(soundHandle: handle).value = shift;
+    filter.wet(soundHandle: handle).value = wet;
   }
 
   void update(double dtSeconds) {
@@ -190,6 +368,7 @@ class SpatialAudioEngine {
     double volume = 1.0,
     bool force = false,
     bool updateVolume = true,
+    bool updateFilters = true,
   }) {
     if (!_enabled && !force) return;
     if (!_soloud.getIsValidVoiceHandle(handle)) return;
@@ -214,7 +393,13 @@ class SpatialAudioEngine {
 
     final left = pan.left.clamp(-1.0, 1.0);
     final right = pan.right.clamp(-1.0, 1.0);
-    _soloud.setPanAbsolute(handle, left, right);
+    final previous = _voiceDspStates[handle.id];
+    if (force ||
+        previous == null ||
+        !_near(previous.panLeft, left, 0.002) ||
+        !_near(previous.panRight, right, 0.002)) {
+      _soloud.setPanAbsolute(handle, left, right);
+    }
 
     final highFrequencyCeiling = isTws ||
             _profile == OutputProfile.headphones ||
@@ -263,9 +448,9 @@ class SpatialAudioEngine {
       liveSpaceWidth: _liveSpaceWidth,
       liveSpaceDepth: _liveSpaceDepth,
       liveSpacePreset: _liveSpacePreset,
+      liveSpaceTone: _liveSpaceTone,
     );
 
-    final previous = _voiceDspStates[handle.id];
     final lowPassChanged =
         force || previous == null || !_near(previous.lowPass, lowPass, 20.0);
     final reverbWetChanged = force ||
@@ -279,14 +464,12 @@ class SpatialAudioEngine {
     final initializeStaticFilters =
         force || previous == null || profileChanged || modeChanged;
 
-    if (source != null &&
+    if (updateFilters &&
         (lowPassChanged ||
             reverbWetChanged ||
             biquadWetChanged ||
             initializeStaticFilters)) {
       _setSourceFilters(
-        source,
-        handle,
         lowPass,
         biquadWet,
         reverbWet,
@@ -308,12 +491,14 @@ class SpatialAudioEngine {
     }
 
     _voiceDspStates[handle.id] = _VoiceDspState(
-      lowPass: source != null && lowPassChanged ? lowPass : previous?.lowPass,
+      panLeft: left,
+      panRight: right,
+      lowPass: updateFilters && lowPassChanged ? lowPass : previous?.lowPass,
       biquadWet:
-          source != null && biquadWetChanged ? biquadWet : previous?.biquadWet,
+          updateFilters && biquadWetChanged ? biquadWet : previous?.biquadWet,
       reverbWet:
-          source != null && reverbWetChanged ? reverbWet : previous?.reverbWet,
-      roomSize: source != null && initializeStaticFilters
+          updateFilters && reverbWetChanged ? reverbWet : previous?.reverbWet,
+      roomSize: updateFilters && initializeStaticFilters
           ? roomSize
           : previous?.roomSize,
       profile: _profile,
@@ -321,6 +506,7 @@ class SpatialAudioEngine {
       liveSpaceWidth: _liveSpaceWidth,
       liveSpaceDepth: _liveSpaceDepth,
       liveSpacePreset: _liveSpacePreset,
+      liveSpaceTone: _liveSpaceTone,
       effectiveVolume:
           updateVolume ? effectiveVolume : previous?.effectiveVolume,
     );
@@ -332,6 +518,7 @@ class SpatialAudioEngine {
     double volume = 1.0,
     bool force = false,
     bool updateVolume = true,
+    bool updateFilters = true,
   }) {
     if (!_liveSpaceEnabled && !force) return;
     if (!_soloud.getIsValidVoiceHandle(handle)) return;
@@ -341,9 +528,10 @@ class SpatialAudioEngine {
       room: _liveSpacePreset,
       width: _liveSpaceWidth,
       depth: _liveSpaceDepth,
+      tone: _liveSpaceTone,
+      debugEq: liveSpaceDebugEq,
     );
 
-    // Keep wide stereo pan for stage without collapsing the field
     _soloud.setPanAbsolute(handle, 1.0, 1.0);
 
     final effectiveVolume = spatialVoiceTargetVolume(
@@ -358,6 +546,7 @@ class SpatialAudioEngine {
       liveSpaceWidth: _liveSpaceWidth,
       liveSpaceDepth: _liveSpaceDepth,
       liveSpacePreset: _liveSpacePreset,
+      liveSpaceTone: _liveSpaceTone,
     );
 
     final previous = _voiceDspStates[handle.id];
@@ -366,13 +555,12 @@ class SpatialAudioEngine {
         !_near(previous.liveSpaceWidth, _liveSpaceWidth, 0.02) ||
         !_near(previous.liveSpaceDepth, _liveSpaceDepth, 0.02) ||
         previous.liveSpacePreset != _liveSpacePreset ||
+        previous.liveSpaceTone != _liveSpaceTone ||
         previous.profile != _profile ||
         previous.liveSpaceEnabled != true;
 
-    if (source != null && liveTuningChanged) {
+    if (updateFilters && liveTuningChanged) {
       _setLiveSpaceFilters(
-        source,
-        handle,
         acoustics,
         smoothBiquadTransition:
             _liveSpacePreset == LiveSpaceRoomPreset.underwater ||
@@ -397,6 +585,7 @@ class SpatialAudioEngine {
       liveSpaceWidth: _liveSpaceWidth,
       liveSpaceDepth: _liveSpaceDepth,
       liveSpacePreset: _liveSpacePreset,
+      liveSpaceTone: _liveSpaceTone,
       effectiveVolume:
           updateVolume ? effectiveVolume : previous?.effectiveVolume,
     );
@@ -439,30 +628,13 @@ class SpatialAudioEngine {
   }) {
     if (!_soloud.getIsValidVoiceHandle(handle)) return;
 
-    _soloud.set3dSourcePosition(handle, 0.0, 0.0, 1.0);
+    final clampedVolume = volume.clamp(0.0, 1.0).toDouble();
+    _soloud.setVolume(handle, clampedVolume);
+    if (clampedVolume >= 0.01) {
+      _soloud.set3dSourcePosition(handle, 0.0, 0.0, 1.0);
+    }
     _soloud.setPanAbsolute(handle, 1.0, 1.0);
     _voiceDspStates.remove(handle.id);
-    if (source != null) {
-      if (source.filters.biquadFilter.isActive) {
-        final biquad = source.filters.biquadFilter;
-        if (_liveSpacePreset == LiveSpaceRoomPreset.underwater) {
-          biquad.frequency(soundHandle: handle).fadeFilterParameter(
-                to: 11500.0,
-                time: _underwaterFilterFadeDuration,
-              );
-          biquad.wet(soundHandle: handle).fadeFilterParameter(
-                to: 0.0,
-                time: _underwaterFilterFadeDuration,
-              );
-        } else {
-          biquad.wet(soundHandle: handle).value = 0.0;
-        }
-      }
-      if (source.filters.freeverbFilter.isActive) {
-        source.filters.freeverbFilter.wet(soundHandle: handle).value = 0.0;
-      }
-    }
-    _soloud.setVolume(handle, volume.clamp(0.0, 1.0));
   }
 
   void applyVoiceState(
@@ -479,8 +651,6 @@ class SpatialAudioEngine {
       );
 
   void _setSourceFilters(
-    AudioSource source,
-    SoundHandle handle,
     double cutoffHz,
     double biquadWet,
     double reverbWet,
@@ -491,107 +661,127 @@ class SpatialAudioEngine {
     required bool initializeStaticParameters,
     required bool isTws,
   }) {
-    if (spatialDebugEightDFilters && source.filters.biquadFilter.isActive) {
+    final filters = _soloud.filters;
+    if (initializeStaticParameters && _globalEqualizerActive) {
+      filters.equalizerFilter.wet.value = equalizerWetForSpatialMode(
+        liveSpaceEnabled: false,
+        room: _liveSpacePreset,
+        tone: _liveSpaceTone,
+      );
+    }
+    if (initializeStaticParameters && _globalEchoActive) {
+      filters.echoFilter.wet.value = 0.0;
+    }
+
+    if (spatialDebugEightDFilters && _globalBiquadActive) {
+      final biquad = filters.biquadResonantFilter;
       if (initializeStaticParameters) {
-        source.filters.biquadFilter.type(soundHandle: handle).value = 0.0;
-        source.filters.biquadFilter.resonance(soundHandle: handle).value = 0.65;
+        biquad.type.value = 0.0;
+        biquad.resonance.value = 0.65;
       }
       if (initializeStaticParameters || updateBiquadWet) {
-        source.filters.biquadFilter.wet(soundHandle: handle).value = biquadWet;
+        biquad.wet.value = biquadWet.clamp(0.0, 1.0);
       }
       if (updateLowPass) {
-        final maximumCutoff = isTws
-            ? 18500.0
-            : _profile == OutputProfile.headphones ||
-                    _profile == OutputProfile.auto
-                ? 18000.0
-                : 16500.0;
-        source.filters.biquadFilter.frequency(soundHandle: handle).value =
-            cutoffHz.clamp(10.0, maximumCutoff);
+        biquad.frequency.value = cutoffHz.clamp(10.0, 16000.0);
       }
     }
 
-    if (spatialDebugEightDFilters && source.filters.freeverbFilter.isActive) {
+    if (spatialDebugEightDFilters && _globalFreeverbActive) {
+      final freeverb = filters.freeverbFilter;
       if (initializeStaticParameters) {
-        source.filters.freeverbFilter.damp(soundHandle: handle).value =
-            isTws ? 0.75 : 0.5;
-        source.filters.freeverbFilter.width(soundHandle: handle).value = 1.0;
-        source.filters.freeverbFilter.roomSize(soundHandle: handle).value =
-            roomSize;
+        freeverb.damp.value = isTws ? 0.75 : 0.5;
+        freeverb.width.value = 1.0;
+        freeverb.roomSize.value = roomSize.clamp(0.0, 1.0);
       }
       if (updateReverbWet) {
-        source.filters.freeverbFilter.wet(soundHandle: handle).value =
-            reverbWet.clamp(0.0, 1.0);
+        freeverb.wet.value = reverbWet.clamp(0.0, 1.0);
       }
     }
   }
 
   void _setLiveSpaceFilters(
-      AudioSource source, SoundHandle handle, LiveSpaceAcoustics acoustics,
-      {required bool smoothBiquadTransition}) {
-    if (source.filters.biquadFilter.isActive) {
-      final biquad = source.filters.biquadFilter;
-      biquad.type(soundHandle: handle).value = 0.0;
+    LiveSpaceAcoustics acoustics, {
+    required bool smoothBiquadTransition,
+  }) {
+    final filters = _soloud.filters;
+    if (_globalBiquadActive) {
+      final biquad = filters.biquadResonantFilter;
+      biquad.type.value = 0.0;
+      final frequency = biquad.frequency;
+      final wet = biquad.wet;
+      final targetFrequency = acoustics.biquadFrequencyHz.clamp(10.0, 16000.0);
+      final targetWet = acoustics.biquadWet.clamp(0.0, 1.0);
       if (smoothBiquadTransition) {
-        biquad.frequency(soundHandle: handle).fadeFilterParameter(
-              to: acoustics.biquadFrequencyHz,
-              time: _underwaterFilterFadeDuration,
-            );
-        biquad.wet(soundHandle: handle).fadeFilterParameter(
-              to: acoustics.biquadWet,
-              time: _underwaterFilterFadeDuration,
-            );
+        try {
+          frequency.fadeFilterParameter(
+            to: targetFrequency,
+            time: _underwaterFilterFadeDuration,
+          );
+        } on Object {
+          frequency.value = targetFrequency;
+        }
+        try {
+          wet.fadeFilterParameter(
+            to: targetWet,
+            time: _underwaterFilterFadeDuration,
+          );
+        } on Object {
+          wet.value = targetWet;
+        }
       } else {
-        biquad.frequency(soundHandle: handle).value =
-            acoustics.biquadFrequencyHz;
-        biquad.wet(soundHandle: handle).value = acoustics.biquadWet;
+        frequency.value = targetFrequency;
+        wet.value = targetWet;
       }
-      biquad.resonance(soundHandle: handle).value = acoustics.biquadResonance;
+      biquad.resonance.value = acoustics.biquadResonance.clamp(0.1, 20.0);
     }
 
-    if (liveSpaceDebugReverb && source.filters.freeverbFilter.isActive) {
-      final freeverb = source.filters.freeverbFilter;
-      freeverb.damp(soundHandle: handle).value = acoustics.damp;
-      freeverb.width(soundHandle: handle).value = acoustics.width;
-      freeverb.wet(soundHandle: handle).value = acoustics.reverbWet;
-      freeverb.roomSize(soundHandle: handle).value = acoustics.roomSize;
+    if (liveSpaceDebugReverb && _globalFreeverbActive) {
+      final freeverb = filters.freeverbFilter;
+      freeverb.damp.value = acoustics.damp;
+      freeverb.width.value = acoustics.width;
+      freeverb.wet.value = acoustics.reverbWet.clamp(0.0, 1.0);
+      freeverb.roomSize.value = acoustics.roomSize.clamp(0.0, 1.0);
     }
 
-    if (source.filters.echoFilter.isActive) {
-      final echo = source.filters.echoFilter;
+    if (_globalEchoActive) {
+      final echo = filters.echoFilter;
       if (_liveSpacePreset == LiveSpaceRoomPreset.underwater) {
-        echo.wet(soundHandle: handle).value = 0.0;
+        echo.wet.value = 0.0;
       } else {
-        echo.delay(soundHandle: handle).value = acoustics.echoDelaySeconds;
-        echo.decay(soundHandle: handle).value = acoustics.echoDecay;
-        echo.filter(soundHandle: handle).value = acoustics.echoFilter;
-        echo.wet(soundHandle: handle).value =
-            acoustics.echoWet.clamp(0.0, 0.10);
+        echo.delay.value = acoustics.echoDelaySeconds;
+        echo.decay.value = acoustics.echoDecay;
+        echo.filter.value = acoustics.echoFilter;
+        echo.wet.value = acoustics.echoWet.clamp(0.0, 0.10);
       }
     }
 
-    if (source.filters.equalizerFilter.isActive) {
-      final equalizer = source.filters.equalizerFilter;
-      if (_liveSpacePreset == LiveSpaceRoomPreset.underwater) {
-        equalizer.wet(soundHandle: handle).value = 0.0;
-      } else {
+    if (_globalEqualizerActive) {
+      final equalizer = filters.equalizerFilter;
+      final eqWet = equalizerWetForSpatialMode(
+        liveSpaceEnabled: true,
+        room: _liveSpacePreset,
+        tone: _liveSpaceTone,
+        debugEq: liveSpaceDebugEq,
+      );
+      equalizer.wet.value = eqWet;
+      if (eqWet > 0) {
         final bands = acoustics.eqBands;
-        equalizer.wet(soundHandle: handle).value = 1.0;
-        equalizer.band1(soundHandle: handle).value = bands[0];
-        equalizer.band2(soundHandle: handle).value = bands[1];
-        equalizer.band3(soundHandle: handle).value = bands[2];
-        equalizer.band4(soundHandle: handle).value = bands[3];
-        equalizer.band5(soundHandle: handle).value = bands[4];
-        equalizer.band6(soundHandle: handle).value = bands[5];
-        equalizer.band7(soundHandle: handle).value = bands[6];
-        equalizer.band8(soundHandle: handle).value = bands[7];
+        equalizer.band1.value = bands[0];
+        equalizer.band2.value = bands[1];
+        equalizer.band3.value = bands[2];
+        equalizer.band4.value = bands[3];
+        equalizer.band5.value = bands[4];
+        equalizer.band6.value = bands[5];
+        equalizer.band7.value = bands[6];
+        equalizer.band8.value = bands[7];
       }
     }
   }
 
   void dispose() {
     _sourceToHandle.clear();
-    _voiceDspStates.clear();
+    resetGlobalFilterCache();
     _phase.pause();
   }
 
@@ -601,6 +791,8 @@ class SpatialAudioEngine {
 
 class _VoiceDspState {
   const _VoiceDspState({
+    this.panLeft,
+    this.panRight,
     this.lowPass,
     this.biquadWet,
     this.reverbWet,
@@ -610,9 +802,12 @@ class _VoiceDspState {
     this.liveSpaceWidth,
     this.liveSpaceDepth,
     this.liveSpacePreset,
+    this.liveSpaceTone,
     required this.effectiveVolume,
   });
 
+  final double? panLeft;
+  final double? panRight;
   final double? lowPass;
   final double? biquadWet;
   final double? reverbWet;
@@ -622,5 +817,6 @@ class _VoiceDspState {
   final double? liveSpaceWidth;
   final double? liveSpaceDepth;
   final LiveSpaceRoomPreset? liveSpacePreset;
+  final LiveSpaceTonePreset? liveSpaceTone;
   final double? effectiveVolume;
 }

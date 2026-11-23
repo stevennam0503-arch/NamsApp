@@ -2,9 +2,10 @@ import 'dart:collection';
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:audio_metadata_reader/audio_metadata_reader.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 
 import '../domain/song.dart';
@@ -87,6 +88,7 @@ class ArtworkCache {
       LinkedHashMap<String, Uri>();
   static Future<void>? _cleanupFuture;
   static Future<void>? _initialCleanup;
+  static int _tempFileCounter = 0;
 
   static Future<Uint8List?> load(Song song) {
     final key = '${song.path}:${song.fileModifiedMs}:${song.fileSizeBytes}';
@@ -112,7 +114,11 @@ class ArtworkCache {
     if (uri != null) {
       _mediaItemUris[key] = uri;
       while (_mediaItemUris.length > _maximumArtworkFiles) {
-        _mediaItemUris.remove(_mediaItemUris.keys.first);
+        final evictedKey = _mediaItemUris.keys.first;
+        final evictedUri = _mediaItemUris.remove(evictedKey);
+        if (evictedUri != null && !_mediaItemUris.containsValue(evictedUri)) {
+          unawaited(_deleteEvictedArtwork(evictedUri));
+        }
       }
     }
     return uri;
@@ -128,12 +134,39 @@ class ArtworkCache {
       if (await file.exists()) {
         await file.setLastModified(DateTime.now());
       } else {
-        await file.writeAsBytes(thumbnail, flush: true);
+        final tempFile = File(
+          '${file.path}.${DateTime.now().microsecondsSinceEpoch}.${_tempFileCounter++}.tmp',
+        );
+        try {
+          await tempFile.writeAsBytes(thumbnail, flush: false);
+          await tempFile.rename(file.path);
+        } on Object {
+          if (await tempFile.exists()) {
+            try {
+              await tempFile.delete();
+            } on Object catch (_) {}
+          }
+          rethrow;
+        }
       }
-      await _cleanupTemporaryArtwork();
       return Uri.file(file.path);
     } finally {
       _pendingMediaItems.remove(key);
+    }
+  }
+
+  static Future<void> _deleteEvictedArtwork(Uri uri) async {
+    try {
+      await File.fromUri(uri).delete();
+    } on FileSystemException catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'artwork cache',
+          context: ErrorDescription('while deleting evicted temporary artwork'),
+        ),
+      );
     }
   }
 
@@ -147,21 +180,34 @@ class ArtworkCache {
   static Future<void> _performTemporaryArtworkCleanup() async {
     final directory = Directory.systemTemp;
     if (!await directory.exists()) return;
-    final files = await directory
-        .list()
-        .where((entry) =>
-            entry is File &&
-            RegExp(r'^namsapp-artwork-.*\.jpg$')
-                .hasMatch(entry.uri.pathSegments.last))
-        .cast<File>()
-        .toList();
-    if (files.length <= _maximumArtworkFiles) return;
+    final artworkFiles = <File>[];
+    final staleTempFiles = <File>[];
+    final jpgPattern = RegExp(r'^namsapp-artwork-.*\.jpg$');
+    final tmpPattern = RegExp(r'^namsapp-artwork-.*\.tmp$');
+    await for (final entry in directory.list()) {
+      if (entry is! File) continue;
+      final name = entry.uri.pathSegments.last;
+      if (jpgPattern.hasMatch(name)) {
+        artworkFiles.add(entry);
+      } else if (tmpPattern.hasMatch(name)) {
+        staleTempFiles.add(entry);
+      }
+    }
+    for (final tempFile in staleTempFiles) {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } on FileSystemException catch (_) {}
+      }
+    }
+    if (artworkFiles.length <= _maximumArtworkFiles) return;
     final modifiedTimes = await Future.wait(
-      files.map((file) async => MapEntry(file, (await file.stat()).modified)),
+      artworkFiles
+          .map((file) async => MapEntry(file, (await file.stat()).modified)),
     );
     modifiedTimes.sort((a, b) => a.value.compareTo(b.value));
     for (final entry
-        in modifiedTimes.take(files.length - _maximumArtworkFiles)) {
+        in modifiedTimes.take(artworkFiles.length - _maximumArtworkFiles)) {
       if (await entry.key.exists()) await entry.key.delete();
     }
   }
@@ -191,15 +237,24 @@ Uint8List? _createThumbnail(String path) {
   );
   final bytes = picture.bytes;
   final isJpeg = bytes.length > 2 && bytes[0] == 0xff && bytes[1] == 0xd8;
-  final decoded =
-      isJpeg ? img.decodeJpg(bytes, scale: 4) : img.decodeImage(bytes);
+  final img.Image? decoded;
+  if (isJpeg) {
+    final info = img.JpegDecoder().startDecode(bytes);
+    final minDim = info == null ? 0 : math.min(info.width, info.height);
+    final scale = minDim >= 1024 ? 4 : (minDim >= 512 ? 2 : 1);
+    decoded = img.decodeJpg(bytes, scale: scale);
+  } else {
+    decoded = img.decodeImage(bytes);
+  }
   if (decoded == null) return null;
-  final thumbnail = img.copyResize(
-    decoded,
-    width: 256,
-    height: 256,
-    maintainAspect: true,
-    backgroundColor: img.ColorRgba8(0, 0, 0, 0),
-  );
+  final thumbnail = (decoded.width > 256 || decoded.height > 256)
+      ? img.copyResize(
+          decoded,
+          width: 256,
+          height: 256,
+          maintainAspect: true,
+          backgroundColor: img.ColorRgba8(0, 0, 0, 0),
+        )
+      : decoded;
   return Uint8List.fromList(img.encodeJpg(thumbnail, quality: 78));
 }

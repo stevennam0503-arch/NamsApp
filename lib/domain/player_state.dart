@@ -12,6 +12,11 @@ class PlayerState {
     required this.selectedMoods,
     required this.isEightDEnabled,
     this.isLiveSpaceEnabled = false,
+    this.playCountCounted = false,
+    this.playCountAccumulatedMs = 0,
+    this.pendingListenMs = 0,
+    this.queueIndex = -1,
+    this.cycleSongIds = const [],
   });
 
   final int? currentSongId;
@@ -21,4 +26,9 @@ class PlayerState {
   final Set<String> selectedMoods;
   final bool isEightDEnabled;
   final bool isLiveSpaceEnabled;
+  final bool playCountCounted;
+  final int playCountAccumulatedMs;
+  final int pendingListenMs;
+  final int queueIndex;
+  final List<int> cycleSongIds;
 }

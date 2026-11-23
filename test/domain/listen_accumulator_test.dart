@@ -41,6 +41,18 @@ void main() {
       );
     });
 
+    test('counts delayed elapsed time and restores pending milliseconds', () {
+      final accumulator = ListenAccumulator(
+        initialPending: const Duration(seconds: 28),
+      );
+
+      expect(
+        accumulator.addElapsed(const Duration(seconds: 2, milliseconds: 500)),
+        const Duration(seconds: 30),
+      );
+      expect(accumulator.pending, const Duration(milliseconds: 500));
+    });
+
     test('flushes a partial interval at a playback boundary', () {
       final accumulator = ListenAccumulator();
       accumulator.resetPosition(Duration.zero);

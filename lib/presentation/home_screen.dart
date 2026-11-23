@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/app_constants.dart';
-import '../domain/shuffle_mode.dart';
 import '../domain/song.dart';
 import '../domain/tag_item.dart';
 import '../l10n/app_localizations.dart';
@@ -17,24 +16,45 @@ import 'playlist_screen.dart';
 import 'queue_screen.dart';
 import 'settings_screen.dart';
 import 'statistics_screen.dart';
+import 'least_played_screens.dart';
+import 'shuffle_mode_sheet.dart';
 import 'bulk_tags_sheet.dart';
 import 'song_tags_sheet.dart';
 import 'tag_error_message.dart';
 import 'tag_management_screen.dart';
+import 'widgets/fish_swirl_background.dart';
 
-typedef _HomeSelection = ({
-  List<Song> songs,
+typedef _HomeBackgroundSelection = ({
+  bool animatedBackgroundEnabled,
+  bool isPlaying,
+});
+
+typedef _HomeAppBarSelection = ({
+  LibraryTab tab,
+  bool loading,
+  bool isEightDEnabled,
+  bool isLiveSpaceEnabled,
+  List<Song> selectionSongs,
+});
+
+typedef _HomeBannerStatusSelection = ({
+  String? error,
+  String? audioError,
+  bool loading,
+});
+
+typedef _HomeHeroSelection = ({
+  bool animatedBackgroundEnabled,
+  bool isPlaying,
+  int songCount,
+});
+
+typedef _HomeLibrarySelection = ({
   List<Song> visibleSongs,
   List<TagItem> tags,
   LibraryTab tab,
   bool loading,
-  String? error,
-  String? audioError,
-  bool isEightDEnabled,
-  bool isLiveSpaceEnabled,
-  bool animatedBackgroundEnabled,
   Set<String> moodFilter,
-  Song? currentSong,
 });
 
 class HomeScreen extends StatefulWidget {
@@ -44,358 +64,686 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with RouteAware {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _selectedSongIds = {};
+  final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
+  Timer? _scrollResumeTimer;
+  MusicController? _musicController;
+  PageRoute<dynamic>? _route;
   bool _isSelecting = false;
   bool _onlyUntagged = false;
+  bool _imbalanceDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    final controller = context.read<MusicController>();
+    _musicController = controller;
+    controller.addListener(_handleControllerEvents);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(context.read<MusicController>().initializeApp());
+      unawaited(controller.initializeApp());
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && route != _route) {
+      if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+      _route = route;
+      oceanWaveRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() {
+    _resetScrolling();
+  }
+
+  @override
+  void didPopNext() {
+    _resetScrolling();
+    if (!mounted) return;
+    _consumePendingEvents(context.read<MusicController>());
+  }
+
+  void _handleControllerEvents() {
+    final controller = _musicController;
+    if (!mounted || controller == null) return;
+    _consumePendingEvents(controller);
+  }
+
+  void _consumePendingEvents(MusicController controller) {
+    if (controller.notice == null && controller.imbalanceEvent == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final notice = controller.takeNotice();
+      if (notice != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(notice)));
+      }
+      if (!_imbalanceDialogOpen && controller.imbalanceEvent != null) {
+        final event = controller.takeImbalanceEvent();
+        if (event != null) {
+          _imbalanceDialogOpen = true;
+          unawaited(
+            showLeastPlayedImbalanceDialog(context, controller, event)
+                .whenComplete(() => _imbalanceDialogOpen = false),
+          );
+        }
+      }
+    });
+  }
+
+  void _resetScrolling() {
+    _scrollResumeTimer?.cancel();
+    _scrollResumeTimer = null;
+    if (_scrolling.value) _scrolling.value = false;
+  }
+
+  void _resetScrollingDeferred() {
+    _scrollResumeTimer?.cancel();
+    _scrollResumeTimer = null;
+    if (!_scrolling.value) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrolling.value) _scrolling.value = false;
+    });
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollStartNotification) {
+      _scrollResumeTimer?.cancel();
+      _scrollResumeTimer = null;
+      if (!_scrolling.value) _scrolling.value = true;
+    } else if (notification is ScrollEndNotification) {
+      _scrollResumeTimer?.cancel();
+      _scrollResumeTimer = Timer(const Duration(milliseconds: 180), () {
+        if (mounted && _scrolling.value) _scrolling.value = false;
+      });
+    }
+    return false;
+  }
+
+  List<Song> _filteredSongs(List<Song> visibleSongs, LibraryTab tab) =>
+      _onlyUntagged && tab != LibraryTab.moods
+          ? visibleSongs.where((song) => song.moodTags.isEmpty).toList()
+          : visibleSongs;
+
+  @override
   void dispose() {
+    if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+    _musicController?.removeListener(_handleControllerEvents);
+    _musicController = null;
+    _scrollResumeTimer?.cancel();
+    _scrolling.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Selector<MusicController, _HomeSelection>(
-        selector: (_, controller) => (
-          songs: controller.songs,
-          visibleSongs: controller.visibleSongs,
-          tags: controller.tags,
-          tab: controller.tab,
-          loading: controller.loading,
-          error: controller.error,
-          audioError: controller.audioError,
-          isEightDEnabled: controller.isEightDEnabled,
-          isLiveSpaceEnabled: controller.isLiveSpaceEnabled,
-          animatedBackgroundEnabled:
-              controller.settings.animatedBackgroundEnabled,
-          moodFilter: controller.moodFilter,
-          currentSong: controller.currentSong,
-        ),
-        builder: (context, selection, _) {
-          final controller = context.read<MusicController>();
-          final l10n = AppLocalizations.of(context)!;
-          final songs = _onlyUntagged && selection.tab != LibraryTab.moods
-              ? selection.visibleSongs
-                  .where((song) => song.moodTags.isEmpty)
-                  .toList()
-              : selection.visibleSongs;
-          return PopScope(
-            canPop: !_isSelecting,
-            onPopInvokedWithResult: (didPop, _) {
-              if (!didPop && _isSelecting) _exitSelectionMode();
-            },
-            child: Scaffold(
-              appBar: AppBar(
-                leading: _isSelecting
-                    ? IconButton(
-                        tooltip: l10n.cancel,
-                        onPressed: _exitSelectionMode,
-                        icon: const Icon(Icons.close),
-                      )
-                    : null,
-                title: Text(_isSelecting
-                    ? l10n.selectedCount(_selectedSongIds.length)
-                    : switch (selection.tab) {
-                        LibraryTab.all => l10n.allSongs,
-                        LibraryTab.mostPlayed => l10n.mostPlayed,
-                        LibraryTab.moods => l10n.moods,
-                        LibraryTab.folders => l10n.folders,
-                        LibraryTab.albums => l10n.browseAlbums,
-                        LibraryTab.artists => l10n.browseArtists,
-                      }),
-                actions: _isSelecting
-                    ? [
-                        IconButton(
-                          tooltip: _allSongsSelected(songs)
-                              ? l10n.deselectAll
-                              : l10n.selectAll,
-                          onPressed: songs.isEmpty
-                              ? null
-                              : () => _toggleSelectAll(songs),
-                          icon: Icon(_allSongsSelected(songs)
-                              ? Icons.deselect
-                              : Icons.select_all),
-                        ),
-                        IconButton(
-                          tooltip: l10n.addTags,
-                          onPressed: _selectedSongIds.isEmpty
-                              ? null
-                              : () => _applyBulkTags(context, controller),
-                          icon: const Icon(Icons.label),
-                        ),
-                        IconButton(
-                          tooltip: l10n.removeTags,
-                          onPressed: _selectedSongIds.isEmpty
-                              ? null
-                              : () => _applyBulkTags(context, controller,
-                                  remove: true),
-                          icon: const Icon(Icons.label_off_outlined),
-                        ),
-                      ]
-                    : [
-                        IconButton(
-                          tooltip: l10n.scanDevice,
-                          onPressed: selection.loading ? null : controller.scan,
-                          icon: const Icon(Icons.refresh_rounded),
-                        ),
-                        IconButton(
-                          tooltip: selection.isEightDEnabled
-                              ? l10n.turnEightDOff
-                              : l10n.turnEightDOn,
-                          color: selection.isEightDEnabled
-                              ? Theme.of(context).colorScheme.primary
-                              : null,
-                          onPressed: () => controller
-                              .toggleEightD(!selection.isEightDEnabled),
-                          icon: const Icon(Icons.threed_rotation),
-                        ),
-                        IconButton(
-                          tooltip: selection.isLiveSpaceEnabled
-                              ? l10n.turnLiveSpaceOff
-                              : l10n.turnLiveSpaceOn,
-                          color: selection.isLiveSpaceEnabled
-                              ? const Color(0xFF43E0D3)
-                              : null,
-                          onPressed: () => controller
-                              .toggleLiveSpace(!selection.isLiveSpaceEnabled),
-                          icon: const Icon(Icons.stadium_rounded),
-                        ),
-                        IconButton(
-                          tooltip: l10n.shuffleMode,
-                          onPressed: () => _showShuffleSheet(context),
-                          icon: const Icon(Icons.shuffle_rounded),
-                        ),
-                        PopupMenuButton<String>(
-                          onSelected: (value) =>
-                              _openLibraryDestination(context, value),
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                                value: 'queue', child: Text(l10n.queue)),
-                            PopupMenuItem(
-                                value: 'playlists',
-                                child: Text(l10n.playlists)),
-                            PopupMenuItem(
-                                value: 'tags', child: Text(l10n.manageTags)),
-                            const PopupMenuDivider(),
-                            PopupMenuItem(
-                                value: 'albums',
-                                child: Text(l10n.browseAlbums)),
-                            PopupMenuItem(
-                                value: 'artists',
-                                child: Text(l10n.browseArtists)),
-                            PopupMenuItem(
-                                value: 'folders',
-                                child: Text(l10n.browseFolders)),
-                            const PopupMenuDivider(),
-                            PopupMenuItem(
-                                value: 'statistics',
-                                child: Text(l10n.statistics)),
-                            PopupMenuItem(
-                                value: 'settings', child: Text(l10n.settings)),
-                          ],
-                        ),
-                      ],
-              ),
-              body: SafeArea(
-                child: Column(
-                  children: [
-                    if (selection.error != null)
-                      MaterialBanner(
-                        content: Text(selection.error!),
-                        actions: [
-                          TextButton(
-                            onPressed: controller.scan,
-                            child: Text(l10n.retry),
-                          ),
+  Widget build(BuildContext context) {
+    final controller = context.read<MusicController>();
+    final l10n = AppLocalizations.of(context)!;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return PopScope(
+      canPop: !_isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelecting) _exitSelectionMode();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: isDark
+                ? Selector<MusicController, _HomeBackgroundSelection>(
+                    selector: (_, c) => (
+                      animatedBackgroundEnabled:
+                          c.settings.animatedBackgroundEnabled,
+                      isPlaying: c.isPlaying,
+                    ),
+                    builder: (context, bg, _) => ValueListenableBuilder<bool>(
+                      valueListenable: _scrolling,
+                      builder: (context, scrolling, _) => FishSwirlBackground(
+                        animate: bg.animatedBackgroundEnabled &&
+                            bg.isPlaying &&
+                            !scrolling,
+                        showSwirl: false,
+                        framesPerSecond: 20,
+                      ),
+                    ),
+                  )
+                : const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0xFFF4FBFC),
+                          Color(0xFFE6F4F7),
+                          Color(0xFFD9EEF2),
                         ],
                       ),
-                    if (selection.audioError != null)
-                      MaterialBanner(
-                        content: Text(selection.audioError!),
-                        actions: [
-                          TextButton(
-                            onPressed: controller.initializeAudioService,
-                            child: Text(l10n.retry),
-                          ),
-                        ],
-                      ),
-                    if (selection.loading) const LinearProgressIndicator(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: SizedBox(
-                        height: 160,
-                        child: OceanWaveBackdrop(
-                          animated: selection.animatedBackgroundEnabled,
-                          borderRadius: BorderRadius.circular(24),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  l10n.appTitle.toUpperCase(),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelMedium
-                                      ?.copyWith(
-                                        color: const Color(0xFF8CEFE9),
-                                        letterSpacing: 2,
-                                        fontWeight: FontWeight.w700,
+                    ),
+                  ),
+          ),
+          Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: PreferredSize(
+              preferredSize: const Size.fromHeight(kToolbarHeight),
+              child: Selector<MusicController, _HomeAppBarSelection>(
+                selector: (_, c) => (
+                  tab: c.tab,
+                  loading: c.loading,
+                  isEightDEnabled: c.isEightDEnabled,
+                  isLiveSpaceEnabled: c.isLiveSpaceEnabled,
+                  selectionSongs:
+                      _isSelecting ? c.visibleSongs : const <Song>[],
+                ),
+                builder: (context, bar, _) {
+                  final selectableSongs = _isSelecting
+                      ? _filteredSongs(bar.selectionSongs, bar.tab)
+                      : const <Song>[];
+                  return AppBar(
+                    backgroundColor: Colors.transparent,
+                    leading: _isSelecting
+                        ? IconButton(
+                            tooltip: l10n.cancel,
+                            onPressed: _exitSelectionMode,
+                            icon: const Icon(Icons.close),
+                          )
+                        : null,
+                    title: Text(
+                      _isSelecting
+                          ? l10n.selectedCount(_selectedSongIds.length)
+                          : switch (bar.tab) {
+                              LibraryTab.all => l10n.allSongs,
+                              LibraryTab.mostPlayed => l10n.mostPlayed,
+                              LibraryTab.moods => l10n.moods,
+                              LibraryTab.folders => l10n.folders,
+                              LibraryTab.albums => l10n.browseAlbums,
+                              LibraryTab.artists => l10n.browseArtists,
+                            },
+                    ),
+                    actions: _isSelecting
+                        ? [
+                            IconButton(
+                              tooltip: _allSongsSelected(selectableSongs)
+                                  ? l10n.deselectAll
+                                  : l10n.selectAll,
+                              onPressed: selectableSongs.isEmpty
+                                  ? null
+                                  : () => _toggleSelectAll(selectableSongs),
+                              icon: Icon(
+                                _allSongsSelected(selectableSongs)
+                                    ? Icons.deselect
+                                    : Icons.select_all,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: l10n.addTags,
+                              onPressed: _selectedSongIds.isEmpty
+                                  ? null
+                                  : () => _applyBulkTags(context, controller),
+                              icon: const Icon(Icons.label),
+                            ),
+                            IconButton(
+                              tooltip: l10n.removeTags,
+                              onPressed: _selectedSongIds.isEmpty
+                                  ? null
+                                  : () => _applyBulkTags(
+                                        context,
+                                        controller,
+                                        remove: true,
                                       ),
+                              icon: const Icon(Icons.label_off_outlined),
+                            ),
+                          ]
+                        : [
+                            IconButton(
+                              tooltip: l10n.scanDevice,
+                              onPressed: bar.loading ? null : controller.scan,
+                              icon: const Icon(Icons.refresh_rounded),
+                            ),
+                            IconButton(
+                              tooltip: bar.isEightDEnabled
+                                  ? l10n.turnEightDOff
+                                  : l10n.turnEightDOn,
+                              color: bar.isEightDEnabled
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                              onPressed: () =>
+                                  controller.toggleEightD(!bar.isEightDEnabled),
+                              icon: const Icon(Icons.threed_rotation),
+                            ),
+                            IconButton(
+                              tooltip: bar.isLiveSpaceEnabled
+                                  ? l10n.turnLiveSpaceOff
+                                  : l10n.turnLiveSpaceOn,
+                              color: bar.isLiveSpaceEnabled
+                                  ? const Color(0xFF43E0D3)
+                                  : null,
+                              onPressed: () => controller
+                                  .toggleLiveSpace(!bar.isLiveSpaceEnabled),
+                              icon: const Icon(Icons.stadium_rounded),
+                            ),
+                            IconButton(
+                              tooltip: l10n.shuffleMode,
+                              onPressed: () => showShuffleModeSheet(context),
+                              icon: const Icon(Icons.shuffle_rounded),
+                            ),
+                            PopupMenuButton<String>(
+                              onSelected: (value) =>
+                                  _openLibraryDestination(context, value),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                    value: 'queue', child: Text(l10n.queue)),
+                                PopupMenuItem(
+                                    value: 'playlists',
+                                    child: Text(l10n.playlists)),
+                                PopupMenuItem(
+                                    value: 'tags',
+                                    child: Text(l10n.manageTags)),
+                                PopupMenuItem(
+                                  value: 'least_played_exceptions',
+                                  child: Text(l10n.leastPlayedExceptionsTitle),
                                 ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  l10n.songCount(selection.songs.length),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleLarge
-                                      ?.copyWith(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                PopupMenuItem(
+                                  value: 'blocked_least_played',
+                                  child: Text(l10n.blockedLeastPlayedTitle),
                                 ),
+                                PopupMenuItem(
+                                  value: 'lowest_least_played',
+                                  child: Text(l10n.lowestLeastPlayedTitle),
+                                ),
+                                const PopupMenuDivider(),
+                                PopupMenuItem(
+                                    value: 'albums',
+                                    child: Text(l10n.browseAlbums)),
+                                PopupMenuItem(
+                                    value: 'artists',
+                                    child: Text(l10n.browseArtists)),
+                                PopupMenuItem(
+                                    value: 'folders',
+                                    child: Text(l10n.browseFolders)),
+                                const PopupMenuDivider(),
+                                PopupMenuItem(
+                                    value: 'statistics',
+                                    child: Text(l10n.statistics)),
+                                PopupMenuItem(
+                                    value: 'settings',
+                                    child: Text(l10n.settings)),
                               ],
+                            ),
+                          ],
+                  );
+                },
+              ),
+            ),
+            body: SafeArea(
+              child: Column(
+                children: [
+                  Selector<MusicController, _HomeBannerStatusSelection>(
+                    selector: (_, c) => (
+                      error: c.error,
+                      audioError: c.audioError,
+                      loading: c.loading,
+                    ),
+                    builder: (context, status, _) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (status.error != null)
+                          MaterialBanner(
+                            content: Text(status.error!),
+                            actions: [
+                              TextButton(
+                                onPressed: controller.scan,
+                                child: Text(l10n.retry),
+                              ),
+                            ],
+                          ),
+                        if (status.audioError != null)
+                          MaterialBanner(
+                            content: Text(status.audioError!),
+                            actions: [
+                              TextButton(
+                                onPressed: controller.initializeAudioService,
+                                child: Text(l10n.retry),
+                              ),
+                            ],
+                          ),
+                        if (status.loading) const LinearProgressIndicator(),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: Selector<MusicController, _HomeHeroSelection>(
+                      selector: (_, c) => (
+                        animatedBackgroundEnabled:
+                            c.settings.animatedBackgroundEnabled,
+                        isPlaying: c.isPlaying,
+                        songCount: c.songs.length,
+                      ),
+                      builder: (context, hero, _) => Container(
+                        width: double.infinity,
+                        height: 160,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color:
+                                const Color(0xFF43E0D3).withValues(alpha: 0.52),
+                            width: 1.25,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(23),
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _scrolling,
+                            builder: (context, scrolling, _) =>
+                                OceanWaveBackdrop(
+                              animated: hero.animatedBackgroundEnabled,
+                              paused: !hero.isPlaying || scrolling,
+                              borderRadius: BorderRadius.circular(23),
+                              child: SizedBox(
+                                width: double.infinity,
+                                height: double.infinity,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    22,
+                                    16,
+                                    22,
+                                    14,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        l10n.appTitle.toUpperCase(),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              color: const Color(0xFF8CEFE9),
+                                              letterSpacing: 2.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        l10n.songCount(hero.songCount),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .headlineSmall
+                                            ?.copyWith(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          shadows: const [
+                                            Shadow(
+                                              color: Colors.black54,
+                                              blurRadius: 8,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    if (selection.tab != LibraryTab.moods)
-                      Align(
+                  ),
+                  Selector<MusicController, LibraryTab>(
+                    selector: (_, c) => c.tab,
+                    builder: (context, tab, _) {
+                      if (tab == LibraryTab.moods) {
+                        return const SizedBox.shrink();
+                      }
+                      return Align(
                         alignment: Alignment.centerLeft,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: FilterChip(
                             label: Text(l10n.untaggedOnly),
                             selected: _onlyUntagged,
+                            backgroundColor: isDark
+                                ? const Color(0xFF0A1E38)
+                                    .withValues(alpha: 0.72)
+                                : const Color(0xFFEAF6F7),
+                            selectedColor: const Color(0xFF43E0D3)
+                                .withValues(alpha: isDark ? 0.18 : 0.24),
+                            side: BorderSide(
+                              color: const Color(0xFF43E0D3)
+                                  .withValues(alpha: 0.42),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                            ),
                             onSelected: (selected) =>
                                 setState(() => _onlyUntagged = selected),
                           ),
                         ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _searchController,
-                        builder: (context, searchValue, _) => TextField(
-                          controller: _searchController,
-                          onChanged: controller.setSearchInput,
-                          decoration: InputDecoration(
-                            hintText: l10n.searchHint,
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: searchValue.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: l10n.clearSearch,
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      controller.setSearchInput('');
-                                    },
-                                    icon: const Icon(Icons.clear),
-                                  ),
-                            border: const OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (selection.tab == LibraryTab.moods &&
-                        selection.moodFilter.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            l10n.todayMoods(selection.moodFilter.join(' · ')),
-                            style: Theme.of(context).textTheme.labelLarge,
-                          ),
-                        ),
-                      ),
-                    Expanded(
-                      child: songs.isEmpty
-                          ? _EmptyLibrary(
-                              loading: selection.loading,
-                              tab: selection.tab,
-                              onScan: controller.scan,
-                              hasTags: selection.tags.isNotEmpty,
-                              onManageTags: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const TagManagementScreen(),
+                      );
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _searchController,
+                      builder: (context, searchValue, _) => TextField(
+                        controller: _searchController,
+                        onChanged: controller.setSearchInput,
+                        decoration: InputDecoration(
+                          hintText: l10n.searchHint,
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: searchValue.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: l10n.clearSearch,
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    controller.setSearchInput('');
+                                  },
+                                  icon: const Icon(Icons.clear),
                                 ),
-                              ),
-                            )
-                          : _SongList(
-                              songs: songs,
-                              controller: controller,
-                              scrollController: _scrollController,
-                              isSelecting: _isSelecting,
-                              selectedSongIds: _selectedSongIds,
-                              onToggleSelection: _toggleSelection,
-                              onBeginSelection: _beginSelection,
+                          filled: true,
+                          fillColor: isDark
+                              ? const Color(0xFF0A1E38).withValues(alpha: 0.72)
+                              : const Color(0xFFEAF6F7),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide(
+                              color: const Color(0xFF43E0D3)
+                                  .withValues(alpha: 0.42),
                             ),
-                    ),
-                    if (selection.currentSong != null)
-                      _MiniPlayer(
-                        song: selection.currentSong!,
-                        onOpen: () => _openNowPlaying(context),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide(
+                              color: const Color(0xFF43E0D3)
+                                  .withValues(alpha: 0.42),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: const BorderSide(
+                              color: Color(0xFF43E0D3),
+                              width: 1.25,
+                            ),
+                          ),
+                          isDense: true,
+                        ),
                       ),
-                  ],
-                ),
-              ),
-              bottomNavigationBar: NavigationBar(
-                selectedIndex:
-                    selection.tab.index < 4 ? selection.tab.index : 0,
-                onDestinationSelected: (index) {
-                  final tab = const [
-                    LibraryTab.all,
-                    LibraryTab.mostPlayed,
-                    LibraryTab.moods,
-                    LibraryTab.folders,
-                  ][index];
-                  if (tab == LibraryTab.moods) {
-                    _showMoodCheckIn(context, controller);
-                  } else {
-                    controller.selectTab(tab);
-                  }
-                },
-                destinations: [
-                  NavigationDestination(
-                    icon: const Icon(Icons.library_music_outlined),
-                    selectedIcon: const Icon(Icons.library_music),
-                    label: l10n.allSongs,
+                    ),
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.trending_up),
-                    label: l10n.mostPlayed,
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.mood),
-                    label: l10n.moods,
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.folder_outlined),
-                    label: l10n.folders,
+                  Expanded(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Selector<MusicController, _HomeLibrarySelection>(
+                          selector: (_, c) => (
+                            visibleSongs: c.visibleSongs,
+                            tags: c.tags,
+                            tab: c.tab,
+                            loading: c.loading,
+                            moodFilter: c.moodFilter,
+                          ),
+                          builder: (context, library, _) {
+                            final songs = _filteredSongs(
+                              library.visibleSongs,
+                              library.tab,
+                            );
+                            return Column(
+                              children: [
+                                if (library.tab == LibraryTab.moods &&
+                                    library.moodFilter.isNotEmpty)
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        l10n.todayMoods(
+                                          library.moodFilter.join(' · '),
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge,
+                                      ),
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: songs.isEmpty
+                                      ? _EmptyLibrary(
+                                          loading: library.loading,
+                                          tab: library.tab,
+                                          onScan: controller.scan,
+                                          hasTags: library.tags.isNotEmpty,
+                                          onManageTags: () =>
+                                              Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  const TagManagementScreen(),
+                                            ),
+                                          ),
+                                        )
+                                      : RepaintBoundary(
+                                          child: _ScrollPauseHost(
+                                            onDisposed: _resetScrollingDeferred,
+                                            child: NotificationListener<
+                                                ScrollNotification>(
+                                              onNotification:
+                                                  _handleScrollNotification,
+                                              child: _SongList(
+                                                songs: songs,
+                                                tab: library.tab,
+                                                controller: controller,
+                                                scrollController:
+                                                    _scrollController,
+                                                isSelecting: _isSelecting,
+                                                selectedSongIds:
+                                                    _selectedSongIds,
+                                                onToggleSelection:
+                                                    _toggleSelection,
+                                                onBeginSelection:
+                                                    _beginSelection,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        Selector<MusicController, Song?>(
+                          selector: (_, c) => c.currentSong,
+                          builder: (context, currentSong, _) {
+                            if (currentSong == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: _MiniPlayer(
+                                song: currentSong,
+                                onOpen: () => _openNowPlaying(context),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
-          );
-        },
-      );
+            bottomNavigationBar: Selector<MusicController, LibraryTab>(
+              selector: (_, c) => c.tab,
+              builder: (context, tab, _) => DecoratedBox(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF040E1C).withValues(alpha: 0.94)
+                      : const Color(0xFFEAF6F7),
+                  border: Border(
+                    top: BorderSide(
+                      color: const Color(0xFF43E0D3).withValues(alpha: 0.2),
+                    ),
+                  ),
+                ),
+                child: NavigationBar(
+                  backgroundColor: Colors.transparent,
+                  selectedIndex: tab.index < 4 ? tab.index : 0,
+                  onDestinationSelected: (index) {
+                    final nextTab = const [
+                      LibraryTab.all,
+                      LibraryTab.mostPlayed,
+                      LibraryTab.moods,
+                      LibraryTab.folders,
+                    ][index];
+                    if (nextTab == LibraryTab.moods) {
+                      _showMoodCheckIn(context, controller);
+                    } else {
+                      controller.selectTab(nextTab);
+                    }
+                  },
+                  destinations: [
+                    NavigationDestination(
+                      icon: const Icon(Icons.library_music_outlined),
+                      selectedIcon: const Icon(Icons.library_music),
+                      label: l10n.allSongs,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.trending_up),
+                      label: l10n.mostPlayed,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.mood),
+                      label: l10n.moods,
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.folder_outlined),
+                      label: l10n.folders,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   bool _allSongsSelected(List<Song> songs) =>
       songs.isNotEmpty &&
@@ -501,6 +849,24 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (_) => const TagManagementScreen(),
           ),
         );
+      case 'least_played_exceptions':
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const LeastPlayedExceptionsScreen(),
+          ),
+        );
+      case 'blocked_least_played':
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const BlockedLeastPlayedSongsScreen(),
+          ),
+        );
+      case 'lowest_least_played':
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const LowestLeastPlayedSongsScreen(),
+          ),
+        );
       case 'albums':
         controller.selectTab(LibraryTab.albums);
       case 'artists':
@@ -515,105 +881,6 @@ class _HomeScreenState extends State<HomeScreen> {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
         );
-    }
-  }
-
-  Future<void> _showShuffleSheet(BuildContext context) async {
-    final controller = context.read<MusicController>();
-    final l10n = AppLocalizations.of(context)!;
-    final selectedMoods = Set<String>.of(controller.player.selectedMoods);
-    final selectedMode = await showModalBottomSheet<ShuffleMode>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.playbackMode,
-                  style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              _shuffleOption(
-                context,
-                l10n.inOrder,
-                l10n.inOrderDescription,
-                ShuffleMode.off,
-                selected: controller.shuffleMode == ShuffleMode.off,
-              ),
-              _shuffleOption(
-                context,
-                l10n.uniformShuffle,
-                l10n.uniformShuffleDescription,
-                ShuffleMode.uniform,
-                selected: controller.shuffleMode == ShuffleMode.uniform,
-              ),
-              _shuffleOption(
-                context,
-                l10n.leastPlayedShuffle,
-                l10n.leastPlayedDescription,
-                ShuffleMode.leastPlayed,
-                selected: controller.shuffleMode == ShuffleMode.leastPlayed,
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.auto_awesome),
-                title: Text(l10n.byMood),
-                trailing: controller.shuffleMode == ShuffleMode.mood
-                    ? const Icon(Icons.check)
-                    : null,
-                subtitle: Wrap(
-                  spacing: 4,
-                  children: controller.tags.map((tag) {
-                    final mood = tag.name;
-                    return FilterChip(
-                      label: Text(mood),
-                      selected: selectedMoods.contains(mood),
-                      onSelected: (selected) => setSheetState(() {
-                        if (selected) {
-                          selectedMoods.add(mood);
-                        } else {
-                          selectedMoods.remove(mood);
-                        }
-                      }),
-                    );
-                  }).toList(),
-                ),
-                onTap: selectedMoods.isEmpty
-                    ? null
-                    : () => Navigator.pop(sheetContext, ShuffleMode.mood),
-              ),
-              if (selectedMoods.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(
-                      sheetContext,
-                      ShuffleMode.mood,
-                    ),
-                    child: Text(l10n.playSelectedMood),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!context.mounted || selectedMode == null) return;
-    try {
-      await controller.setShuffle(
-        selectedMode,
-        moods: selectedMode == ShuffleMode.mood ? selectedMoods : const {},
-      );
-    } on ArgumentError catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content:
-                  Text(error.message?.toString() ?? l10n.invalidSelection)),
-        );
-      }
     }
   }
 
@@ -696,22 +963,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!context.mounted || answer == null) return;
     controller.selectTab(LibraryTab.moods, moodFilter: answer);
   }
-
-  Widget _shuffleOption(
-          BuildContext context, String title, String subtitle, ShuffleMode mode,
-          {required bool selected}) =>
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        subtitle: Text(subtitle),
-        trailing: selected ? const Icon(Icons.check) : null,
-        onTap: () => Navigator.pop(context, mode),
-      );
 }
 
 class _SongList extends StatelessWidget {
   const _SongList({
     required this.songs,
+    required this.tab,
     required this.controller,
     required this.scrollController,
     required this.isSelecting,
@@ -721,6 +978,7 @@ class _SongList extends StatelessWidget {
   });
 
   final List<Song> songs;
+  final LibraryTab tab;
   final MusicController controller;
   final ScrollController scrollController;
   final bool isSelecting;
@@ -731,160 +989,204 @@ class _SongList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    if (controller.tab == LibraryTab.albums ||
-        controller.tab == LibraryTab.artists ||
-        controller.tab == LibraryTab.folders) {
+    if (tab == LibraryTab.albums ||
+        tab == LibraryTab.artists ||
+        tab == LibraryTab.folders) {
       return _GroupedSongList(
         songs: songs,
+        tab: tab,
         controller: controller,
         isSelecting: isSelecting,
         selectedSongIds: selectedSongIds,
         onToggleSelection: onToggleSelection,
         onBeginSelection: onBeginSelection,
-        groupBy: controller.tab == LibraryTab.albums
+        groupBy: tab == LibraryTab.albums
             ? (song) => song.album
-            : controller.tab == LibraryTab.artists
+            : tab == LibraryTab.artists
                 ? (song) => song.artist
                 : (song) => _folderName(song.path),
       );
     }
-    return Stack(
-      children: [
-        ListView.builder(
-          controller: scrollController,
-          itemExtent: songRowExtent,
-          itemCount: songs.length,
-          itemBuilder: (context, index) {
-            final song = songs[index];
-            return ListTile(
-              key: ValueKey(song.id),
-              leading: isSelecting
-                  ? Checkbox(
-                      value: selectedSongIds.contains(song.id),
-                      onChanged: (_) => onToggleSelection(song.id),
-                    )
-                  : CircleAvatar(
-                      child: Text(
-                        controller.tab == LibraryTab.mostPlayed
-                            ? '${index + 1}'
-                            : song.title.isNotEmpty
-                                ? song.title[0].toUpperCase()
-                                : '♪',
-                      ),
-                    ),
-              title: Text(
-                song.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text(
-                controller.tab == LibraryTab.folders
-                    ? '${_folderName(song.path)} · ${l10n.songViews(song.playCount)}'
-                    : controller.tab == LibraryTab.moods
-                        ? '${song.moodTags.join(' · ')} · ${song.artist} · ${l10n.songViews(song.playCount)}'
-                        : '${song.artist} · ${_duration(song.duration.inSeconds)} · ${l10n.songViews(song.playCount)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: isSelecting
-                  ? null
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PopupMenuButton<String>(
-                          tooltip: l10n.songOptions,
-                          onSelected: (value) {
-                            switch (value) {
-                              case 'play_next':
-                                controller.playNext(song);
-                              case 'playlist':
-                                showAddToPlaylistSheet(context, song);
-                              case 'ringtone':
-                                _setSystemSound(
-                                  context,
-                                  controller,
-                                  song,
-                                  alarm: false,
-                                );
-                              case 'alarm':
-                                _setSystemSound(
-                                  context,
-                                  controller,
-                                  song,
-                                  alarm: true,
-                                );
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 'play_next',
-                              child:
-                                  Text(AppLocalizations.of(context)!.playNext),
+    return Selector<MusicController, int?>(
+      selector: (_, c) => c.currentSong?.id,
+      builder: (context, currentSongId, _) => Stack(
+        children: [
+          ListView.builder(
+            controller: scrollController,
+            padding: EdgeInsets.only(
+              bottom: currentSongId != null ? 88 : 8,
+            ),
+            itemExtent: songRowExtent,
+            itemCount: songs.length,
+            itemBuilder: (context, index) {
+              final song = songs[index];
+              final isCurrent = currentSongId == song.id;
+              return ListTile(
+                key: ValueKey(song.id),
+                leading: SizedBox(
+                  width: 48,
+                  child: isSelecting
+                      ? Center(
+                          child: Checkbox(
+                            value: selectedSongIds.contains(song.id),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            onChanged: (_) => onToggleSelection(song.id),
+                          ),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 10,
+                              child: isCurrent
+                                  ? const DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Color(0xFF43E0D3),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: SizedBox(width: 5, height: 5),
+                                    )
+                                  : null,
                             ),
-                            PopupMenuItem(
-                              value: 'playlist',
-                              child: Text(
-                                  AppLocalizations.of(context)!.addToPlaylist),
-                            ),
-                            PopupMenuItem(
-                              value: 'ringtone',
-                              child: Text(l10n.setAsRingtone),
-                            ),
-                            PopupMenuItem(
-                              value: 'alarm',
-                              child: Text(l10n.setAsAlarm),
+                            Text(
+                              (index + 1).toString().padLeft(2, '0'),
+                              style: TextStyle(
+                                color: isCurrent
+                                    ? const Color(0xFF43E0D3)
+                                    : const Color(
+                                        0xFF43E0D3,
+                                      ).withValues(alpha: 0.65),
+                                fontWeight: isCurrent
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                        IconButton(
-                          tooltip: l10n.editMood,
-                          icon: const Icon(Icons.label_outline),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              _editMoods(context, song, controller),
-                        ),
-                      ],
-                    ),
-              onLongPress: () => onBeginSelection(song.id),
-              onTap: () async {
-                if (isSelecting) {
-                  onToggleSelection(song.id);
-                  return;
-                }
-                await controller.play(song);
-                if (context.mounted) {
+                ),
+                title: Text(
+                  song.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: isCurrent
+                      ? const TextStyle(
+                          color: Color(0xFF43E0D3),
+                          fontWeight: FontWeight.w700,
+                        )
+                      : null,
+                ),
+                subtitle: Text(
+                  tab == LibraryTab.folders
+                      ? '${_folderName(song.path)} · ${l10n.songViews(song.playCount)}'
+                      : tab == LibraryTab.moods
+                          ? '${song.moodTags.join(' · ')} · ${song.artist} · ${l10n.songViews(song.playCount)}'
+                          : '${song.artist} · ${_duration(song.duration.inSeconds)} · ${l10n.songViews(song.playCount)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: isSelecting
+                    ? null
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PopupMenuButton<String>(
+                            tooltip: l10n.songOptions,
+                            onSelected: (value) {
+                              switch (value) {
+                                case 'play_next':
+                                  controller.playNext(song);
+                                case 'playlist':
+                                  showAddToPlaylistSheet(context, song);
+                                case 'ringtone':
+                                  _setSystemSound(
+                                    context,
+                                    controller,
+                                    song,
+                                    alarm: false,
+                                  );
+                                case 'alarm':
+                                  _setSystemSound(
+                                    context,
+                                    controller,
+                                    song,
+                                    alarm: true,
+                                  );
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              PopupMenuItem(
+                                value: 'play_next',
+                                child: Text(
+                                    AppLocalizations.of(context)!.playNext),
+                              ),
+                              PopupMenuItem(
+                                value: 'playlist',
+                                child: Text(AppLocalizations.of(context)!
+                                    .addToPlaylist),
+                              ),
+                              PopupMenuItem(
+                                value: 'ringtone',
+                                child: Text(l10n.setAsRingtone),
+                              ),
+                              PopupMenuItem(
+                                value: 'alarm',
+                                child: Text(l10n.setAsAlarm),
+                              ),
+                            ],
+                          ),
+                          IconButton(
+                            tooltip: l10n.editMood,
+                            icon: const Icon(Icons.label_outline),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                _editMoods(context, song, controller),
+                          ),
+                        ],
+                      ),
+                onLongPress: () => onBeginSelection(song.id),
+                onTap: () async {
+                  if (isSelecting) {
+                    onToggleSelection(song.id);
+                    return;
+                  }
+                  unawaited(controller.play(song));
                   await Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => const NowPlayingScreen(),
                     ),
                   );
-                }
-              },
-            );
-          },
-        ),
-        if (songs.length > 15)
-          Positioned(
-            right: 2,
-            top: 0,
-            bottom: 0,
-            child: _AlphabetRail(
-              onLetter: (letter) {
-                final index = songs.indexWhere(
-                  (song) => song.title.toUpperCase().startsWith(letter),
-                );
-                if (index >= 0 && scrollController.hasClients) {
-                  scrollController.jumpTo(
-                    min(
-                      index * songRowExtent,
-                      scrollController.position.maxScrollExtent,
-                    ),
-                  );
-                }
-              },
-            ),
+                },
+              );
+            },
           ),
-      ],
+          if (songs.length > 15)
+            Positioned(
+              right: 2,
+              top: 0,
+              bottom: 0,
+              child: _AlphabetRail(
+                onLetter: (letter) {
+                  final index = songs.indexWhere(
+                    (song) => song.title.toUpperCase().startsWith(letter),
+                  );
+                  if (index >= 0 && scrollController.hasClients) {
+                    scrollController.jumpTo(
+                      min(
+                        index * songRowExtent,
+                        scrollController.position.maxScrollExtent,
+                      ),
+                    );
+                  }
+                },
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -981,9 +1283,10 @@ class _AlphabetRail extends StatelessWidget {
   }
 }
 
-class _GroupedSongList extends StatelessWidget {
+class _GroupedSongList extends StatefulWidget {
   const _GroupedSongList({
     required this.songs,
+    required this.tab,
     required this.controller,
     required this.isSelecting,
     required this.selectedSongIds,
@@ -993,6 +1296,7 @@ class _GroupedSongList extends StatelessWidget {
   });
 
   final List<Song> songs;
+  final LibraryTab tab;
   final MusicController controller;
   final bool isSelecting;
   final Set<int> selectedSongIds;
@@ -1001,54 +1305,118 @@ class _GroupedSongList extends StatelessWidget {
   final String Function(Song song) groupBy;
 
   @override
+  State<_GroupedSongList> createState() => _GroupedSongListState();
+}
+
+class _ScrollPauseHost extends StatefulWidget {
+  const _ScrollPauseHost({
+    required this.onDisposed,
+    required this.child,
+  });
+
+  final VoidCallback onDisposed;
+  final Widget child;
+
+  @override
+  State<_ScrollPauseHost> createState() => _ScrollPauseHostState();
+}
+
+class _ScrollPauseHostState extends State<_ScrollPauseHost> {
+  @override
+  void dispose() {
+    widget.onDisposed();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _GroupedSongListState extends State<_GroupedSongList> {
+  List<Song>? _cachedSongs;
+  LibraryTab? _cachedTab;
+  List<MapEntry<String, List<Song>>> _cachedEntries = const [];
+  final Set<String> _expandedKeys = {};
+  final Set<String> _builtKeys = {};
+
+  List<MapEntry<String, List<Song>>> _entries() {
+    if (identical(_cachedSongs, widget.songs) && _cachedTab == widget.tab) {
+      return _cachedEntries;
+    }
+    final groups = <String, List<Song>>{};
+    for (final song in widget.songs) {
+      groups.putIfAbsent(widget.groupBy(song), () => []).add(song);
+    }
+    _cachedSongs = widget.songs;
+    _cachedTab = widget.tab;
+    _cachedEntries = groups.entries.toList(growable: false);
+    return _cachedEntries;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final groups = <String, List<Song>>{};
-    for (final song in songs) {
-      groups.putIfAbsent(groupBy(song), () => []).add(song);
-    }
-    final entries = groups.entries.toList(growable: false);
-    return ListView.builder(
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        return ExpansionTile(
-          key: PageStorageKey('${controller.tab.name}:${entry.key}'),
-          title: Text(entry.key.isEmpty ? l10n.unknown : entry.key),
-          subtitle: Text(l10n.songCount(entry.value.length)),
-          children: [
-            for (final song in entry.value)
-              ListTile(
-                leading: isSelecting
-                    ? Checkbox(
-                        value: selectedSongIds.contains(song.id),
-                        onChanged: (_) => onToggleSelection(song.id),
-                      )
-                    : const Icon(Icons.music_note),
-                title: Text(song.title,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(
-                  '${song.artist} · ${l10n.songViews(song.playCount)}',
-                ),
-                onLongPress: () => onBeginSelection(song.id),
-                onTap: () async {
-                  if (isSelecting) {
-                    onToggleSelection(song.id);
-                  } else {
-                    await controller.play(song);
-                    if (context.mounted) {
-                      await Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const NowPlayingScreen(),
+    final entries = _entries();
+    return Selector<MusicController, bool>(
+      selector: (_, c) => c.currentSong != null,
+      builder: (context, hasCurrentSong, _) => ListView.builder(
+        padding: EdgeInsets.only(bottom: hasCurrentSong ? 88 : 8),
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          final storageKey = '${widget.tab.name}:${entry.key}';
+          final expanded = _expandedKeys.contains(storageKey);
+          final buildChildren = expanded || _builtKeys.contains(storageKey);
+          return ExpansionTile(
+            key: ValueKey(storageKey),
+            initiallyExpanded: expanded,
+            onExpansionChanged: (isExpanded) {
+              setState(() {
+                if (isExpanded) {
+                  _expandedKeys.add(storageKey);
+                  _builtKeys.add(storageKey);
+                } else {
+                  _expandedKeys.remove(storageKey);
+                }
+              });
+            },
+            title: Text(entry.key.isEmpty ? l10n.unknown : entry.key),
+            subtitle: Text(l10n.songCount(entry.value.length)),
+            children: buildChildren
+                ? [
+                    for (final song in entry.value)
+                      ListTile(
+                        leading: widget.isSelecting
+                            ? Checkbox(
+                                value: widget.selectedSongIds.contains(song.id),
+                                onChanged: (_) =>
+                                    widget.onToggleSelection(song.id),
+                              )
+                            : const Icon(Icons.music_note),
+                        title: Text(song.title,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          '${song.artist} · ${l10n.songViews(song.playCount)}',
                         ),
-                      );
-                    }
-                  }
-                },
-              ),
-          ],
-        );
-      },
+                        onLongPress: () => widget.onBeginSelection(song.id),
+                        onTap: () async {
+                          if (widget.isSelecting) {
+                            widget.onToggleSelection(song.id);
+                          } else {
+                            unawaited(widget.controller.play(song));
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const NowPlayingScreen(),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                  ]
+                : const <Widget>[],
+          );
+        },
+      ),
     );
   }
 }
@@ -1068,26 +1436,81 @@ class _MiniPlayer extends StatelessWidget {
   final VoidCallback onOpen;
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: Theme.of(context).colorScheme.secondaryContainer,
-        child: ListTile(
-          leading: const Icon(Icons.album),
-          title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(song.artist, maxLines: 1),
-          trailing: StreamBuilder<bool>(
-            stream: context.read<MusicController>().player.playingStream,
-            builder: (context, snapshot) {
-              final player = context.read<MusicController>().player;
-              final playing = snapshot.data ?? player.isPlaying;
-              return IconButton(
-                icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                onPressed: context.read<MusicController>().togglePlayback,
-              );
-            },
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: RepaintBoundary(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                isDark
+                    ? const Color(0xFF0D2646).withValues(alpha: 0.92)
+                    : const Color(0xFFF4FBFC).withValues(alpha: 0.92),
+                isDark
+                    ? const Color(0xFF07162C).withValues(alpha: 0.92)
+                    : const Color(0xFFEAF6F7).withValues(alpha: 0.92),
+              ],
+            ),
+            border: Border.all(
+              color: const Color(0xFF43E0D3).withValues(alpha: 0.48),
+            ),
+            borderRadius: BorderRadius.circular(24),
           ),
-          onTap: onOpen,
+          child: Material(
+            color: Colors.transparent,
+            child: ListTile(
+              leading: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: const Color(0xFF43E0D3).withValues(alpha: 0.60),
+                  ),
+                ),
+                child: const Icon(
+                  Icons.graphic_eq_rounded,
+                  color: Color(0xFF43E0D3),
+                ),
+              ),
+              title: Text(
+                song.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(song.artist, maxLines: 1),
+              trailing: StreamBuilder<bool>(
+                stream: context.read<MusicController>().player.playingStream,
+                builder: (context, snapshot) {
+                  final player = context.read<MusicController>().player;
+                  final playing = snapshot.data ?? player.isPlaying;
+                  return Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(
+                          0xFF43E0D3,
+                        ).withValues(alpha: 0.60),
+                      ),
+                    ),
+                    child: IconButton(
+                      icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                      onPressed: context.read<MusicController>().togglePlayback,
+                    ),
+                  );
+                },
+              ),
+              onTap: onOpen,
+            ),
+          ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _EmptyLibrary extends StatelessWidget {

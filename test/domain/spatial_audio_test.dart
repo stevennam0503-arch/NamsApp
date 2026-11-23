@@ -200,81 +200,243 @@ void main() {
   });
 
   group('spatialFilterPlan', () {
-    test('keeps the baseline filters attached when both modes are off', () {
-      final plan = spatialFilterPlan(
-        eightDEnabled: false,
-        liveSpaceEnabled: false,
+    test('keeps EQ disabled for every spatial mode and tone', () {
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: false,
+          room: LiveSpaceRoomPreset.liveHall,
+          tone: LiveSpaceTonePreset.acoustic,
+        ),
+        0.0,
       );
-
-      expect(plan.biquad, isTrue);
-      expect(plan.equalizer, isFalse);
-      expect(plan.echo, isFalse);
-      expect(plan.freeverb, isTrue);
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: false,
+          room: LiveSpaceRoomPreset.underwater,
+          tone: LiveSpaceTonePreset.acoustic,
+        ),
+        0.0,
+      );
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: true,
+          room: LiveSpaceRoomPreset.liveHall,
+          tone: LiveSpaceTonePreset.balanced,
+        ),
+        0.0,
+      );
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: true,
+          room: LiveSpaceRoomPreset.liveHall,
+          tone: LiveSpaceTonePreset.acoustic,
+        ),
+        0.0,
+      );
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: true,
+          room: LiveSpaceRoomPreset.liveHall,
+          tone: LiveSpaceTonePreset.acoustic,
+          debugEq: true,
+        ),
+        0.0,
+      );
+      expect(
+        equalizerWetForSpatialMode(
+          liveSpaceEnabled: true,
+          room: LiveSpaceRoomPreset.underwater,
+          tone: LiveSpaceTonePreset.acoustic,
+        ),
+        0.0,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          liveSpaceTone: LiveSpaceTonePreset.acoustic,
+          liveSpaceRoom: LiveSpaceRoomPreset.underwater,
+        ).equalizer,
+        isFalse,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          debugEq: true,
+        ).equalizer,
+        isFalse,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          debugEq: true,
+          liveSpaceRoom: LiveSpaceRoomPreset.underwater,
+        ).equalizer,
+        isFalse,
+      );
     });
 
-    test('does not replace voices when spatial modes share the baseline plan',
-        () {
-      final baseline = spatialFilterPlan(
-        eightDEnabled: false,
-        liveSpaceEnabled: false,
-      );
-      final eightD = spatialFilterPlan(
-        eightDEnabled: true,
-        liveSpaceEnabled: false,
-      );
-      final liveSpace = spatialFilterPlan(
-        eightDEnabled: false,
-        liveSpaceEnabled: true,
-      );
-      final liveSpaceWithDebugEq = spatialFilterPlan(
-        eightDEnabled: false,
-        liveSpaceEnabled: true,
-        debugEq: true,
-      );
+    test('disables baseline filters when spatial effects are off', () {
+      expect(lazyBaselineFilters, isTrue);
+      for (final mode in [
+        (eightD: false, liveSpace: false),
+        (eightD: true, liveSpace: false),
+        (eightD: false, liveSpace: true),
+      ]) {
+        for (final tone in LiveSpaceTonePreset.values) {
+          final plan = spatialFilterPlan(
+            eightDEnabled: mode.eightD,
+            liveSpaceEnabled: mode.liveSpace,
+            liveSpaceTone: tone,
+          );
+          final spatialActive = mode.eightD || mode.liveSpace;
+          expect(plan.biquad, spatialActive);
+          expect(plan.equalizer, isFalse);
+          expect(plan.freeverb, spatialActive);
+          expect(plan.echo, isFalse);
+        }
+      }
+    });
 
+    test('changes filter topology only when spatial effects toggle', () {
+      final states = [
+        for (final mode in [
+          (eightD: false, liveSpace: false),
+          (eightD: true, liveSpace: false),
+          (eightD: false, liveSpace: true),
+        ])
+          for (final tone in LiveSpaceTonePreset.values)
+            spatialFilterPlan(
+              eightDEnabled: mode.eightD,
+              liveSpaceEnabled: mode.liveSpace,
+              liveSpaceTone: tone,
+            ),
+      ];
+      final balanced = spatialFilterPlan(
+        eightDEnabled: false,
+        liveSpaceEnabled: true,
+      );
+      final acoustic = spatialFilterPlan(
+        eightDEnabled: false,
+        liveSpaceEnabled: true,
+        liveSpaceTone: LiveSpaceTonePreset.acoustic,
+      );
       expect(
-        spatialFilterPlanRequiresVoiceReplacement(baseline, eightD),
+        spatialFilterPlanRequiresVoiceReplacement(balanced, balanced),
         isFalse,
       );
       expect(
-        spatialFilterPlanRequiresVoiceReplacement(baseline, liveSpace),
+        spatialFilterPlanRequiresVoiceReplacement(balanced, acoustic),
         isFalse,
       );
+      final off = spatialFilterPlan(
+        eightDEnabled: false,
+        liveSpaceEnabled: false,
+      );
+      expect(off.biquad, isFalse);
+      expect(off.freeverb, isFalse);
+      expect(spatialFilterPlanRequiresVoiceReplacement(off, balanced), isFalse);
+      expect(spatialFilterPlanRequiresVoiceReplacement(balanced, off), isFalse);
       expect(
         spatialFilterPlanRequiresVoiceReplacement(
-          baseline,
-          liveSpaceWithDebugEq,
+          null,
+          states.first,
         ),
-        isTrue,
+        isFalse,
       );
     });
 
-    test('can independently enable the debug filters in Live Space', () {
+    test('enables pitch shift only when preservation changes speed', () {
+      final distorted = spatialFilterPlan(
+        eightDEnabled: false,
+        liveSpaceEnabled: true,
+      );
+      final preserved = spatialFilterPlan(
+        eightDEnabled: false,
+        liveSpaceEnabled: true,
+        liveSpacePreservePitch: true,
+        liveSpaceSpeed: 1.2,
+      );
+
+      expect(distorted.pitchShift, isFalse);
+      expect(preserved.pitchShift, isTrue);
+      expect(
+        spatialFilterPlanRequiresVoiceReplacement(distorted, preserved),
+        isTrue,
+      );
+      expect(
+        spatialFilterPlanRequiresVoiceReplacement(null, preserved),
+        isTrue,
+      );
+      expect(
+        spatialFilterPlanRequiresVoiceReplacement(preserved, distorted),
+        isFalse,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          liveSpacePreservePitch: true,
+        ).pitchShift,
+        isFalse,
+      );
+    });
+
+    test('attaches pitch shift for explicit pitch automation', () {
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          pitchSemitones: 2,
+        ).pitchShift,
+        isTrue,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          forceAttachPitchShift: true,
+        ).pitchShift,
+        isTrue,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: false,
+          pitchSemitones: 0.005,
+        ).pitchShift,
+        isFalse,
+      );
+    });
+
+    test('keeps echo disabled for every spatial mode', () {
       final liveSpace = spatialFilterPlan(
         eightDEnabled: false,
         liveSpaceEnabled: true,
+        liveSpaceTone: LiveSpaceTonePreset.acoustic,
       );
       final echo = spatialFilterPlan(
         eightDEnabled: false,
         liveSpaceEnabled: true,
+        liveSpaceTone: LiveSpaceTonePreset.acoustic,
         debugEcho: true,
         echoEnabled: true,
       );
       final eq = spatialFilterPlan(
         eightDEnabled: false,
         liveSpaceEnabled: true,
+        liveSpaceTone: LiveSpaceTonePreset.acoustic,
         debugEq: true,
       );
       final both = spatialFilterPlan(
         eightDEnabled: false,
         liveSpaceEnabled: true,
+        liveSpaceTone: LiveSpaceTonePreset.acoustic,
         debugEq: true,
         debugEcho: true,
         echoEnabled: true,
-      );
-      final eightD = spatialFilterPlan(
-        eightDEnabled: true,
-        liveSpaceEnabled: false,
       );
 
       expect(liveSpace.biquad, isTrue);
@@ -282,38 +444,38 @@ void main() {
       expect(liveSpace.echo, isFalse);
       expect(liveSpace.freeverb, isTrue);
       expect(echo.equalizer, isFalse);
-      expect(echo.echo, isTrue);
-      expect(eq.equalizer, isTrue);
+      expect(echo.echo, isFalse);
+      expect(eq.equalizer, isFalse);
       expect(eq.echo, isFalse);
-      expect(both.equalizer, isTrue);
-      expect(both.echo, isTrue);
-      expect(
-        spatialFilterPlan(
-          eightDEnabled: true,
-          liveSpaceEnabled: true,
-          debugEq: true,
-          debugEcho: true,
-          echoEnabled: true,
-        ).equalizer,
-        isFalse,
-      );
-      expect(eightD.biquad, isTrue);
-      expect(eightD.equalizer, isFalse);
-      expect(eightD.echo, isFalse);
-      expect(eightD.freeverb, isTrue);
+      expect(both.equalizer, isFalse);
+      expect(both.echo, isFalse);
       expect(
         spatialFilterPlan(
           eightDEnabled: false,
           liveSpaceEnabled: false,
-        ).matches(liveSpace),
-        isTrue,
+          liveSpaceTone: LiveSpaceTonePreset.acoustic,
+          debugEcho: true,
+          echoEnabled: true,
+        ).echo,
+        isFalse,
       );
       expect(
         spatialFilterPlan(
           eightDEnabled: true,
           liveSpaceEnabled: false,
-        ).matches(liveSpace),
-        isTrue,
+          liveSpaceTone: LiveSpaceTonePreset.acoustic,
+          debugEcho: true,
+          echoEnabled: true,
+        ).echo,
+        isFalse,
+      );
+      expect(
+        spatialFilterPlan(
+          eightDEnabled: false,
+          liveSpaceEnabled: true,
+          liveSpaceRoom: LiveSpaceRoomPreset.underwater,
+        ).echo,
+        isFalse,
       );
     });
   });
@@ -327,48 +489,57 @@ void main() {
       final tws = LiveSpaceAcoustics.forProfile(OutputProfile.tws);
       final car = LiveSpaceAcoustics.forProfile(OutputProfile.car);
 
-      expect(headphones.reverbWet, closeTo(0.32895, 1e-6));
-      expect(headphones.reverbWet, lessThanOrEqualTo(0.45));
-      expect(headphones.roomSize, closeTo(0.826, 1e-9));
+      expect(headphones.reverbWet, closeTo(0.43155, 1e-6));
+      expect(headphones.reverbWet, lessThanOrEqualTo(0.55));
+      expect(headphones.roomSize, closeTo(0.906, 1e-9));
       expect(headphones.damp, 0.22);
-      expect(headphones.biquadResonance, 0.70);
-      expect(headphones.width, closeTo(0.9, 1e-9));
-      expect(headphones.biquadFrequencyHz, closeTo(10125.0, 1e-9));
-      expect(headphones.biquadWet, closeTo(0.308, 1e-9));
-      expect(headphones.echoDelaySeconds, 0.026);
+      expect(headphones.biquadResonance, 0.707);
+      expect(headphones.width, closeTo(0.8875, 1e-9));
+      expect(headphones.biquadFrequencyHz, closeTo(11125.0, 1e-9));
+      expect(headphones.biquadWet, closeTo(0.2825, 1e-9));
+      expect(headphones.echoDelaySeconds, 0.028);
       expect(headphones.echoWet, 0.08);
       expect(headphones.echoDecay, 0.20);
       expect(headphones.echoFilter, 0.35);
       expect(headphones.eqBands, hasLength(8));
-      expect(headphones.eqBands[2], 0.95);
-      expect(headphones.eqBands[5], 1.05);
+      expect(headphones.eqBands, everyElement(1.0));
+      expect(headphones.eqPeakGain, 1.0);
       expect(headphones.eqBands.every((gain) => gain >= 0.841 && gain <= 1.189),
           isTrue);
       expect(
         headphones.gainCompensationDb,
-        closeTo(-20.0 * log(2.0 + headphones.reverbWet) / ln10, 1e-6),
+        closeTo(
+          -20.0 * log(1.15 + 0.75 * headphones.reverbWet) / ln10,
+          1e-6,
+        ),
       );
       expect(
         pow(10.0, headphones.gainCompensationDb / 20.0),
-        inInclusiveRange(0.40, 0.50),
+        inInclusiveRange(0.66, 0.70),
       );
 
-      expect(tws.reverbWet, closeTo(0.2709, 1e-6));
-      expect(tws.roomSize, closeTo(0.826, 1e-9));
+      expect(tws.reverbWet, closeTo(0.359625, 1e-6));
+      expect(tws.roomSize, closeTo(0.906, 1e-9));
       expect(tws.damp, 0.28);
-      expect(tws.biquadResonance, 0.70);
+      expect(tws.biquadResonance, 0.707);
       expect(tws.echoWet, 0.08);
       expect(
         tws.gainCompensationDb,
-        closeTo(-20.0 * log(2.0 + tws.reverbWet) / ln10, 1e-6),
+        closeTo(
+          -20.0 * log(1.15 + 0.75 * tws.reverbWet) / ln10,
+          1e-6,
+        ),
       );
 
-      expect(car.reverbWet, closeTo(0.2322, 1e-6));
+      expect(car.reverbWet, closeTo(0.30825, 1e-6));
       expect(car.damp, 0.22);
-      expect(car.biquadResonance, 0.70);
+      expect(car.biquadResonance, 0.707);
       expect(
         car.gainCompensationDb,
-        closeTo(-20.0 * log(2.0 + car.reverbWet) / ln10, 1e-6),
+        closeTo(
+          -20.0 * log(1.15 + 0.75 * car.reverbWet) / ln10,
+          1e-6,
+        ),
       );
     });
 
@@ -398,9 +569,9 @@ void main() {
         room: LiveSpaceRoomPreset.openStage,
       );
 
-      expect(narrow.width, 0.60);
+      expect(narrow.width, 0.55);
       expect(wideDeep.width, 1.0);
-      expect(wideDeep.reverbWet, closeTo(0.445536, 1e-9));
+      expect(wideDeep.reverbWet, 0.55);
       expect(wideDeep.echoWet, 0.08);
       expect(narrow.echoWet, 0.08);
       expect(wideDeep.roomSize, greaterThan(narrow.roomSize));
@@ -425,7 +596,273 @@ void main() {
       expect(extreme.echoDecay, 0.20);
       expect(extreme.echoFilter, 0.35);
       expect(extreme.echoWet, 0.08);
+      expect(extreme.eqPeakGain, 1.18);
       expect(extreme.gainCompensationDb, -3.0);
+    });
+
+    test('EQ peak gain follows the selected tone and bands', () {
+      for (final tone in LiveSpaceTonePreset.values) {
+        final production = LiveSpaceAcoustics.forProfile(
+          OutputProfile.headphones,
+          tone: tone,
+        );
+        final debug = LiveSpaceAcoustics.forProfile(
+          OutputProfile.headphones,
+          tone: tone,
+          debugEq: true,
+        );
+
+        final expectedPeak = switch (tone) {
+          LiveSpaceTonePreset.balanced => 1.0,
+          LiveSpaceTonePreset.acoustic => 1.32,
+          LiveSpaceTonePreset.bassBoost => 1.38,
+        };
+        expect(production.eqPeakGain, expectedPeak);
+        expect(production.eqPeakGain, production.eqBands.reduce(max));
+        expect(debug.eqPeakGain, debug.eqBands.reduce(max));
+      }
+    });
+
+    test('debug extreme tuning is unchanged by the selected tone', () {
+      final results = [
+        for (final tone in LiveSpaceTonePreset.values)
+          LiveSpaceAcoustics.forProfile(
+            OutputProfile.tws,
+            width: 0.0,
+            depth: 0.0,
+            tone: tone,
+            debugExtreme: true,
+          ),
+      ];
+
+      for (final result in results.skip(1)) {
+        expect(
+          [
+            result.reverbWet,
+            result.roomSize,
+            result.damp,
+            result.width,
+            result.biquadFrequencyHz,
+            result.biquadWet,
+            result.biquadResonance,
+            result.echoDelaySeconds,
+            result.echoWet,
+            result.echoDecay,
+            result.echoFilter,
+            result.eqBands,
+            result.eqPeakGain,
+            result.gainCompensationDb,
+            result.stageDistance,
+          ],
+          [
+            results.first.reverbWet,
+            results.first.roomSize,
+            results.first.damp,
+            results.first.width,
+            results.first.biquadFrequencyHz,
+            results.first.biquadWet,
+            results.first.biquadResonance,
+            results.first.echoDelaySeconds,
+            results.first.echoWet,
+            results.first.echoDecay,
+            results.first.echoFilter,
+            results.first.eqBands,
+            results.first.eqPeakGain,
+            results.first.gainCompensationDb,
+            results.first.stageDistance,
+          ],
+        );
+      }
+    });
+
+    test('underwater room tuning preserves the selected tone EQ bands', () {
+      for (final profile in OutputProfile.values) {
+        final balanced = LiveSpaceAcoustics.forProfile(
+          profile,
+          room: LiveSpaceRoomPreset.underwater,
+          depth: 0.55,
+          width: 0.5,
+          tone: LiveSpaceTonePreset.balanced,
+        );
+        for (final tone in [
+          LiveSpaceTonePreset.acoustic,
+          LiveSpaceTonePreset.bassBoost,
+        ]) {
+          final acoustics = LiveSpaceAcoustics.forProfile(
+            profile,
+            room: LiveSpaceRoomPreset.underwater,
+            depth: 0.55,
+            width: 0.5,
+            tone: tone,
+          );
+          expect(
+            [
+              acoustics.reverbWet,
+              acoustics.roomSize,
+              acoustics.damp,
+              acoustics.width,
+              acoustics.biquadFrequencyHz,
+              acoustics.biquadWet,
+              acoustics.biquadResonance,
+              acoustics.echoDelaySeconds,
+              acoustics.echoWet,
+              acoustics.echoDecay,
+              acoustics.echoFilter,
+              acoustics.gainCompensationDb,
+              acoustics.stageDistance,
+            ],
+            [
+              balanced.reverbWet,
+              balanced.roomSize,
+              balanced.damp,
+              balanced.width,
+              balanced.biquadFrequencyHz,
+              balanced.biquadWet,
+              balanced.biquadResonance,
+              balanced.echoDelaySeconds,
+              balanced.echoWet,
+              balanced.echoDecay,
+              balanced.echoFilter,
+              balanced.gainCompensationDb,
+              balanced.stageDistance,
+            ],
+          );
+          expect(
+            acoustics.eqBands,
+            tone == LiveSpaceTonePreset.acoustic
+                ? const [0.92, 1.08, 0.90, 1.02, 1.16, 1.28, 1.32, 1.22]
+                : profile == OutputProfile.car
+                    ? const [1.28, 1.24, 1.04, 0.94, 0.98, 1.06, 1.10, 1.04]
+                    : const [1.38, 1.32, 1.06, 0.92, 0.98, 1.08, 1.12, 1.05],
+          );
+          expect(
+            acoustics.eqPeakGain,
+            acoustics.eqBands.reduce(max),
+          );
+        }
+      }
+    });
+
+    test('acoustic and bass tones use profile-aware tuning and headroom', () {
+      const toneCases = [
+        (
+          profile: OutputProfile.headphones,
+          room: LiveSpaceRoomPreset.liveHall,
+          depth: 0.6,
+          isCar: false,
+        ),
+        (
+          profile: OutputProfile.car,
+          room: LiveSpaceRoomPreset.smallClub,
+          depth: 0.4,
+          isCar: true,
+        ),
+      ];
+      for (final toneCase in toneCases) {
+        final balanced = LiveSpaceAcoustics.forProfile(
+          toneCase.profile,
+          room: toneCase.room,
+          depth: toneCase.depth,
+        );
+        final acoustic = LiveSpaceAcoustics.forProfile(
+          toneCase.profile,
+          room: toneCase.room,
+          depth: toneCase.depth,
+          tone: LiveSpaceTonePreset.acoustic,
+        );
+        final bass = LiveSpaceAcoustics.forProfile(
+          toneCase.profile,
+          room: toneCase.room,
+          depth: toneCase.depth,
+          tone: LiveSpaceTonePreset.bassBoost,
+        );
+        final normalizedDepth = toneCase.depth;
+
+        expect(
+          acoustic.biquadFrequencyHz,
+          17500.0,
+        );
+        expect(
+          acoustic.biquadFrequencyHz,
+          inInclusiveRange(15500.0, 18500.0),
+        );
+        expect(
+          acoustic.biquadWet,
+          0.04,
+        );
+        expect(acoustic.biquadWet, inInclusiveRange(0.03, 0.12));
+        expect(acoustic.biquadResonance, 0.75);
+        expect(acoustic.reverbWet, closeTo(balanced.reverbWet * 1.08, 1e-9));
+        expect(
+          acoustic.damp,
+          closeTo((balanced.damp * 0.45).clamp(0.05, 0.18), 1e-9),
+        );
+        expect(
+          acoustic.eqBands,
+          const [0.92, 1.08, 0.90, 1.02, 1.16, 1.28, 1.32, 1.22],
+        );
+        expect(acoustic.eqPeakGain, 1.32);
+
+        expect(
+          bass.biquadFrequencyHz,
+          closeTo(
+            (4800.0 - normalizedDepth * 1200.0).clamp(3200.0, 4800.0),
+            1e-9,
+          ),
+        );
+        expect(
+          bass.biquadFrequencyHz,
+          inInclusiveRange(3200.0, 4800.0),
+        );
+        expect(
+          bass.biquadWet,
+          closeTo((0.38 + normalizedDepth * 0.14).clamp(0.35, 0.52), 1e-9),
+        );
+        expect(bass.biquadWet, inInclusiveRange(0.35, 0.52));
+        expect(bass.biquadResonance, 0.80);
+        expect(bass.reverbWet, closeTo(balanced.reverbWet * 0.95, 1e-9));
+        expect(
+          bass.damp,
+          closeTo((balanced.damp + 0.25).clamp(0.40, 0.72), 1e-9),
+        );
+        expect(bass.damp, greaterThanOrEqualTo(balanced.damp));
+        expect(
+          bass.eqBands,
+          toneCase.isCar
+              ? const [1.28, 1.24, 1.04, 0.94, 0.98, 1.06, 1.10, 1.04]
+              : const [1.38, 1.32, 1.06, 0.92, 0.98, 1.08, 1.12, 1.05],
+        );
+        expect(bass.eqPeakGain, toneCase.isCar ? 1.28 : 1.38);
+        expect(
+          acoustic.gainCompensationDb,
+          closeTo(
+            -20.0 * log(1.15 + 0.75 * acoustic.reverbWet) / ln10,
+            1e-9,
+          ),
+        );
+        expect(
+          bass.gainCompensationDb,
+          closeTo(
+            -20.0 * log(1.15 + 0.75 * bass.reverbWet) / ln10,
+            1e-9,
+          ),
+        );
+      }
+    });
+
+    test('balanced keeps legacy room tuning except for flat EQ bands', () {
+      for (final profile in OutputProfile.values) {
+        for (final room in LiveSpaceRoomPreset.values) {
+          if (room == LiveSpaceRoomPreset.underwater) continue;
+          final balanced = LiveSpaceAcoustics.forProfile(
+            profile,
+            room: room,
+            tone: LiveSpaceTonePreset.balanced,
+          );
+          expect(balanced.eqBands, everyElement(1.0));
+          expect(balanced.eqPeakGain, 1.0);
+        }
+      }
     });
 
     test('underwater preset scales its muffled tone with depth', () {
@@ -437,18 +874,21 @@ void main() {
           room: LiveSpaceRoomPreset.underwater,
           depth: 0.0,
           width: 0.5,
+          tone: LiveSpaceTonePreset.balanced,
         );
         final middle = LiveSpaceAcoustics.forProfile(
           profile,
           room: LiveSpaceRoomPreset.underwater,
           depth: 0.55,
           width: 0.5,
+          tone: LiveSpaceTonePreset.acoustic,
         );
         final deep = LiveSpaceAcoustics.forProfile(
           profile,
           room: LiveSpaceRoomPreset.underwater,
           depth: 1.0,
           width: 0.5,
+          tone: LiveSpaceTonePreset.bassBoost,
         );
 
         expect(shallow.biquadFrequencyHz, closeTo(900.0, 1e-9));
@@ -463,35 +903,41 @@ void main() {
         expect(shallow.biquadWet, 0.95);
         expect(middle.biquadWet, closeTo(0.9775, 1e-9));
         expect(deep.biquadWet, 1.0);
-        expect(shallow.biquadResonance, 1.6);
-        expect(middle.biquadResonance, 1.6);
-        expect(deep.biquadResonance, 1.6);
+        expect(shallow.biquadResonance, 1.1);
+        expect(middle.biquadResonance, 1.1);
+        expect(deep.biquadResonance, 1.1);
         expect(shallow.reverbWet, 0.08);
         expect(middle.reverbWet, closeTo(0.146, 1e-9));
         expect(deep.reverbWet, 0.20);
-        expect(shallow.roomSize, 0.35);
-        expect(middle.roomSize, closeTo(0.4325, 1e-9));
-        expect(deep.roomSize, 0.50);
+        expect(shallow.roomSize, 0.42);
+        expect(middle.roomSize, closeTo(0.5025, 1e-9));
+        expect(deep.roomSize, 0.57);
         expect(shallow.damp, 0.9);
         expect(middle.damp, closeTo(0.845, 1e-9));
         expect(deep.damp, 0.8);
-        expect(shallow.width, 0.8);
-        expect(middle.width, 0.8);
-        expect(deep.width, 0.8);
+        expect(shallow.width, 0.775);
+        expect(middle.width, 0.775);
+        expect(deep.width, 0.775);
         expect(shallow.stageDistance, 0.72);
         expect(middle.stageDistance, closeTo(0.885, 1e-9));
         expect(deep.stageDistance, 1.02);
+        expect(shallow.eqPeakGain, 1.0);
+        expect(middle.eqPeakGain, 1.32);
+        expect(deep.eqPeakGain, profile == OutputProfile.car ? 1.28 : 1.38);
         expect(
           shallow.gainCompensationDb,
-          closeTo(-20.0 * log(2.0 + shallow.reverbWet) / ln10, 1e-9),
+          closeTo(
+            -20.0 * log(1.15 + 0.75 * shallow.reverbWet) / ln10,
+            1e-9,
+          ),
         );
         expect(
           middle.gainCompensationDb,
-          closeTo(-20.0 * log(2.0 + middle.reverbWet) / ln10, 1e-9),
+          closeTo(-20.0 * log(1.15 + 0.75 * middle.reverbWet) / ln10, 1e-9),
         );
         expect(
           deep.gainCompensationDb,
-          closeTo(-20.0 * log(2.0 + deep.reverbWet) / ln10, 1e-9),
+          closeTo(-20.0 * log(1.15 + 0.75 * deep.reverbWet) / ln10, 1e-9),
         );
       }
     });
@@ -649,10 +1095,30 @@ void main() {
 
   group('Live Space speed rules and settings', () {
     test('AppSettings defaults and copyWith preserve the speed value', () {
+      expect(const AppSettings().liveSpacePreset, LiveSpaceRoomPreset.liveHall);
+      expect(const AppSettings().liveSpaceWidth, 0.51);
+      expect(const AppSettings().liveSpaceDepth, 0.53);
       expect(const AppSettings().liveSpaceSpeed, 1.0);
+      expect(const AppSettings().liveSpacePreservePitch, isFalse);
+      expect(
+        const AppSettings().liveSpaceTone,
+        LiveSpaceTonePreset.balanced,
+      );
       expect(
         const AppSettings().copyWith(liveSpaceSpeed: 0.85).liveSpaceSpeed,
         0.85,
+      );
+      expect(
+        const AppSettings()
+            .copyWith(liveSpacePreservePitch: true)
+            .liveSpacePreservePitch,
+        isTrue,
+      );
+      expect(
+        const AppSettings()
+            .copyWith(liveSpaceTone: LiveSpaceTonePreset.acoustic)
+            .liveSpaceTone,
+        LiveSpaceTonePreset.acoustic,
       );
       expect(
         const AppSettings()
@@ -662,10 +1128,18 @@ void main() {
       );
     });
 
+    test('pitch compensation is reciprocal to playback speed', () {
+      expect(pitchCompensationFor(0.5), 2.0);
+      expect(pitchCompensationFor(1.0), 1.0);
+      expect(pitchCompensationFor(1.25), closeTo(0.8, 1e-12));
+      expect(() => pitchCompensationFor(0), throwsArgumentError);
+    });
+
     test('Live Space preset speed defaults and transitions are stable', () {
-      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.slowedReverb), 0.85);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.slowedReverb), 0.90);
       expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.nightcore), 1.20);
-      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.liveHall), isNull);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.liveHall), 1.0);
+      expect(liveSpaceDefaultSpeedFor(LiveSpaceRoomPreset.smallClub), isNull);
 
       expect(
         liveSpaceSpeedAfterPresetChange(
@@ -673,13 +1147,13 @@ void main() {
           to: LiveSpaceRoomPreset.slowedReverb,
           currentSpeed: 1.0,
         ),
-        0.85,
+        0.90,
       );
       expect(
         liveSpaceSpeedAfterPresetChange(
           from: LiveSpaceRoomPreset.slowedReverb,
           to: LiveSpaceRoomPreset.liveHall,
-          currentSpeed: 0.85,
+          currentSpeed: 0.90,
         ),
         1.0,
       );
@@ -687,6 +1161,22 @@ void main() {
         liveSpaceSpeedAfterPresetChange(
           from: LiveSpaceRoomPreset.slowedReverb,
           to: LiveSpaceRoomPreset.liveHall,
+          currentSpeed: 0.95,
+        ),
+        1.0,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.smallClub,
+          currentSpeed: 0.90,
+        ),
+        1.0,
+      );
+      expect(
+        liveSpaceSpeedAfterPresetChange(
+          from: LiveSpaceRoomPreset.slowedReverb,
+          to: LiveSpaceRoomPreset.smallClub,
           currentSpeed: 0.95,
         ),
         0.95,
@@ -699,6 +1189,46 @@ void main() {
         ),
         1.0,
       );
+    });
+
+    test(
+        'withLiveSpacePreset auto-applies defaults for slowedReverb and liveHall',
+        () {
+      final customized = const AppSettings(
+        liveSpaceEnabled: true,
+        liveSpacePreset: LiveSpaceRoomPreset.openStage,
+        liveSpaceTone: LiveSpaceTonePreset.bassBoost,
+        liveSpaceWidth: 0.88,
+        liveSpaceDepth: 0.77,
+        liveSpaceSpeed: 1.15,
+        liveSpacePreservePitch: true,
+      );
+
+      final slowed = customized.withLiveSpacePreset(
+        LiveSpaceRoomPreset.slowedReverb,
+      );
+      expect(slowed.liveSpacePreset, LiveSpaceRoomPreset.slowedReverb);
+      expect(slowed.liveSpaceTone, LiveSpaceTonePreset.balanced);
+      expect(slowed.liveSpaceWidth, 0.0);
+      expect(slowed.liveSpaceDepth, 0.0);
+      expect(slowed.liveSpaceSpeed, 0.90);
+      expect(slowed.liveSpacePreservePitch, isFalse);
+
+      final hall = slowed
+          .copyWith(
+            liveSpaceTone: LiveSpaceTonePreset.acoustic,
+            liveSpaceWidth: 0.25,
+            liveSpaceDepth: 0.85,
+            liveSpaceSpeed: 0.75,
+            liveSpacePreservePitch: true,
+          )
+          .withLiveSpacePreset(LiveSpaceRoomPreset.liveHall);
+      expect(hall.liveSpacePreset, LiveSpaceRoomPreset.liveHall);
+      expect(hall.liveSpaceTone, LiveSpaceTonePreset.balanced);
+      expect(hall.liveSpaceWidth, 0.51);
+      expect(hall.liveSpaceDepth, 0.53);
+      expect(hall.liveSpaceSpeed, 1.0);
+      expect(hall.liveSpacePreservePitch, isFalse);
     });
 
     test('LiveSpaceAcoustics keeps room tuning within supported ranges', () {
@@ -724,13 +1254,13 @@ void main() {
           room: LiveSpaceRoomPreset.smallClub,
         );
         final maxReverbWet = switch (profile) {
-          OutputProfile.tws => 0.38,
-          OutputProfile.car => 0.32,
-          _ => 0.45,
+          OutputProfile.tws => 0.48,
+          OutputProfile.car => 0.42,
+          _ => 0.55,
         };
 
         expect(slowed.reverbWet >= liveHall.reverbWet, isTrue);
-        expect(slowed.roomSize > openStage.roomSize, isTrue);
+        expect(slowed.roomSize >= openStage.roomSize, isTrue);
         expect(
             nightcore.biquadFrequencyHz > liveHall.biquadFrequencyHz, isTrue);
         expect(liveHall.biquadFrequencyHz > slowed.biquadFrequencyHz, isTrue);

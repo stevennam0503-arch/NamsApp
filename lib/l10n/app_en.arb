@@ -3,6 +3,7 @@
   "appTitle": "NamsApp",
   "searchHint": "Search songs, artists, or albums",
   "allSongs": "All",
+  "favorites": "Favorites",
   "mostPlayed": "Most played",
   "moods": "Mood",
   "folders": "Folders",
@@ -113,18 +114,7 @@
   "scanDirectories": "Additional scan directories",
   "excludedDirectories": "Excluded directories",
   "saveAndScan": "Save and rescan",
-  "outputProfile": "Output profile",
-  "outputProfileAuto": "Automatic",
-  "outputProfileHeadphones": "Headphones",
-  "outputProfileCar": "Car",
-  "outputProfileSpeaker": "Speaker",
-  "carMode": "Car mode",
-  "carSeatPosition": "Seat position",
-  "carSeatCenter": "Center",
-  "carSeatDriver": "Driver",
-  "carSeatPassenger": "Passenger",
   "eightD": "8D effect",
-  "animatedBackground": "Animated background",
   "rotationPeriod": "Orbit period: {seconds} seconds",
   "@rotationPeriod": {
     "placeholders": {
@@ -225,17 +215,6 @@
   "uniformShuffleDescription": "Fisher–Yates shuffle; play every track once.",
   "leastPlayedShuffle": "Least played first",
   "leastPlayedDescription": "Tracks with fewer plays are prioritized.",
-  "leastPlayedException": "Exception",
-  "leastPlayedExceptionOn": "This track is an exception: its weight does not change with play count.",
-  "leastPlayedExceptionOff": "Mark as an exception to keep its weight independent of play count.",
-  "leastPlayedChance": "{percentage} selection chance",
-  "@leastPlayedChance": {
-    "placeholders": {
-      "percentage": {
-        "type": "String"
-      }
-    }
-  },
   "byMood": "By mood",
   "playSelectedMood": "Play selected moods",
   "invalidSelection": "Invalid selection",
@@ -246,6 +225,8 @@
   "songOptions": "Song options",
   "addToPlaylist": "Add to playlist",
   "editMood": "Set or edit moods",
+  "removeFavorite": "Remove favorite",
+  "addFavorite": "Add to favorites",
   "unknown": "Unknown",
   "songCount": "{count} songs",
   "@songCount": {
@@ -366,6 +347,7 @@
   "playlistCreatedDefault": "New playlist",
   "playlistAddedCount": "{count} songs",
   "emptyAllSongs": "No offline songs yet.",
+  "emptyFavorites": "No favorite songs yet.",
   "emptyMostPlayed": "No songs have been played yet.",
   "emptyMoods": "No matching songs. Add moods with the tag button beside songs in All.",
   "emptyFolders": "No songs found on this device.",
@@ -374,57 +356,6 @@
   "loadingLibrary": "Loading library…",
   "moodCheckInTitle": "How are you feeling today?",
   "spatialAudioDescription": "SoLoud 3D audio: the sound source orbits around the listener.",
-  "eightDStatus": "8D · {status}",
-  "@eightDStatus": {
-    "placeholders": {
-      "status": {}
-    }
-  },
-  "eightDTuning": "8D Orbit Tuning",
-  "orbitSpeed": "Orbit cycle",
-  "spaceLabel": "SPACE",
-  "spaceTuning": "Live Space Tuning",
-  "spacePresetStatus": "SPACE · {preset}",
-  "@spacePresetStatus": {
-    "placeholders": {
-      "preset": {}
-    }
-  },
-  "turnLiveSpaceOn": "Enable Live Space",
-  "turnLiveSpaceOff": "Disable Live Space",
-  "quickSpaceTuning": "Quick Space Tuning",
-  "spaceOutputProfile": "Output device",
-  "spacePattern": "Spatial trajectory",
-  "spaceLivePreset": "Performance room",
-  "spaceLiveSpeed": "Speed & pitch",
-  "spaceLiveSlowedReverb": "Slowed + Reverb",
-  "spaceLiveNightcore": "Nightcore",
-  "spaceLiveSlowedShort": "Slowed",
-  "spaceLiveSpeedReset": "Reset to 1.00x",
-  "spaceWidth": "Spatial width",
-  "spaceLiveWidth": "Stage width",
-  "spaceLiveDepth": "Room depth",
-  "spaceLiveUnderwaterDepth": "Depth underwater",
-  "spaceWarmth": "Warmth",
-  "spaceTwsSynergy": "TWS · JBL Synergy",
-  "spaceLiveLabel": "SPACE · Live",
-  "spaceLiveDescription": "A fixed front-facing stage with room reverb, or an underwater-style muffled tone. It does not orbit or separate instruments from the mix.",
-  "spaceProfileStatus": "SPACE · {profile}",
-  "@spaceProfileStatus": {
-    "placeholders": {
-      "profile": {}
-    }
-  },
-  "spacePatternOrbit": "Orbit",
-  "spacePatternDome": "Dome",
-  "spacePatternFigureEight": "Figure 8",
-  "spacePatternSway": "Sway",
-  "spacePatternStudioStage": "Studio stage",
-  "spaceLiveSmallClub": "Small club",
-  "spaceLiveHall": "Live hall",
-  "spaceLiveOpenStage": "Open stage",
-  "spaceLiveUnderwater": "Underwater",
-  "quickSpaceSaveFailed": "Could not save space tuning.",
   "unknownTitle": "Unknown title",
   "renamePlaylistTitle": "Rename playlist",
   "cannotPlay": "Could not play \"{title}\": {error}",
@@ -476,6 +407,245 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "outputProfile": "Output profile",
+  "outputProfileAuto": "Automatic",
+  "outputProfileHeadphones": "Headphones",
+  "outputProfileCar": "Car",
+  "outputProfileSpeaker": "Speaker",
+  "carMode": "Car mode",
+  "carSeatPosition": "Seat position",
+  "carSeatCenter": "Center",
+  "carSeatDriver": "Driver",
+  "carSeatPassenger": "Passenger",
+  "animatedBackground": "Animated background",
+  "leastPlayedException": "Exception",
+  "leastPlayedExceptionOn": "This track is an exception: its weight does not change with play count.",
+  "leastPlayedExceptionOff": "Mark as an exception to keep its weight independent of play count.",
+  "leastPlayedChance": "{percentage} selection chance",
+  "@leastPlayedChance": {
+    "placeholders": {
+      "percentage": {
+        "type": "String"
+      }
+    }
+  },
+  "eightDStatus": "8D · {status}",
+  "@eightDStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "eightDTuning": "8D Orbit Tuning",
+  "orbitSpeed": "Orbit cycle",
+  "spaceLabel": "SPACE",
+  "spaceTuning": "Live Space Tuning",
+  "spacePresetStatus": "SPACE · {preset}",
+  "@spacePresetStatus": {
+    "placeholders": {
+      "preset": {}
+    }
+  },
+  "turnLiveSpaceOn": "Enable Live Space",
+  "turnLiveSpaceOff": "Disable Live Space",
+  "quickSpaceTuning": "Quick Space Tuning",
+  "spaceOutputProfile": "Output device",
+  "spacePattern": "Spatial trajectory",
+  "spaceLivePreset": "Performance room",
+  "spaceLiveSpeed": "Speed & pitch",
+  "spaceLiveSlowedReverb": "Slowed + Reverb",
+  "spaceLiveNightcore": "Nightcore",
+  "spaceLiveSlowedShort": "Slowed",
+  "spaceLiveSpeedReset": "Reset to 1.00x",
+  "spaceWidth": "Spatial width",
+  "spaceLiveWidth": "Stage width",
+  "spaceLiveDepth": "Room depth",
+  "spaceLiveUnderwaterDepth": "Depth underwater",
+  "spaceWarmth": "Warmth",
+  "spaceTwsSynergy": "TWS · JBL Synergy",
+  "spaceLiveLabel": "SPACE · Live",
+  "spaceLiveDescription": "A fixed front-facing stage with room reverb, or an underwater-style muffled tone. It does not orbit or separate instruments from the mix.",
+  "spaceProfileStatus": "SPACE · {profile}",
+  "@spaceProfileStatus": {
+    "placeholders": {
+      "profile": {}
+    }
+  },
+  "spacePatternOrbit": "Orbit",
+  "spacePatternDome": "Dome",
+  "spacePatternFigureEight": "Figure 8",
+  "spacePatternSway": "Sway",
+  "spacePatternStudioStage": "Studio stage",
+  "spaceLiveSmallClub": "Small club",
+  "spaceLiveHall": "Live hall",
+  "spaceLiveOpenStage": "Open stage",
+  "spaceLiveUnderwater": "Underwater",
+  "quickSpaceSaveFailed": "Could not save space tuning.",
+  "songSpatialPresetSaveTooltip": "Open NamsIdea to tune this song",
+  "songSpatialPresetSavedTooltip": "Edit this song's NamsIdea settings",
+  "songSpatialPresetSaved": "Saved spatial preset for {song}.",
+  "@songSpatialPresetSaved": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetCleared": "Removed spatial preset for {song}.",
+  "@songSpatialPresetCleared": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetClearTitle": "Remove this song's spatial preset?",
+  "songSpatialPresetClearConfirmation": "“{song}” will use the app's default spatial settings.",
+  "@songSpatialPresetClearConfirmation": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetRemoveAction": "Remove",
+  "songSpatialPresetSaveFailure": "Could not save the song's spatial preset: {error}",
+  "@songSpatialPresetSaveFailure": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "leastPlayedMoodShuffle": "Least played by tag",
+  "leastPlayedMoodDescription": "Play only tagged songs that are within the view threshold.",
+  "blockedLeastPlayedTitle": "Songs over the play threshold",
+  "lowestLeastPlayedTitle": "Least-played songs",
+  "leastPlayedExceptionsTitle": "Play-count exceptions",
+  "disableSelectedExceptions": "Disable selected exceptions",
+  "exceptionsDisabled": "Disabled exceptions for {count} songs.",
+  "leastPlayedExceptionUpdateFailure": "Could not update the exception: {error}",
+  "leastPlayedViewBounds": "Play counts: {minViews}–{maxViews}; threshold: {threshold}.",
+  "noBlockedLeastPlayedSongs": "No songs are over the play threshold.",
+  "noLeastPlayedExceptions": "No songs are marked as exceptions.",
+  "noLowestLeastPlayedSongs": "There are no songs in the least-played group.",
+  "noPlayCountChanges": "No songs were changed.",
+  "noSongMeetsCondition": "No songs meet the condition.",
+  "releaseLeastPlayedSong": "Release song",
+  "releaseSelectedLeastPlayedSongs": "Release selected songs",
+  "releasedLeastPlayedSongs": "Released {count} songs.",
+  "rescueLeastPlayedSong": "Rescue song",
+  "rescueSelectedLeastPlayedSongs": "Rescue selected songs",
+  "rescuedLeastPlayedSongs": "Rescued {count} songs.",
+  "selectSongs": "Select songs",
+  "spaceLivePitchDistort": "Pitch changes",
+  "spaceLivePitchHint": "Pitch changes with playback speed.",
+  "spaceLivePitchNeutralHint": "Pitch is neutral at 1× speed.",
+  "spaceLivePitchPreserve": "Preserve pitch",
+  "spaceLiveTone": "Tone",
+  "spaceToneAcoustic": "Acoustic",
+  "spaceToneBalanced": "Balanced",
+  "spaceToneBassBoost": "Bass boost",
+  "namsIdea": "NamsIdea",
+  "namsIdeaTimeline": "Segment timeline",
+  "namsIdeaAddSegment": "Add segment at current position",
+  "namsIdeaApplyWholeSong": "Apply to whole song",
+  "namsIdeaSegmentSettings": "Segment settings",
+  "namsIdeaWholeSong": "Whole-song settings",
+  "namsIdeaFrom": "From",
+  "namsIdeaTo": "To",
+  "namsIdeaSetStart": "Set start here",
+  "namsIdeaSetEnd": "Set end here",
+  "namsIdeaEndOfSong": "End of song",
+  "namsIdeaDeleteSegment": "Delete segment",
+  "namsIdeaPitch": "Pitch",
+  "namsIdeaPreview": "Preview",
+  "namsIdeaOriginalPitch": "Original",
+  "namsIdeaResetPitch": "Reset to 0 st",
+  "namsIdeaSpeed": "Playback speed",
+  "namsIdeaResetSpeed": "Reset to 1.00x",
+  "namsIdeaSpatialMode": "Spatial mode",
+  "namsIdeaRoom": "Room",
+  "namsIdeaPreviewFailure": "Could not preview these audio settings.",
+  "play": "Play",
+  "pause": "Pause",
+  "undo": "Undo",
+  "leastPlayedMaxGapTitle": "Least-played eligible gap (min + {gap})",
+  "@leastPlayedMaxGapTitle": {
+    "placeholders": {
+      "gap": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedMaxGapHelp": "Songs with plays <= lowest + {gap} stay eligible in Least Played shuffle (default: 4).",
+  "@leastPlayedMaxGapHelp": {
+    "placeholders": {
+      "gap": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedImbalanceTitle": "Play-count imbalance detected",
+  "leastPlayedImbalanceMessage": "Only \"{title}\" is still eligible ({blockedCount} other songs exceed the {threshold}-play threshold). Rescue this song to restore balance?",
+  "@leastPlayedImbalanceMessage": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "blockedCount": {
+        "type": "int"
+      },
+      "threshold": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedImbalanceRescueAction": "Rescue song",
+  "leastPlayedImbalanceLaterAction": "Later",
+  "tagEffectiveViews": "{effective} in tag ({total} total)",
+  "@tagEffectiveViews": {
+    "placeholders": {
+      "effective": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "@exceptionsDisabled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@leastPlayedExceptionUpdateFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "@leastPlayedViewBounds": {
+    "placeholders": {
+      "minViews": {
+        "type": "int"
+      },
+      "maxViews": {
+        "type": "int"
+      },
+      "threshold": {
+        "type": "int"
+      }
+    }
+  },
+  "@releasedLeastPlayedSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@rescuedLeastPlayedSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   }

@@ -70,7 +70,7 @@ class _EightDPulseAppState extends State<EightDPulseApp> {
                   ThemePreference.light => ThemeMode.light,
                   ThemePreference.dark => ThemeMode.dark,
                 },
-                themeAnimationDuration: const Duration(milliseconds: 300),
+                themeAnimationDuration: Duration.zero,
                 locale: locale,
                 supportedLocales: AppLocalizations.supportedLocales,
                 localizationsDelegates: const [

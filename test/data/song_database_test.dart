@@ -1,13 +1,17 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:eight_d_pulse_player/data/media_scanner.dart';
 import 'package:eight_d_pulse_player/data/song_database.dart';
 import 'package:eight_d_pulse_player/data/song_repository.dart';
 import 'package:eight_d_pulse_player/domain/app_settings.dart';
+import 'package:eight_d_pulse_player/domain/least_played_rules.dart';
 import 'package:eight_d_pulse_player/domain/player_state.dart';
 import 'package:eight_d_pulse_player/domain/repeat_mode.dart';
 import 'package:eight_d_pulse_player/domain/shuffle_mode.dart';
 import 'package:eight_d_pulse_player/domain/song.dart';
+import 'package:eight_d_pulse_player/domain/song_spatial_preset.dart';
+import 'package:eight_d_pulse_player/domain/shuffle_algorithms.dart';
 import 'package:eight_d_pulse_player/domain/spatial_audio.dart';
 import 'package:eight_d_pulse_player/domain/tag_item.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +22,7 @@ Song _song({
   required int id,
   required String path,
   String title = 'Track',
+  int playCount = 0,
 }) =>
     Song(
       id: id,
@@ -26,7 +31,7 @@ Song _song({
       album: 'Album',
       durationMs: 60000,
       path: path,
-      playCount: 0,
+      playCount: playCount,
       moodTags: const [],
       addedDate: 10,
     );
@@ -42,6 +47,123 @@ void main() {
         factory: databaseFactoryFfi,
         databasePath: inMemoryDatabasePath,
       );
+    });
+
+    test('preserves song spatial preset when synchronizing metadata', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3'),
+      ]);
+      final preset = SongSpatialPreset.fromSettings(
+        const AppSettings(
+          liveSpaceEnabled: true,
+          liveSpacePreset: LiveSpaceRoomPreset.openStage,
+          liveSpaceSpeed: 1.15,
+        ),
+        eightDEnabled: false,
+        liveSpaceEnabled: true,
+      );
+      await database.setSongSpatialPreset(1, preset);
+
+      await database.synchronize([
+        _song(id: 500, path: r'C:\Music\one.mp3', title: 'Updated metadata'),
+      ]);
+
+      final song = (await database.getSongs()).single;
+      expect(song.title, 'Updated metadata');
+      expect(song.spatialPreset, preset);
+      await database.setSongSpatialPreset(song.id, null);
+      expect((await database.getSongs()).single.spatialPreset, isNull);
+    });
+
+    test('round trips a segmented spatial preset in the song row', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\segmented.mp3'),
+      ]);
+      final preset = SongSpatialPreset.fromSettings(
+        const AppSettings(),
+        eightDEnabled: false,
+        liveSpaceEnabled: false,
+      ).copyWith(
+        pitchSemitones: 1.5,
+        playbackSpeed: 0.9,
+        segments: [
+          SongSpatialSegment(
+            startMs: 0,
+            endMs: 22000,
+            eightDEnabled: true,
+            pitchSemitones: 2,
+            playbackSpeed: 0.75,
+            outputProfile: OutputProfile.headphones,
+            spatialPattern: SpatialPattern.figureEight,
+            orbitSpeedSeconds: 12,
+            orbitRadius: 1.4,
+            spatialDepth: 0.7,
+            panWidth: 0.6,
+            warmth: 0.8,
+          ),
+          SongSpatialSegment(
+            startMs: 22000,
+            liveSpaceEnabled: true,
+            pitchSemitones: -2.5,
+            playbackSpeed: 1.15,
+            liveSpacePreservePitch: true,
+            liveSpacePreset: LiveSpaceRoomPreset.underwater,
+            liveSpaceTone: LiveSpaceTonePreset.bassBoost,
+            liveSpaceWidth: 0.9,
+            liveSpaceDepth: 0.8,
+          ),
+        ],
+      );
+
+      await database.setSongSpatialPreset(1, preset);
+
+      expect((await database.getSongs()).single.spatialPreset, preset);
+    });
+
+    test('migrates version ten songs with a nullable spatial preset column',
+        () async {
+      final directory = await Directory.systemTemp.createTemp('namsapp-v10-');
+      final path = p.join(directory.path, 'legacy.db');
+      final legacy = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 10,
+          onCreate: (db, version) async {
+            await db.execute('''
+              CREATE TABLE songs (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL,
+                duration INTEGER NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                play_count INTEGER NOT NULL DEFAULT 0,
+                mood_tags TEXT NOT NULL DEFAULT '',
+                added_date INTEGER NOT NULL,
+                file_modified_ms INTEGER NOT NULL DEFAULT 0,
+                file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                least_played_exception INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+          },
+        ),
+      );
+      await legacy.close();
+
+      final upgraded =
+          SongDatabase(factory: databaseFactoryFfi, databasePath: path);
+      try {
+        final db = await upgraded.database;
+        expect(await db.getVersion(), 12);
+        expect(
+          (await db.rawQuery('PRAGMA table_info(songs)'))
+              .any((column) => column['name'] == 'spatial_preset'),
+          isTrue,
+        );
+      } finally {
+        await upgraded.close();
+        await directory.delete(recursive: true);
+      }
     });
 
     tearDown(() => database.close());
@@ -85,6 +207,166 @@ void main() {
       expect((await database.getSongs()).single.playCount, 2);
     });
 
+    test('new songs join the minimum surviving regular play count', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\regular.mp3'),
+        _song(id: 2, path: r'C:\Music\exception.mp3'),
+      ]);
+      await database.setPlayCounts({1: 7, 2: 1000});
+      await database.setLeastPlayedException(2, true);
+
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\regular.mp3'),
+        _song(id: 2, path: r'C:\Music\exception.mp3'),
+        _song(id: 3, path: r'C:\Music\new-one.mp3'),
+        _song(id: 4, path: r'C:\Music\new-two.mp3'),
+      ]);
+
+      final songs = await database.getSongs();
+      expect(songs.singleWhere((song) => song.id == 1).playCount, 7);
+      expect(songs.singleWhere((song) => song.id == 2).playCount, 1000);
+      expect(songs.singleWhere((song) => song.id == 3).playCount, 7);
+      expect(songs.singleWhere((song) => song.id == 4).playCount, 7);
+    });
+
+    test('preserves scanned play count when no regular song exists', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\new.mp3', playCount: 42),
+      ]);
+
+      expect((await database.getSongs()).single.playCount, 42);
+    });
+
+    test(
+        'normalizes a new batch against its regular songs when library is empty',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\new-zero.mp3', playCount: 0),
+        _song(id: 2, path: r'C:\Music\new-hundred.mp3', playCount: 100),
+      ]);
+
+      final songs = {
+        for (final song in await database.getSongs()) song.id: song.playCount,
+      };
+      expect(songs, {1: 0, 2: 1});
+    });
+
+    test('normalizes a new batch when existing songs are all exceptions',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\exception.mp3', playCount: 70),
+      ]);
+      await database.setLeastPlayedException(1, true);
+
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\exception.mp3'),
+        _song(id: 2, path: r'C:\Music\new-zero.mp3', playCount: 0),
+        _song(id: 3, path: r'C:\Music\new-hundred.mp3', playCount: 100),
+      ]);
+
+      final songs = {
+        for (final song in await database.getSongs()) song.id: song.playCount,
+      };
+      expect(songs, {1: 70, 2: 0, 3: 1});
+    });
+
+    test('surviving library counts exclude stale songs during synchronization',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\stale-zero.mp3'),
+        _song(id: 2, path: r'C:\Music\survivor.mp3'),
+      ]);
+      await database.setPlayCounts({1: 0, 2: 5});
+
+      await database.synchronize([
+        _song(id: 2, path: r'C:\Music\survivor.mp3'),
+        _song(id: 3, path: r'C:\Music\new.mp3'),
+      ]);
+
+      final songs = {
+        for (final song in await database.getSongs()) song.id: song
+      };
+      expect(songs.containsKey(1), isFalse);
+      expect(songs[3]!.playCount, 5);
+    });
+
+    test('new songs above the reference enter one count above its minimum',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\reference.mp3', playCount: 10),
+      ]);
+      await database.setPlayCounts({1: 5});
+
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\reference.mp3'),
+        _song(id: 2, path: r'C:\Music\new.mp3', playCount: 20),
+      ]);
+
+      expect(
+        (await database.getSongs())
+            .singleWhere((song) => song.id == 2)
+            .playCount,
+        6,
+      );
+    });
+
+    test('new songs start at zero when no regular songs exist', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\exception.mp3'),
+      ]);
+      await database.setPlayCounts({1: 1000});
+      await database.setLeastPlayedException(1, true);
+
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\exception.mp3'),
+        _song(id: 2, path: r'C:\Music\new.mp3'),
+      ]);
+
+      expect(
+        (await database.getSongs())
+            .singleWhere((song) => song.id == 2)
+            .playCount,
+        0,
+      );
+    });
+
+    test('sets multiple play counts through a batch transaction', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3'),
+        _song(id: 2, path: r'C:\Music\two.mp3'),
+      ]);
+
+      await database.setPlayCounts({1: 12, 2: 5});
+
+      expect(
+        {for (final song in await database.getSongs()) song.id: song.playCount},
+        {1: 12, 2: 5},
+      );
+      await database.setPlayCounts({});
+    });
+
+    test('sets least-played exceptions for selected IDs in one transaction',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3'),
+        _song(id: 2, path: r'C:\Music\two.mp3'),
+        _song(id: 3, path: r'C:\Music\three.mp3'),
+      ]);
+      await database.setLeastPlayedException(2, true);
+
+      await database.setLeastPlayedExceptions({1, 2, 999}, true);
+      var songs = {for (final song in await database.getSongs()) song.id: song};
+      expect(songs[1]!.isLeastPlayedException, isTrue);
+      expect(songs[2]!.isLeastPlayedException, isTrue);
+      expect(songs[3]!.isLeastPlayedException, isFalse);
+
+      await database.setLeastPlayedExceptions({1, 2}, false);
+      songs = {for (final song in await database.getSongs()) song.id: song};
+      expect(songs[1]!.isLeastPlayedException, isFalse);
+      expect(songs[2]!.isLeastPlayedException, isFalse);
+      expect(songs[3]!.isLeastPlayedException, isFalse);
+    });
+
     test('round trips playback state', () async {
       const state = PlayerState(
         currentSongId: 12,
@@ -94,6 +376,9 @@ void main() {
         selectedMoods: {'Chill', 'Buồn'},
         isEightDEnabled: true,
         isLiveSpaceEnabled: true,
+        playCountCounted: true,
+        playCountAccumulatedMs: 1250,
+        pendingListenMs: 875,
       );
 
       await database.savePlayerState(state);
@@ -106,6 +391,27 @@ void main() {
       expect(restored?.selectedMoods, state.selectedMoods);
       expect(restored?.isEightDEnabled, isTrue);
       expect(restored?.isLiveSpaceEnabled, isTrue);
+      expect(restored?.playCountCounted, isTrue);
+      expect(restored?.playCountAccumulatedMs, 1250);
+      expect(restored?.pendingListenMs, 875);
+    });
+
+    test('persists least-played mood shuffle by enum name', () async {
+      await database.savePlayerState(
+        const PlayerState(
+          currentSongId: 1,
+          positionMs: 0,
+          queueSongIds: [1],
+          shuffleMode: ShuffleMode.leastPlayedMood,
+          selectedMoods: {'Chill'},
+          isEightDEnabled: false,
+        ),
+      );
+
+      expect(
+        (await database.getPlayerState())?.shuffleMode,
+        ShuffleMode.leastPlayedMood,
+      );
     });
 
     test('migrates version-three mood strings into normalized tags', () async {
@@ -337,7 +643,7 @@ void main() {
           SongDatabase(factory: databaseFactoryFfi, databasePath: path);
       try {
         final db = await upgraded.database;
-        expect(await db.getVersion(), 8);
+        expect(await db.getVersion(), 12);
         expect(
           await db.rawQuery(
             "SELECT name FROM sqlite_master "
@@ -358,6 +664,9 @@ void main() {
         expect(songs.singleWhere((song) => song.id == 1).playCount, 12);
         expect(songs.singleWhere((song) => song.id == 2).playCount, 5);
         expect(
+            songs.every((song) => song.tagOffsets.values.every((v) => v == 0)),
+            isTrue);
+        expect(
           songs.singleWhere((song) => song.id == 1).moodTags,
           ['Chill'],
         );
@@ -377,6 +686,80 @@ void main() {
           tags.map((tag) => '${tag.name}:${tag.songCount}'),
           ['Chill:1', 'Workout:1'],
         );
+      } finally {
+        await upgraded.close();
+        await directory.delete(recursive: true);
+      }
+    });
+
+    test('migrates version-eight tag links with zero offsets', () async {
+      final directory = await Directory.systemTemp.createTemp('namsapp-v8-');
+      final path = p.join(directory.path, 'legacy.db');
+      final legacy = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 8,
+          onCreate: (db, version) async {
+            await db.execute('''
+              CREATE TABLE songs (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL,
+                duration INTEGER NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                play_count INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                mood_tags TEXT NOT NULL DEFAULT '',
+                added_date INTEGER NOT NULL,
+                file_modified_ms INTEGER NOT NULL DEFAULT 0,
+                file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                least_played_exception INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE tags (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at INTEGER NOT NULL
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE song_tags (
+                song_id INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+                tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                PRIMARY KEY (song_id, tag_id)
+              )
+            ''');
+            await db.insert('songs', {
+              'id': 42,
+              'title': 'Legacy v8',
+              'artist': 'Artist',
+              'album': 'Album',
+              'duration': 60000,
+              'path': 'legacy-v8.mp3',
+              'play_count': 17,
+              'added_date': 1,
+            });
+            await db.insert('tags', {
+              'id': 7,
+              'name': 'Chill',
+              'created_at': 1,
+            });
+            await db.insert('song_tags', {'song_id': 42, 'tag_id': 7});
+          },
+        ),
+      );
+      await legacy.close();
+
+      final upgraded =
+          SongDatabase(factory: databaseFactoryFfi, databasePath: path);
+      try {
+        expect(await (await upgraded.database).getVersion(), 12);
+        final song = (await upgraded.getSongs()).single;
+        expect(song.id, 42);
+        expect(song.playCount, 17);
+        expect(song.tagOffsets, {'Chill': 0});
       } finally {
         await upgraded.close();
         await directory.delete(recursive: true);
@@ -442,6 +825,9 @@ void main() {
           .map((tag) => tag.id)
           .toSet();
       await database.setSongTags(1, {originalTag.id});
+      await database.setSongTagOffsets({
+        1: {originalTag.name.toUpperCase(): -4}
+      });
 
       await database.addTagsToSongs({1, 2}, addedTags);
       await database.addTagsToSongs({1, 2}, addedTags);
@@ -451,6 +837,218 @@ void main() {
           {'Chill', 'Workout', 'Buồn'});
       expect(songs.singleWhere((song) => song.id == 2).moodTags.toSet(),
           {'Workout', 'Buồn'});
+      expect(songs.singleWhere((song) => song.id == 1).tagOffsets['Chill'], -4);
+    });
+
+    test('bulk tag joins normalize counts and never block new members',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\zero.mp3', playCount: 0),
+        _song(id: 2, path: r'C:\Music\hundred.mp3', playCount: 100),
+      ]);
+      await database.setPlayCounts({1: 0, 2: 100});
+      final tagId = await database.createTag('New scope');
+
+      await database.addTagsToSongs({1, 2}, {tagId});
+
+      final songs = await database.getSongsByIds({1, 2});
+      final rules = LeastPlayedRules(songs, moods: {'New scope'});
+      expect(
+          songs
+              .singleWhere((song) => song.id == 1)
+              .effectivePlayCount({'New scope'}),
+          0);
+      expect(
+          songs
+              .singleWhere((song) => song.id == 2)
+              .effectivePlayCount({'New scope'}),
+          1);
+      expect(
+          songs.singleWhere((song) => song.id == 1).tagOffsets['New scope'], 0);
+      expect(songs.singleWhere((song) => song.id == 2).tagOffsets['New scope'],
+          -99);
+      expect(rules.maxViews - rules.minViews, lessThanOrEqualTo(1));
+      expect(rules.songs.every(rules.isEligible), isTrue);
+    });
+
+    test('new songs join a large tagged library without starvation or fallback',
+        () async {
+      const oldSongCount = 1500;
+      const newSongCount = 500;
+      await database.synchronize([
+        for (var id = 1; id <= 1000; id++)
+          _song(
+            id: id,
+            path: 'C:\\Music\\old-$id.mp3',
+            playCount: 12,
+          ),
+        for (var id = 1001; id <= oldSongCount; id++)
+          _song(
+            id: id,
+            path: 'C:\\Music\\old-$id.mp3',
+            playCount: 13,
+          ),
+        for (var id = oldSongCount + 1; id <= oldSongCount + newSongCount; id++)
+          _song(
+            id: id,
+            path: 'C:\\Music\\new-$id.mp3',
+            playCount: 0,
+          ),
+      ]);
+      await database.setPlayCounts({
+        for (var id = 1; id <= 1000; id++) id: 12,
+        for (var id = 1001; id <= oldSongCount; id++) id: 13,
+        for (var id = oldSongCount + 1; id <= oldSongCount + newSongCount; id++)
+          id: 0,
+      });
+      final tagId = await database.createTag('Bulk scope');
+      await database.addTagsToSongs(
+        {for (var id = 1; id <= oldSongCount; id++) id},
+        {tagId},
+      );
+      await database.addTagsToSongs(
+        {
+          for (var id = oldSongCount + 1;
+              id <= oldSongCount + newSongCount;
+              id++)
+            id,
+        },
+        {tagId},
+      );
+
+      var songs = await database.getSongs();
+      var rules = LeastPlayedRules(songs, moods: {'Bulk scope'});
+      expect(rules.minViews, 12);
+      expect(rules.maxViews, 13);
+      final random = Random(42);
+      var previousWasNew = false;
+      var currentNewStreak = 0;
+      var longestNewStreak = 0;
+      var oldSongPlayedInFirstTen = false;
+      int? previousSongId;
+      for (var play = 0; play < 2500; play++) {
+        rules = LeastPlayedRules(songs, moods: {'Bulk scope'});
+        final eligibleOtherSongs = rules.songs
+            .where(
+                (song) => song.id != previousSongId && rules.isEligible(song))
+            .toList();
+        expect(eligibleOtherSongs, isNotEmpty);
+        final selected = weightedLeastPlayedChoice(
+          songs,
+          random,
+          excludingId: previousSongId,
+          moods: {'Bulk scope'},
+        )!;
+        expect(rules.isEligible(selected), isTrue);
+        final isNew = selected.id > oldSongCount;
+        if (play < 10 && !isNew) oldSongPlayedInFirstTen = true;
+        if (isNew) {
+          currentNewStreak = previousWasNew ? currentNewStreak + 1 : 1;
+          if (currentNewStreak > longestNewStreak) {
+            longestNewStreak = currentNewStreak;
+          }
+        } else {
+          currentNewStreak = 0;
+        }
+        previousWasNew = isNew;
+        previousSongId = selected.id;
+        songs = [
+          for (final song in songs)
+            if (song.id == selected.id)
+              song.copyWith(playCount: song.playCount + 1)
+            else
+              song,
+        ];
+      }
+
+      expect(oldSongPlayedInFirstTen, isTrue);
+      expect(longestNewStreak, lessThanOrEqualTo(15));
+      rules = LeastPlayedRules(songs, moods: {'Bulk scope'});
+      expect(rules.maxViews - rules.minViews, lessThanOrEqualTo(4));
+    });
+
+    test(
+        'setSongTags preserves retained offsets and renormalizes rejoined tags',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3', playCount: 12),
+        _song(id: 2, path: r'C:\Music\two.mp3', playCount: 40),
+      ]);
+      await database.setPlayCounts({1: 12, 2: 40});
+      final oldTagId = await database.createTag('Old scope');
+      final newTagId = await database.createTag('New scope');
+      await database.setSongTags(1, {oldTagId});
+      await database.setSongTags(2, {newTagId});
+      await database.setSongTagOffsets({
+        1: {'Old scope': -4}
+      });
+
+      await database.setSongTags(1, {oldTagId, newTagId});
+      var first = (await database.getSongsByIds({1})).single;
+      expect(first.tagOffsets['Old scope'], -4);
+      expect(first.tagOffsets['New scope'], 28);
+
+      await database.setSongTagOffsets({
+        2: {'New scope': 20}
+      });
+      await database.setSongTags(1, {oldTagId});
+      await database.setSongTags(1, {oldTagId, newTagId});
+      first = (await database.getSongsByIds({1})).single;
+      expect(first.tagOffsets['Old scope'], -4);
+      expect(first.tagOffsets['New scope'], 48);
+    });
+
+    test('song joins retain tag offsets after global play count increments',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3', playCount: 10),
+      ]);
+      final playTagId = await database.createTag('Play scope');
+      final otherTagId = await database.createTag('Other scope');
+      await database.setSongTags(1, {playTagId, otherTagId});
+      await database.setSongTagOffsets({
+        1: {'Play scope': -4, 'Other scope': 7}
+      });
+      final before = (await database.getSongs()).single;
+
+      await database.incrementPlayCount(1);
+
+      final after = (await database.getSongs()).single;
+      expect(after.tagOffsets, before.tagOffsets);
+      expect(after.playCount, before.playCount + 1);
+      expect(
+        after.effectivePlayCount({'Play scope'}),
+        before.effectivePlayCount({'Play scope'}) + 1,
+      );
+      expect(
+        after.effectivePlayCount({'Other scope'}),
+        before.effectivePlayCount({'Other scope'}) + 1,
+      );
+    });
+
+    test('song tag offsets appear in song, id, and playlist queries', () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3', playCount: 10),
+      ]);
+      final tagId = await database.createTag('Query scope');
+      await database.setSongTags(1, {tagId});
+      await database.setSongTagOffsets({
+        1: {'Query scope': -3}
+      });
+      final playlistId = await database.createPlaylist('Tagged playlist');
+      final song = (await database.getSongs()).single;
+      await database.setPlaylistSongs(playlistId, [song]);
+
+      expect(
+          (await database.getSongs()).single.tagOffsets, {'Query scope': -3});
+      expect(
+        (await database.getSongsByIds({song.id})).single.tagOffsets,
+        {'Query scope': -3},
+      );
+      expect(
+        (await database.getPlaylists()).single.songs.single.tagOffsets,
+        {'Query scope': -3},
+      );
     });
 
     test('removes selected tags from multiple songs', () async {
@@ -588,7 +1186,9 @@ void main() {
       final daily = await upgraded.getDailyListenStatistics();
       expect(daily, hasLength(1));
       expect(daily.single['listened_seconds'], 75);
-      expect(daily.single['plays'], 2);
+      expect(daily.single['plays'], 1);
+      expect(daily.single['unique_songs'], 1);
+      expect(daily.single['listen_chunks'], 2);
       expect(daily.single['top_mood'], 'Workout');
 
       final indexes = await (await upgraded.database).rawQuery(
@@ -656,15 +1256,18 @@ void main() {
       expect(loaded.orbitRadius, 2.5);
       expect(loaded.spatialDepth, 2.5);
       expect(loaded.outputProfile, OutputProfile.car);
-      expect(loaded.liveSpaceWidth, 0.75);
-      expect(loaded.liveSpaceDepth, 0.55);
+      expect(loaded.liveSpaceWidth, 0.51);
+      expect(loaded.liveSpaceDepth, 0.53);
       expect(loaded.liveSpacePreset, LiveSpaceRoomPreset.liveHall);
+      expect(loaded.liveSpaceTone, LiveSpaceTonePreset.balanced);
+      expect(loaded.liveSpacePreservePitch, isFalse);
       await repository.saveSettings(
         loaded.copyWith(
           outputProfile: OutputProfile.headphones,
           liveSpaceWidth: 0.92,
           liveSpaceDepth: 0.81,
           liveSpacePreset: LiveSpaceRoomPreset.underwater,
+          liveSpaceTone: LiveSpaceTonePreset.bassBoost,
         ),
       );
       expect((await repository.loadSettings()).outputProfile,
@@ -678,10 +1281,43 @@ void main() {
         (await repository.loadSettings()).liveSpacePreset,
         LiveSpaceRoomPreset.underwater,
       );
+      expect(
+        (await repository.loadSettings()).liveSpaceTone,
+        LiveSpaceTonePreset.bassBoost,
+      );
+      await repository.saveSettings(
+        loaded.copyWith(
+          liveSpaceSpeed: 0.5,
+          liveSpacePreservePitch: true,
+        ),
+      );
+      final pitchSettings = await repository.loadSettings();
+      expect(pitchSettings.liveSpaceSpeed, 0.5);
+      expect(pitchSettings.liveSpacePreservePitch, isTrue);
+
+      await database.saveSettings({
+        'live_space_speed': '0.49',
+      });
+      expect(
+        (await repository.loadSettings()).liveSpaceSpeed,
+        liveSpaceMinSpeed,
+      );
+      await database.saveSettings({
+        'live_space_speed': '1.30',
+      });
+      expect(
+        (await repository.loadSettings()).liveSpaceSpeed,
+        liveSpaceMaxSpeed,
+      );
       await database.saveSettings({'live_space_preset': 'unexpected-room'});
       expect(
         (await repository.loadSettings()).liveSpacePreset,
         LiveSpaceRoomPreset.liveHall,
+      );
+      await database.saveSettings({'live_space_tone': 'unexpected-tone'});
+      expect(
+        (await repository.loadSettings()).liveSpaceTone,
+        LiveSpaceTonePreset.balanced,
       );
     });
 
@@ -800,6 +1436,276 @@ void main() {
       expect((await upgraded.getPlayerState())?.shuffleMode, ShuffleMode.off);
       await upgraded.close();
       await directory.delete(recursive: true);
+    });
+
+    test('adds playback counters when upgrading a version-nine database',
+        () async {
+      final directory = await Directory.systemTemp.createTemp('namsapp-db-');
+      final path = p.join(directory.path, 'legacy-v9.db');
+      final legacy = await databaseFactoryFfi.openDatabase(
+        path,
+        options: OpenDatabaseOptions(
+          version: 9,
+          onCreate: (db, version) async {
+            await db.execute('''
+              CREATE TABLE player_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                current_song_id INTEGER,
+                position_ms INTEGER NOT NULL,
+                queue_song_ids TEXT NOT NULL,
+                shuffle_mode TEXT NOT NULL,
+                selected_moods TEXT NOT NULL,
+                is_eight_d_enabled INTEGER NOT NULL,
+                is_live_space_enabled INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+            await db.execute('CREATE TABLE tags (name TEXT NOT NULL)');
+          },
+        ),
+      );
+      await legacy.close();
+
+      final upgraded =
+          SongDatabase(factory: databaseFactoryFfi, databasePath: path);
+      const state = PlayerState(
+        currentSongId: 7,
+        positionMs: 80000,
+        queueSongIds: [7],
+        shuffleMode: ShuffleMode.off,
+        selectedMoods: {},
+        isEightDEnabled: false,
+        playCountAccumulatedMs: 1000,
+        pendingListenMs: 2500,
+      );
+      await upgraded.savePlayerState(state);
+
+      final restored = await upgraded.getPlayerState();
+      expect(restored?.playCountCounted, isFalse);
+      expect(restored?.playCountAccumulatedMs, 1000);
+      expect(restored?.pendingListenMs, 2500);
+      expect(restored?.queueIndex, -1);
+      expect(restored?.cycleSongIds, isEmpty);
+      await upgraded.close();
+      await directory.delete(recursive: true);
+    });
+
+    test('v12 persists queueIndex, cycleSongIds, and case-insensitive moods',
+        () async {
+      await database.createTag('MyMood');
+      await database.savePlayerState(
+        const PlayerState(
+          currentSongId: 2,
+          positionMs: 4200,
+          queueSongIds: [1, 2, 1, 2],
+          queueIndex: 1,
+          cycleSongIds: [1, 2],
+          shuffleMode: ShuffleMode.leastPlayedMood,
+          selectedMoods: {'mymood'},
+          isEightDEnabled: false,
+        ),
+      );
+
+      final restored = await database.getPlayerState();
+      expect(restored?.queueIndex, 1);
+      expect(restored?.cycleSongIds, [1, 2]);
+      expect(restored?.selectedMoods, {'MyMood'});
+      expect(restored?.shuffleMode, ShuffleMode.leastPlayedMood);
+    });
+
+    test('incrementPlayCount atomically marks player_state.play_count_counted',
+        () async {
+      await database.synchronize([_song(id: 1, path: r'C:\Music\a.mp3')]);
+      final song = (await database.getSongs()).single;
+      await database.savePlayerState(
+        PlayerState(
+          currentSongId: song.id,
+          positionMs: 3000,
+          queueSongIds: [song.id],
+          shuffleMode: ShuffleMode.off,
+          selectedMoods: const {},
+          isEightDEnabled: false,
+          playCountCounted: false,
+        ),
+      );
+
+      final newCount = await database.incrementPlayCount(song.id);
+      expect(newCount, 1);
+      final state = await database.getPlayerState();
+      expect(state?.playCountCounted, isTrue);
+    });
+
+    test('synchronize preserves play counts, tags, and playlists on file move',
+        () async {
+      await database.synchronize([
+        const Song(
+          id: 1,
+          title: 'Drift',
+          artist: 'Ocean',
+          album: 'Blue',
+          durationMs: 185000,
+          path: r'C:\Music\old_dir\drift.mp3',
+          playCount: 0,
+          moodTags: [],
+          addedDate: 10,
+          fileModifiedMs: 100,
+          fileSizeBytes: 5432100,
+        ),
+      ]);
+      final original = (await database.getSongs()).single;
+      await database.setPlayCounts({original.id: 14});
+      final tagId = await database.createTag('Deep');
+      await database.setSongTags(original.id, {tagId});
+      final playlistId = await database.createPlaylist('Favorites');
+      await database.setPlaylistSongs(playlistId, [original]);
+
+      await database.synchronize([
+        const Song(
+          id: 0,
+          title: 'Drift',
+          artist: 'Ocean',
+          album: 'Blue',
+          durationMs: 185000,
+          path: r'C:\Music\new_dir\drift_renamed.mp3',
+          playCount: 0,
+          moodTags: [],
+          addedDate: 20,
+          fileModifiedMs: 200,
+          fileSizeBytes: 5432100,
+        ),
+      ]);
+
+      final afterMove = (await database.getSongs()).single;
+      expect(afterMove.id, original.id);
+      expect(afterMove.path, r'C:\Music\new_dir\drift_renamed.mp3');
+      expect(afterMove.playCount, 14);
+      expect(afterMove.moodTags, ['Deep']);
+      final playlists = await database.getPlaylists();
+      expect(playlists.single.songs.single.id, original.id);
+    });
+
+    test(
+        'setPlayCounts with preserveTagEffectiveCounts prevents negative tag counts',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\one.mp3'),
+        _song(id: 2, path: r'C:\Music\two.mp3'),
+      ]);
+      final songs = await database.getSongs();
+      final one = songs.singleWhere((s) => s.path.endsWith('one.mp3'));
+      final two = songs.singleWhere((s) => s.path.endsWith('two.mp3'));
+      await database.setPlayCounts({one.id: 2, two.id: 10});
+      final tagId = await database.createTag('Calm');
+      await database.setSongTags(one.id, {tagId});
+      await database.setSongTags(two.id, {tagId});
+      // two joined Calm at minViews + 1 = 3 -> lp_offset = -7
+      var reloadedTwo =
+          (await database.getSongs()).singleWhere((s) => s.id == two.id);
+      expect(reloadedTwo.tagOffsets['Calm'], -7);
+      expect(reloadedTwo.effectivePlayCount(const {'Calm'}), 3);
+
+      await database.setPlayCounts(
+        {two.id: 4},
+        preserveTagEffectiveCounts: true,
+      );
+      reloadedTwo =
+          (await database.getSongs()).singleWhere((s) => s.id == two.id);
+      expect(reloadedTwo.playCount, 4);
+      expect(reloadedTwo.tagOffsets['Calm'], -1);
+      expect(reloadedTwo.effectivePlayCount(const {'Calm'}), 3);
+    });
+
+    test('addTagsToSongs handles more than 1000 songs via SQLite batching',
+        () async {
+      final bulkSongs = [
+        for (var i = 1; i <= 1050; i++)
+          _song(id: i, path: 'C:\\Music\\bulk_$i.mp3'),
+      ];
+      await database.synchronize(bulkSongs);
+      final stored = await database.getSongs();
+      final tagId = await database.createTag('Massive');
+      await database.addTagsToSongs(
+        stored.map((s) => s.id).toSet(),
+        {tagId},
+      );
+      final tags = await database.getTags();
+      expect(
+        tags.singleWhere((t) => t.id == tagId).songCount,
+        1050,
+      );
+    });
+
+    test(
+        'savePlayerState does not regress atomic play_count_counted on stale write',
+        () async {
+      await database.synchronize([_song(id: 1, path: r'C:\Music\race.mp3')]);
+      final song = (await database.getSongs()).single;
+      await database.savePlayerState(
+        PlayerState(
+          currentSongId: song.id,
+          positionMs: 2500,
+          queueSongIds: [song.id],
+          shuffleMode: ShuffleMode.off,
+          selectedMoods: const {},
+          isEightDEnabled: false,
+          playCountCounted: false,
+          playCountAccumulatedMs: 2500,
+        ),
+      );
+      await database.incrementPlayCount(song.id);
+
+      // Stale in-flight save from just before the 3s threshold must not revert 1 -> 0
+      await database.savePlayerState(
+        PlayerState(
+          currentSongId: song.id,
+          positionMs: 2900,
+          queueSongIds: [song.id],
+          shuffleMode: ShuffleMode.off,
+          selectedMoods: const {},
+          isEightDEnabled: false,
+          playCountCounted: false,
+          playCountAccumulatedMs: 2900,
+        ),
+      );
+      expect((await database.getPlayerState())?.playCountCounted, isTrue);
+
+      // Genuine fresh replay from 0ms resets play_count_counted cleanly to false
+      await database.savePlayerState(
+        PlayerState(
+          currentSongId: song.id,
+          positionMs: 0,
+          queueSongIds: [song.id],
+          shuffleMode: ShuffleMode.off,
+          selectedMoods: const {},
+          isEightDEnabled: false,
+          playCountCounted: false,
+          playCountAccumulatedMs: 0,
+        ),
+      );
+      expect((await database.getPlayerState())?.playCountCounted, isFalse);
+    });
+
+    test('joining a tag clamps legacy negative effective counts at zero',
+        () async {
+      await database.synchronize([
+        _song(id: 1, path: r'C:\Music\legacy.mp3'),
+        _song(id: 2, path: r'C:\Music\joiner.mp3'),
+      ]);
+      final songs = await database.getSongs();
+      final legacy = songs.singleWhere((s) => s.path.endsWith('legacy.mp3'));
+      final joiner = songs.singleWhere((s) => s.path.endsWith('joiner.mp3'));
+      await database.setPlayCounts({legacy.id: 2, joiner.id: 5});
+      final tagId = await database.createTag('LegacyNeg');
+      await database.setSongTags(legacy.id, {tagId});
+      // Simulate legacy corrupt negative offset (-10 -> 2 + (-10) = -8)
+      await database.setSongTagOffsets({
+        legacy.id: {'LegacyNeg': -10},
+      });
+
+      await database.setSongTags(joiner.id, {tagId});
+      final reloadedJoiner =
+          (await database.getSongs()).singleWhere((s) => s.id == joiner.id);
+      // Reference clamped to 0, joiner joins at 0 + 1 = 1 (never negative!)
+      expect(reloadedJoiner.effectivePlayCount(const {'LegacyNeg'}), 1);
     });
   });
 }

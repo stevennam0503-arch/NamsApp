@@ -18,6 +18,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get allSongs => 'All';
 
   @override
+  String get favorites => 'Favorites';
+
+  @override
   String get mostPlayed => 'Most played';
 
   @override
@@ -192,40 +195,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get saveAndScan => 'Save and rescan';
 
   @override
-  String get outputProfile => 'Output profile';
-
-  @override
-  String get outputProfileAuto => 'Automatic';
-
-  @override
-  String get outputProfileHeadphones => 'Headphones';
-
-  @override
-  String get outputProfileCar => 'Car';
-
-  @override
-  String get outputProfileSpeaker => 'Speaker';
-
-  @override
-  String get carMode => 'Car mode';
-
-  @override
-  String get carSeatPosition => 'Seat position';
-
-  @override
-  String get carSeatCenter => 'Center';
-
-  @override
-  String get carSeatDriver => 'Driver';
-
-  @override
-  String get carSeatPassenger => 'Passenger';
-
-  @override
   String get eightD => '8D effect';
-
-  @override
-  String get animatedBackground => 'Animated background';
 
   @override
   String rotationPeriod(int seconds) {
@@ -379,22 +349,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Tracks with fewer plays are prioritized.';
 
   @override
-  String get leastPlayedException => 'Exception';
-
-  @override
-  String get leastPlayedExceptionOn =>
-      'This track is an exception: its weight does not change with play count.';
-
-  @override
-  String get leastPlayedExceptionOff =>
-      'Mark as an exception to keep its weight independent of play count.';
-
-  @override
-  String leastPlayedChance(String percentage) {
-    return '$percentage selection chance';
-  }
-
-  @override
   String get byMood => 'By mood';
 
   @override
@@ -423,6 +377,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get editMood => 'Set or edit moods';
+
+  @override
+  String get removeFavorite => 'Remove favorite';
+
+  @override
+  String get addFavorite => 'Add to favorites';
 
   @override
   String get unknown => 'Unknown';
@@ -593,6 +553,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emptyAllSongs => 'No offline songs yet.';
 
   @override
+  String get emptyFavorites => 'No favorite songs yet.';
+
+  @override
   String get emptyMostPlayed => 'No songs have been played yet.';
 
   @override
@@ -617,6 +580,94 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get spatialAudioDescription =>
       'SoLoud 3D audio: the sound source orbits around the listener.';
+
+  @override
+  String get unknownTitle => 'Unknown title';
+
+  @override
+  String get renamePlaylistTitle => 'Rename playlist';
+
+  @override
+  String cannotPlay(String title, String error) {
+    return 'Could not play \"$title\": $error';
+  }
+
+  @override
+  String sleepTimerFailure(String error) {
+    return 'Could not complete the sleep timer: $error';
+  }
+
+  @override
+  String audioFocusFailure(String error) {
+    return 'Audio focus error: $error';
+  }
+
+  @override
+  String get audioFocusDenied => 'Could not acquire audio focus.';
+
+  @override
+  String audioStartupFailure(String error) {
+    return 'Could not start audio: $error';
+  }
+
+  @override
+  String databaseOpenFailure(String error) {
+    return 'Could not open the database: $error';
+  }
+
+  @override
+  String playerStateSaveFailure(String error) {
+    return 'Could not save playback state: $error';
+  }
+
+  @override
+  String get outputProfile => 'Output profile';
+
+  @override
+  String get outputProfileAuto => 'Automatic';
+
+  @override
+  String get outputProfileHeadphones => 'Headphones';
+
+  @override
+  String get outputProfileCar => 'Car';
+
+  @override
+  String get outputProfileSpeaker => 'Speaker';
+
+  @override
+  String get carMode => 'Car mode';
+
+  @override
+  String get carSeatPosition => 'Seat position';
+
+  @override
+  String get carSeatCenter => 'Center';
+
+  @override
+  String get carSeatDriver => 'Driver';
+
+  @override
+  String get carSeatPassenger => 'Passenger';
+
+  @override
+  String get animatedBackground => 'Animated background';
+
+  @override
+  String get leastPlayedException => 'Exception';
+
+  @override
+  String get leastPlayedExceptionOn =>
+      'This track is an exception: its weight does not change with play count.';
+
+  @override
+  String get leastPlayedExceptionOff =>
+      'Mark as an exception to keep its weight independent of play count.';
+
+  @override
+  String leastPlayedChance(String percentage) {
+    return '$percentage selection chance';
+  }
 
   @override
   String eightDStatus(Object status) {
@@ -734,41 +785,239 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quickSpaceSaveFailed => 'Could not save space tuning.';
 
   @override
-  String get unknownTitle => 'Unknown title';
+  String get songSpatialPresetSaveTooltip => 'Open NamsIdea to tune this song';
 
   @override
-  String get renamePlaylistTitle => 'Rename playlist';
+  String get songSpatialPresetSavedTooltip =>
+      'Edit this song\'s NamsIdea settings';
 
   @override
-  String cannotPlay(String title, String error) {
-    return 'Could not play \"$title\": $error';
+  String songSpatialPresetSaved(Object song) {
+    return 'Saved spatial preset for $song.';
   }
 
   @override
-  String sleepTimerFailure(String error) {
-    return 'Could not complete the sleep timer: $error';
+  String songSpatialPresetCleared(Object song) {
+    return 'Removed spatial preset for $song.';
   }
 
   @override
-  String audioFocusFailure(String error) {
-    return 'Audio focus error: $error';
+  String get songSpatialPresetClearTitle =>
+      'Remove this song\'s spatial preset?';
+
+  @override
+  String songSpatialPresetClearConfirmation(Object song) {
+    return '“$song” will use the app\'s default spatial settings.';
   }
 
   @override
-  String get audioFocusDenied => 'Could not acquire audio focus.';
+  String get songSpatialPresetRemoveAction => 'Remove';
 
   @override
-  String audioStartupFailure(String error) {
-    return 'Could not start audio: $error';
+  String songSpatialPresetSaveFailure(Object error) {
+    return 'Could not save the song\'s spatial preset: $error';
   }
 
   @override
-  String databaseOpenFailure(String error) {
-    return 'Could not open the database: $error';
+  String get leastPlayedMoodShuffle => 'Least played by tag';
+
+  @override
+  String get leastPlayedMoodDescription =>
+      'Play only tagged songs that are within the view threshold.';
+
+  @override
+  String get blockedLeastPlayedTitle => 'Songs over the play threshold';
+
+  @override
+  String get lowestLeastPlayedTitle => 'Least-played songs';
+
+  @override
+  String get leastPlayedExceptionsTitle => 'Play-count exceptions';
+
+  @override
+  String get disableSelectedExceptions => 'Disable selected exceptions';
+
+  @override
+  String exceptionsDisabled(int count) {
+    return 'Disabled exceptions for $count songs.';
   }
 
   @override
-  String playerStateSaveFailure(String error) {
-    return 'Could not save playback state: $error';
+  String leastPlayedExceptionUpdateFailure(String error) {
+    return 'Could not update the exception: $error';
+  }
+
+  @override
+  String leastPlayedViewBounds(int minViews, int maxViews, int threshold) {
+    return 'Play counts: $minViews–$maxViews; threshold: $threshold.';
+  }
+
+  @override
+  String get noBlockedLeastPlayedSongs =>
+      'No songs are over the play threshold.';
+
+  @override
+  String get noLeastPlayedExceptions => 'No songs are marked as exceptions.';
+
+  @override
+  String get noLowestLeastPlayedSongs =>
+      'There are no songs in the least-played group.';
+
+  @override
+  String get noPlayCountChanges => 'No songs were changed.';
+
+  @override
+  String get noSongMeetsCondition => 'No songs meet the condition.';
+
+  @override
+  String get releaseLeastPlayedSong => 'Release song';
+
+  @override
+  String get releaseSelectedLeastPlayedSongs => 'Release selected songs';
+
+  @override
+  String releasedLeastPlayedSongs(int count) {
+    return 'Released $count songs.';
+  }
+
+  @override
+  String get rescueLeastPlayedSong => 'Rescue song';
+
+  @override
+  String get rescueSelectedLeastPlayedSongs => 'Rescue selected songs';
+
+  @override
+  String rescuedLeastPlayedSongs(int count) {
+    return 'Rescued $count songs.';
+  }
+
+  @override
+  String get selectSongs => 'Select songs';
+
+  @override
+  String get spaceLivePitchDistort => 'Pitch changes';
+
+  @override
+  String get spaceLivePitchHint => 'Pitch changes with playback speed.';
+
+  @override
+  String get spaceLivePitchNeutralHint => 'Pitch is neutral at 1× speed.';
+
+  @override
+  String get spaceLivePitchPreserve => 'Preserve pitch';
+
+  @override
+  String get spaceLiveTone => 'Tone';
+
+  @override
+  String get spaceToneAcoustic => 'Acoustic';
+
+  @override
+  String get spaceToneBalanced => 'Balanced';
+
+  @override
+  String get spaceToneBassBoost => 'Bass boost';
+
+  @override
+  String get namsIdea => 'NamsIdea';
+
+  @override
+  String get namsIdeaTimeline => 'Segment timeline';
+
+  @override
+  String get namsIdeaAddSegment => 'Add segment at current position';
+
+  @override
+  String get namsIdeaApplyWholeSong => 'Apply to whole song';
+
+  @override
+  String get namsIdeaSegmentSettings => 'Segment settings';
+
+  @override
+  String get namsIdeaWholeSong => 'Whole-song settings';
+
+  @override
+  String get namsIdeaFrom => 'From';
+
+  @override
+  String get namsIdeaTo => 'To';
+
+  @override
+  String get namsIdeaSetStart => 'Set start here';
+
+  @override
+  String get namsIdeaSetEnd => 'Set end here';
+
+  @override
+  String get namsIdeaEndOfSong => 'End of song';
+
+  @override
+  String get namsIdeaDeleteSegment => 'Delete segment';
+
+  @override
+  String get namsIdeaPitch => 'Pitch';
+
+  @override
+  String get namsIdeaPreview => 'Preview';
+
+  @override
+  String get namsIdeaOriginalPitch => 'Original';
+
+  @override
+  String get namsIdeaResetPitch => 'Reset to 0 st';
+
+  @override
+  String get namsIdeaSpeed => 'Playback speed';
+
+  @override
+  String get namsIdeaResetSpeed => 'Reset to 1.00x';
+
+  @override
+  String get namsIdeaSpatialMode => 'Spatial mode';
+
+  @override
+  String get namsIdeaRoom => 'Room';
+
+  @override
+  String get namsIdeaPreviewFailure =>
+      'Could not preview these audio settings.';
+
+  @override
+  String get play => 'Play';
+
+  @override
+  String get pause => 'Pause';
+
+  @override
+  String get undo => 'Undo';
+
+  @override
+  String leastPlayedMaxGapTitle(int gap) {
+    return 'Least-played eligible gap (min + $gap)';
+  }
+
+  @override
+  String leastPlayedMaxGapHelp(int gap) {
+    return 'Songs with plays <= lowest + $gap stay eligible in Least Played shuffle (default: 4).';
+  }
+
+  @override
+  String get leastPlayedImbalanceTitle => 'Play-count imbalance detected';
+
+  @override
+  String leastPlayedImbalanceMessage(
+      String title, int blockedCount, int threshold) {
+    return 'Only \"$title\" is still eligible ($blockedCount other songs exceed the $threshold-play threshold). Rescue this song to restore balance?';
+  }
+
+  @override
+  String get leastPlayedImbalanceRescueAction => 'Rescue song';
+
+  @override
+  String get leastPlayedImbalanceLaterAction => 'Later';
+
+  @override
+  String tagEffectiveViews(int effective, int total) {
+    return '$effective in tag ($total total)';
   }
 }

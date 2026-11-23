@@ -18,6 +18,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get allSongs => 'Tất cả';
 
   @override
+  String get favorites => 'Yêu thích';
+
+  @override
   String get mostPlayed => 'Nghe nhiều';
 
   @override
@@ -192,40 +195,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get saveAndScan => 'Lưu và quét lại';
 
   @override
-  String get outputProfile => 'Hồ sơ đầu ra';
-
-  @override
-  String get outputProfileAuto => 'Tự động';
-
-  @override
-  String get outputProfileHeadphones => 'Tai nghe';
-
-  @override
-  String get outputProfileCar => 'Ô tô';
-
-  @override
-  String get outputProfileSpeaker => 'Loa';
-
-  @override
-  String get carMode => 'Chế độ xe';
-
-  @override
-  String get carSeatPosition => 'Vị trí ngồi';
-
-  @override
-  String get carSeatCenter => 'Giữa';
-
-  @override
-  String get carSeatDriver => 'Ghế lái';
-
-  @override
-  String get carSeatPassenger => 'Ghế phụ';
-
-  @override
   String get eightD => 'Hiệu ứng 8D';
-
-  @override
-  String get animatedBackground => 'Hiệu ứng nền động';
 
   @override
   String rotationPeriod(int seconds) {
@@ -378,22 +348,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get leastPlayedDescription => 'Bài có play_count thấp được ưu tiên.';
 
   @override
-  String get leastPlayedException => 'Ngoại lệ';
-
-  @override
-  String get leastPlayedExceptionOn =>
-      'Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.';
-
-  @override
-  String get leastPlayedExceptionOff =>
-      'Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.';
-
-  @override
-  String leastPlayedChance(String percentage) {
-    return 'Tỷ lệ chọn $percentage';
-  }
-
-  @override
   String get byMood => 'Theo tâm trạng';
 
   @override
@@ -422,6 +376,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get editMood => 'Gắn hoặc sửa mood';
+
+  @override
+  String get removeFavorite => 'Bỏ yêu thích';
+
+  @override
+  String get addFavorite => 'Yêu thích';
 
   @override
   String get unknown => 'Không rõ';
@@ -592,6 +552,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get emptyAllSongs => 'Chưa có bài hát ngoại tuyến.';
 
   @override
+  String get emptyFavorites => 'Chưa có bài hát yêu thích.';
+
+  @override
   String get emptyMostPlayed => 'Chưa có bài nào được phát.';
 
   @override
@@ -616,6 +579,94 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get spatialAudioDescription =>
       'Âm thanh 3D SoLoud: nguồn âm quay quanh vị trí người nghe.';
+
+  @override
+  String get unknownTitle => 'Không rõ tên bài';
+
+  @override
+  String get renamePlaylistTitle => 'Đổi tên playlist';
+
+  @override
+  String cannotPlay(String title, String error) {
+    return 'Không thể phát \"$title\": $error';
+  }
+
+  @override
+  String sleepTimerFailure(String error) {
+    return 'Không thể hoàn tất hẹn giờ tắt: $error';
+  }
+
+  @override
+  String audioFocusFailure(String error) {
+    return 'Lỗi xử lý quyền ưu tiên âm thanh: $error';
+  }
+
+  @override
+  String get audioFocusDenied => 'Không thể lấy quyền ưu tiên âm thanh.';
+
+  @override
+  String audioStartupFailure(String error) {
+    return 'Không thể khởi động âm thanh: $error';
+  }
+
+  @override
+  String databaseOpenFailure(String error) {
+    return 'Không thể mở cơ sở dữ liệu: $error';
+  }
+
+  @override
+  String playerStateSaveFailure(String error) {
+    return 'Không thể lưu trạng thái phát: $error';
+  }
+
+  @override
+  String get outputProfile => 'Hồ sơ đầu ra';
+
+  @override
+  String get outputProfileAuto => 'Tự động';
+
+  @override
+  String get outputProfileHeadphones => 'Tai nghe';
+
+  @override
+  String get outputProfileCar => 'Ô tô';
+
+  @override
+  String get outputProfileSpeaker => 'Loa';
+
+  @override
+  String get carMode => 'Chế độ xe';
+
+  @override
+  String get carSeatPosition => 'Vị trí ngồi';
+
+  @override
+  String get carSeatCenter => 'Giữa';
+
+  @override
+  String get carSeatDriver => 'Ghế lái';
+
+  @override
+  String get carSeatPassenger => 'Ghế phụ';
+
+  @override
+  String get animatedBackground => 'Hiệu ứng nền động';
+
+  @override
+  String get leastPlayedException => 'Ngoại lệ';
+
+  @override
+  String get leastPlayedExceptionOn =>
+      'Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.';
+
+  @override
+  String get leastPlayedExceptionOff =>
+      'Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.';
+
+  @override
+  String leastPlayedChance(String percentage) {
+    return 'Tỷ lệ chọn $percentage';
+  }
 
   @override
   String eightDStatus(Object status) {
@@ -733,41 +784,240 @@ class AppLocalizationsVi extends AppLocalizations {
   String get quickSpaceSaveFailed => 'Không thể lưu tinh chỉnh không gian.';
 
   @override
-  String get unknownTitle => 'Không rõ tên bài';
+  String get songSpatialPresetSaveTooltip =>
+      'Mở NamsIdea để chỉnh không gian, tốc độ và cao độ';
 
   @override
-  String get renamePlaylistTitle => 'Đổi tên playlist';
+  String get songSpatialPresetSavedTooltip => 'Chỉnh cấu hình NamsIdea đã lưu';
 
   @override
-  String cannotPlay(String title, String error) {
-    return 'Không thể phát \"$title\": $error';
+  String songSpatialPresetSaved(Object song) {
+    return 'Đã lưu cấu hình không gian cho $song.';
   }
 
   @override
-  String sleepTimerFailure(String error) {
-    return 'Không thể hoàn tất hẹn giờ tắt: $error';
+  String songSpatialPresetCleared(Object song) {
+    return 'Đã xóa cấu hình riêng của $song.';
   }
 
   @override
-  String audioFocusFailure(String error) {
-    return 'Lỗi xử lý quyền ưu tiên âm thanh: $error';
+  String get songSpatialPresetClearTitle => 'Xóa cấu hình không gian riêng?';
+
+  @override
+  String songSpatialPresetClearConfirmation(Object song) {
+    return '$song sẽ dùng cấu hình không gian mặc định của ứng dụng.';
   }
 
   @override
-  String get audioFocusDenied => 'Không thể lấy quyền ưu tiên âm thanh.';
+  String get songSpatialPresetRemoveAction => 'Xóa';
 
   @override
-  String audioStartupFailure(String error) {
-    return 'Không thể khởi động âm thanh: $error';
+  String songSpatialPresetSaveFailure(Object error) {
+    return 'Không thể lưu cấu hình không gian riêng: $error';
   }
 
   @override
-  String databaseOpenFailure(String error) {
-    return 'Không thể mở cơ sở dữ liệu: $error';
+  String get leastPlayedMoodShuffle => 'Ưu tiên bài ít nghe theo tag';
+
+  @override
+  String get leastPlayedMoodDescription =>
+      'Chỉ phát bài có tag đã chọn và chưa vượt ngưỡng lượt nghe.';
+
+  @override
+  String get blockedLeastPlayedTitle => 'Bài vượt ngưỡng lượt nghe';
+
+  @override
+  String get lowestLeastPlayedTitle => 'Bài ít nghe nhất';
+
+  @override
+  String get leastPlayedExceptionsTitle => 'Ngoại lệ lượt nghe';
+
+  @override
+  String get disableSelectedExceptions => 'Tắt ngoại lệ đã chọn';
+
+  @override
+  String exceptionsDisabled(int count) {
+    return 'Đã tắt ngoại lệ cho $count bài.';
   }
 
   @override
-  String playerStateSaveFailure(String error) {
-    return 'Không thể lưu trạng thái phát: $error';
+  String leastPlayedExceptionUpdateFailure(String error) {
+    return 'Không thể cập nhật ngoại lệ: $error';
+  }
+
+  @override
+  String leastPlayedViewBounds(int minViews, int maxViews, int threshold) {
+    return 'Lượt nghe: $minViews–$maxViews; ngưỡng: $threshold.';
+  }
+
+  @override
+  String get noBlockedLeastPlayedSongs =>
+      'Không có bài nào vượt ngưỡng lượt nghe.';
+
+  @override
+  String get noLeastPlayedExceptions =>
+      'Chưa có bài nào được đánh dấu ngoại lệ.';
+
+  @override
+  String get noLowestLeastPlayedSongs =>
+      'Không có bài nào trong nhóm ít nghe nhất.';
+
+  @override
+  String get noPlayCountChanges => 'Không có bài nào thay đổi.';
+
+  @override
+  String get noSongMeetsCondition => 'Không có bài hát nào thỏa điều kiện.';
+
+  @override
+  String get releaseLeastPlayedSong => 'Mở khóa bài hát';
+
+  @override
+  String get releaseSelectedLeastPlayedSongs => 'Mở khóa bài đã chọn';
+
+  @override
+  String releasedLeastPlayedSongs(int count) {
+    return 'Đã mở khóa $count bài.';
+  }
+
+  @override
+  String get rescueLeastPlayedSong => 'Cứu bài hát';
+
+  @override
+  String get rescueSelectedLeastPlayedSongs => 'Cứu bài đã chọn';
+
+  @override
+  String rescuedLeastPlayedSongs(int count) {
+    return 'Đã cứu $count bài.';
+  }
+
+  @override
+  String get selectSongs => 'Chọn bài hát';
+
+  @override
+  String get spaceLivePitchDistort => 'Thay đổi cao độ';
+
+  @override
+  String get spaceLivePitchHint => 'Cao độ thay đổi theo tốc độ phát.';
+
+  @override
+  String get spaceLivePitchNeutralHint =>
+      'Cao độ ở mức bình thường tại tốc độ 1×.';
+
+  @override
+  String get spaceLivePitchPreserve => 'Giữ cao độ';
+
+  @override
+  String get spaceLiveTone => 'Màu âm';
+
+  @override
+  String get spaceToneAcoustic => 'Acoustic';
+
+  @override
+  String get spaceToneBalanced => 'Cân bằng';
+
+  @override
+  String get spaceToneBassBoost => 'Tăng bass';
+
+  @override
+  String get namsIdea => 'NamsIdea';
+
+  @override
+  String get namsIdeaTimeline => 'Timeline phân đoạn';
+
+  @override
+  String get namsIdeaAddSegment => 'Thêm khúc tại vị trí đang phát';
+
+  @override
+  String get namsIdeaApplyWholeSong => 'Áp dụng cho cả bài';
+
+  @override
+  String get namsIdeaSegmentSettings => 'Cấu hình phân đoạn';
+
+  @override
+  String get namsIdeaWholeSong => 'Cấu hình cả bài';
+
+  @override
+  String get namsIdeaFrom => 'Từ';
+
+  @override
+  String get namsIdeaTo => 'Đến';
+
+  @override
+  String get namsIdeaSetStart => 'Lấy mốc bắt đầu';
+
+  @override
+  String get namsIdeaSetEnd => 'Lấy mốc kết thúc';
+
+  @override
+  String get namsIdeaEndOfSong => 'Hết bài';
+
+  @override
+  String get namsIdeaDeleteSegment => 'Xóa phân đoạn';
+
+  @override
+  String get namsIdeaPitch => 'Cao độ';
+
+  @override
+  String get namsIdeaPreview => 'Nghe thử';
+
+  @override
+  String get namsIdeaOriginalPitch => 'Gốc';
+
+  @override
+  String get namsIdeaResetPitch => 'Đặt lại 0 st';
+
+  @override
+  String get namsIdeaSpeed => 'Tốc độ phát';
+
+  @override
+  String get namsIdeaResetSpeed => 'Đặt lại 1.00x';
+
+  @override
+  String get namsIdeaSpatialMode => 'Chế độ không gian';
+
+  @override
+  String get namsIdeaRoom => 'Phòng';
+
+  @override
+  String get namsIdeaPreviewFailure =>
+      'Không thể áp dụng thử cấu hình âm thanh.';
+
+  @override
+  String get play => 'Phát';
+
+  @override
+  String get pause => 'Tạm dừng';
+
+  @override
+  String get undo => 'Hoàn tác';
+
+  @override
+  String leastPlayedMaxGapTitle(int gap) {
+    return 'Ngưỡng hợp lệ ít nghe (min + $gap)';
+  }
+
+  @override
+  String leastPlayedMaxGapHelp(int gap) {
+    return 'Bài hát có lượt nghe <= thấp nhất + $gap sẽ được tham gia trộn Ít nghe nhất (mặc định: 4).';
+  }
+
+  @override
+  String get leastPlayedImbalanceTitle => 'Mất cân bằng lượt nghe';
+
+  @override
+  String leastPlayedImbalanceMessage(
+      String title, int blockedCount, int threshold) {
+    return 'Chỉ còn duy nhất bài \"$title\" hợp lệ ($blockedCount bài khác đều vượt ngưỡng $threshold lượt nghe). Bạn có muốn cứu bài này để khôi phục cân bằng không?';
+  }
+
+  @override
+  String get leastPlayedImbalanceRescueAction => 'Cứu bài này';
+
+  @override
+  String get leastPlayedImbalanceLaterAction => 'Để sau';
+
+  @override
+  String tagEffectiveViews(int effective, int total) {
+    return '$effective lượt trong tag (tổng $total)';
   }
 }

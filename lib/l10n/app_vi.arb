@@ -3,6 +3,7 @@
   "appTitle": "NamsApp",
   "searchHint": "Tìm bài hát, nghệ sĩ hoặc album",
   "allSongs": "Tất cả",
+  "favorites": "Yêu thích",
   "mostPlayed": "Nghe nhiều",
   "moods": "Mood",
   "folders": "Thư mục",
@@ -113,18 +114,7 @@
   "scanDirectories": "Thư mục quét bổ sung",
   "excludedDirectories": "Thư mục loại trừ",
   "saveAndScan": "Lưu và quét lại",
-  "outputProfile": "Hồ sơ đầu ra",
-  "outputProfileAuto": "Tự động",
-  "outputProfileHeadphones": "Tai nghe",
-  "outputProfileCar": "Ô tô",
-  "outputProfileSpeaker": "Loa",
-  "carMode": "Chế độ xe",
-  "carSeatPosition": "Vị trí ngồi",
-  "carSeatCenter": "Giữa",
-  "carSeatDriver": "Ghế lái",
-  "carSeatPassenger": "Ghế phụ",
   "eightD": "Hiệu ứng 8D",
-  "animatedBackground": "Hiệu ứng nền động",
   "rotationPeriod": "Chu kỳ quay: {seconds} giây",
   "@rotationPeriod": {
     "placeholders": {
@@ -225,17 +215,6 @@
   "uniformShuffleDescription": "Xáo trộn Fisher–Yates, phát hết lượt.",
   "leastPlayedShuffle": "Ưu tiên bài ít nghe",
   "leastPlayedDescription": "Bài có play_count thấp được ưu tiên.",
-  "leastPlayedException": "Ngoại lệ",
-  "leastPlayedExceptionOn": "Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.",
-  "leastPlayedExceptionOff": "Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.",
-  "leastPlayedChance": "Tỷ lệ chọn {percentage}",
-  "@leastPlayedChance": {
-    "placeholders": {
-      "percentage": {
-        "type": "String"
-      }
-    }
-  },
   "byMood": "Theo tâm trạng",
   "playSelectedMood": "Phát theo mood đã chọn",
   "invalidSelection": "Lựa chọn không hợp lệ",
@@ -246,6 +225,8 @@
   "songOptions": "Tùy chọn bài hát",
   "addToPlaylist": "Thêm vào playlist",
   "editMood": "Gắn hoặc sửa mood",
+  "removeFavorite": "Bỏ yêu thích",
+  "addFavorite": "Yêu thích",
   "unknown": "Không rõ",
   "songCount": "{count} bài hát",
   "@songCount": {
@@ -366,6 +347,7 @@
   "playlistCreatedDefault": "Playlist mới",
   "playlistAddedCount": "{count} bài hát",
   "emptyAllSongs": "Chưa có bài hát ngoại tuyến.",
+  "emptyFavorites": "Chưa có bài hát yêu thích.",
   "emptyMostPlayed": "Chưa có bài nào được phát.",
   "emptyMoods": "Chưa có bài phù hợp. Hãy gắn mood bằng nút thẻ bên cạnh bài hát trong mục Tất cả.",
   "emptyFolders": "Chưa tìm thấy bài hát trong thiết bị.",
@@ -374,57 +356,6 @@
   "loadingLibrary": "Đang tải thư viện…",
   "moodCheckInTitle": "Hôm nay bạn thấy thế nào?",
   "spatialAudioDescription": "Âm thanh 3D SoLoud: nguồn âm quay quanh vị trí người nghe.",
-  "eightDStatus": "8D · {status}",
-  "@eightDStatus": {
-    "placeholders": {
-      "status": {}
-    }
-  },
-  "eightDTuning": "Tinh chỉnh xoay 8D",
-  "orbitSpeed": "Chu kỳ xoay",
-  "spaceLabel": "SPACE",
-  "spaceTuning": "Tinh chỉnh sân khấu SPACE",
-  "spacePresetStatus": "SPACE · {preset}",
-  "@spacePresetStatus": {
-    "placeholders": {
-      "preset": {}
-    }
-  },
-  "turnLiveSpaceOn": "Bật hiệu ứng sân khấu",
-  "turnLiveSpaceOff": "Tắt hiệu ứng sân khấu",
-  "quickSpaceTuning": "Tinh chỉnh không gian",
-  "spaceOutputProfile": "Thiết bị đầu ra",
-  "spacePattern": "Quỹ đạo không gian",
-  "spaceLivePreset": "Không gian biểu diễn",
-  "spaceLiveSpeed": "Tốc độ & cao độ",
-  "spaceLiveSlowedReverb": "Chậm + âm vang",
-  "spaceLiveNightcore": "Nightcore",
-  "spaceLiveSlowedShort": "Chậm",
-  "spaceLiveSpeedReset": "Đặt lại 1.00x",
-  "spaceWidth": "Độ rộng không gian",
-  "spaceLiveWidth": "Độ rộng sân khấu",
-  "spaceLiveDepth": "Chiều sâu phòng",
-  "spaceLiveUnderwaterDepth": "Độ sâu dưới nước",
-  "spaceWarmth": "Độ ấm",
-  "spaceTwsSynergy": "TWS · JBL Synergy",
-  "spaceLiveLabel": "SPACE · Sân khấu",
-  "spaceLiveDescription": "Sân khấu cố định phía trước với âm vang phòng hoặc âm sắc bị bịt như dưới nước. Không xoay và không tách nhạc cụ khỏi bản phối.",
-  "spaceProfileStatus": "SPACE · {profile}",
-  "@spaceProfileStatus": {
-    "placeholders": {
-      "profile": {}
-    }
-  },
-  "spacePatternOrbit": "Quỹ đạo",
-  "spacePatternDome": "Vòm",
-  "spacePatternFigureEight": "Hình số 8",
-  "spacePatternSway": "Đung đưa",
-  "spacePatternStudioStage": "Sân khấu",
-  "spaceLiveSmallClub": "Club nhỏ",
-  "spaceLiveHall": "Hội trường live",
-  "spaceLiveOpenStage": "Sân khấu mở",
-  "spaceLiveUnderwater": "Dưới nước",
-  "quickSpaceSaveFailed": "Không thể lưu tinh chỉnh không gian.",
   "unknownTitle": "Không rõ tên bài",
   "renamePlaylistTitle": "Đổi tên playlist",
   "cannotPlay": "Không thể phát \"{title}\": {error}",
@@ -476,6 +407,245 @@
     "placeholders": {
       "error": {
         "type": "String"
+      }
+    }
+  },
+  "outputProfile": "Hồ sơ đầu ra",
+  "outputProfileAuto": "Tự động",
+  "outputProfileHeadphones": "Tai nghe",
+  "outputProfileCar": "Ô tô",
+  "outputProfileSpeaker": "Loa",
+  "carMode": "Chế độ xe",
+  "carSeatPosition": "Vị trí ngồi",
+  "carSeatCenter": "Giữa",
+  "carSeatDriver": "Ghế lái",
+  "carSeatPassenger": "Ghế phụ",
+  "animatedBackground": "Hiệu ứng nền động",
+  "leastPlayedException": "Ngoại lệ",
+  "leastPlayedExceptionOn": "Bài này là Ngoại lệ: trọng số không đổi theo lượt nghe.",
+  "leastPlayedExceptionOff": "Đánh dấu Ngoại lệ để trọng số không đổi theo lượt nghe.",
+  "leastPlayedChance": "Tỷ lệ chọn {percentage}",
+  "@leastPlayedChance": {
+    "placeholders": {
+      "percentage": {
+        "type": "String"
+      }
+    }
+  },
+  "eightDStatus": "8D · {status}",
+  "@eightDStatus": {
+    "placeholders": {
+      "status": {}
+    }
+  },
+  "eightDTuning": "Tinh chỉnh xoay 8D",
+  "orbitSpeed": "Chu kỳ xoay",
+  "spaceLabel": "SPACE",
+  "spaceTuning": "Tinh chỉnh sân khấu SPACE",
+  "spacePresetStatus": "SPACE · {preset}",
+  "@spacePresetStatus": {
+    "placeholders": {
+      "preset": {}
+    }
+  },
+  "turnLiveSpaceOn": "Bật hiệu ứng sân khấu",
+  "turnLiveSpaceOff": "Tắt hiệu ứng sân khấu",
+  "quickSpaceTuning": "Tinh chỉnh không gian",
+  "spaceOutputProfile": "Thiết bị đầu ra",
+  "spacePattern": "Quỹ đạo không gian",
+  "spaceLivePreset": "Không gian biểu diễn",
+  "spaceLiveSpeed": "Tốc độ & cao độ",
+  "spaceLiveSlowedReverb": "Chậm + âm vang",
+  "spaceLiveNightcore": "Nightcore",
+  "spaceLiveSlowedShort": "Chậm",
+  "spaceLiveSpeedReset": "Đặt lại 1.00x",
+  "spaceWidth": "Độ rộng không gian",
+  "spaceLiveWidth": "Độ rộng sân khấu",
+  "spaceLiveDepth": "Chiều sâu phòng",
+  "spaceLiveUnderwaterDepth": "Độ sâu dưới nước",
+  "spaceWarmth": "Độ ấm",
+  "spaceTwsSynergy": "TWS · JBL Synergy",
+  "spaceLiveLabel": "SPACE · Sân khấu",
+  "spaceLiveDescription": "Sân khấu cố định phía trước với âm vang phòng hoặc âm sắc bị bịt như dưới nước. Không xoay và không tách nhạc cụ khỏi bản phối.",
+  "spaceProfileStatus": "SPACE · {profile}",
+  "@spaceProfileStatus": {
+    "placeholders": {
+      "profile": {}
+    }
+  },
+  "spacePatternOrbit": "Quỹ đạo",
+  "spacePatternDome": "Vòm",
+  "spacePatternFigureEight": "Hình số 8",
+  "spacePatternSway": "Đung đưa",
+  "spacePatternStudioStage": "Sân khấu",
+  "spaceLiveSmallClub": "Club nhỏ",
+  "spaceLiveHall": "Hội trường live",
+  "spaceLiveOpenStage": "Sân khấu mở",
+  "spaceLiveUnderwater": "Dưới nước",
+  "quickSpaceSaveFailed": "Không thể lưu tinh chỉnh không gian.",
+  "songSpatialPresetSaveTooltip": "Mở NamsIdea để chỉnh không gian, tốc độ và cao độ",
+  "songSpatialPresetSavedTooltip": "Chỉnh cấu hình NamsIdea đã lưu",
+  "songSpatialPresetSaved": "Đã lưu cấu hình không gian cho {song}.",
+  "@songSpatialPresetSaved": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetCleared": "Đã xóa cấu hình riêng của {song}.",
+  "@songSpatialPresetCleared": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetClearTitle": "Xóa cấu hình không gian riêng?",
+  "songSpatialPresetClearConfirmation": "{song} sẽ dùng cấu hình không gian mặc định của ứng dụng.",
+  "@songSpatialPresetClearConfirmation": {
+    "placeholders": {
+      "song": {}
+    }
+  },
+  "songSpatialPresetRemoveAction": "Xóa",
+  "songSpatialPresetSaveFailure": "Không thể lưu cấu hình không gian riêng: {error}",
+  "@songSpatialPresetSaveFailure": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "leastPlayedMoodShuffle": "Ưu tiên bài ít nghe theo tag",
+  "leastPlayedMoodDescription": "Chỉ phát bài có tag đã chọn và chưa vượt ngưỡng lượt nghe.",
+  "blockedLeastPlayedTitle": "Bài vượt ngưỡng lượt nghe",
+  "lowestLeastPlayedTitle": "Bài ít nghe nhất",
+  "leastPlayedExceptionsTitle": "Ngoại lệ lượt nghe",
+  "disableSelectedExceptions": "Tắt ngoại lệ đã chọn",
+  "exceptionsDisabled": "Đã tắt ngoại lệ cho {count} bài.",
+  "leastPlayedExceptionUpdateFailure": "Không thể cập nhật ngoại lệ: {error}",
+  "leastPlayedViewBounds": "Lượt nghe: {minViews}–{maxViews}; ngưỡng: {threshold}.",
+  "noBlockedLeastPlayedSongs": "Không có bài nào vượt ngưỡng lượt nghe.",
+  "noLeastPlayedExceptions": "Chưa có bài nào được đánh dấu ngoại lệ.",
+  "noLowestLeastPlayedSongs": "Không có bài nào trong nhóm ít nghe nhất.",
+  "noPlayCountChanges": "Không có bài nào thay đổi.",
+  "noSongMeetsCondition": "Không có bài hát nào thỏa điều kiện.",
+  "releaseLeastPlayedSong": "Mở khóa bài hát",
+  "releaseSelectedLeastPlayedSongs": "Mở khóa bài đã chọn",
+  "releasedLeastPlayedSongs": "Đã mở khóa {count} bài.",
+  "rescueLeastPlayedSong": "Cứu bài hát",
+  "rescueSelectedLeastPlayedSongs": "Cứu bài đã chọn",
+  "rescuedLeastPlayedSongs": "Đã cứu {count} bài.",
+  "selectSongs": "Chọn bài hát",
+  "spaceLivePitchDistort": "Thay đổi cao độ",
+  "spaceLivePitchHint": "Cao độ thay đổi theo tốc độ phát.",
+  "spaceLivePitchNeutralHint": "Cao độ ở mức bình thường tại tốc độ 1×.",
+  "spaceLivePitchPreserve": "Giữ cao độ",
+  "spaceLiveTone": "Màu âm",
+  "spaceToneAcoustic": "Acoustic",
+  "spaceToneBalanced": "Cân bằng",
+  "spaceToneBassBoost": "Tăng bass",
+  "namsIdea": "NamsIdea",
+  "namsIdeaTimeline": "Timeline phân đoạn",
+  "namsIdeaAddSegment": "Thêm khúc tại vị trí đang phát",
+  "namsIdeaApplyWholeSong": "Áp dụng cho cả bài",
+  "namsIdeaSegmentSettings": "Cấu hình phân đoạn",
+  "namsIdeaWholeSong": "Cấu hình cả bài",
+  "namsIdeaFrom": "Từ",
+  "namsIdeaTo": "Đến",
+  "namsIdeaSetStart": "Lấy mốc bắt đầu",
+  "namsIdeaSetEnd": "Lấy mốc kết thúc",
+  "namsIdeaEndOfSong": "Hết bài",
+  "namsIdeaDeleteSegment": "Xóa phân đoạn",
+  "namsIdeaPitch": "Cao độ",
+  "namsIdeaPreview": "Nghe thử",
+  "namsIdeaOriginalPitch": "Gốc",
+  "namsIdeaResetPitch": "Đặt lại 0 st",
+  "namsIdeaSpeed": "Tốc độ phát",
+  "namsIdeaResetSpeed": "Đặt lại 1.00x",
+  "namsIdeaSpatialMode": "Chế độ không gian",
+  "namsIdeaRoom": "Phòng",
+  "namsIdeaPreviewFailure": "Không thể áp dụng thử cấu hình âm thanh.",
+  "play": "Phát",
+  "pause": "Tạm dừng",
+  "undo": "Hoàn tác",
+  "leastPlayedMaxGapTitle": "Ngưỡng hợp lệ ít nghe (min + {gap})",
+  "@leastPlayedMaxGapTitle": {
+    "placeholders": {
+      "gap": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedMaxGapHelp": "Bài hát có lượt nghe <= thấp nhất + {gap} sẽ được tham gia trộn Ít nghe nhất (mặc định: 4).",
+  "@leastPlayedMaxGapHelp": {
+    "placeholders": {
+      "gap": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedImbalanceTitle": "Mất cân bằng lượt nghe",
+  "leastPlayedImbalanceMessage": "Chỉ còn duy nhất bài \"{title}\" hợp lệ ({blockedCount} bài khác đều vượt ngưỡng {threshold} lượt nghe). Bạn có muốn cứu bài này để khôi phục cân bằng không?",
+  "@leastPlayedImbalanceMessage": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "blockedCount": {
+        "type": "int"
+      },
+      "threshold": {
+        "type": "int"
+      }
+    }
+  },
+  "leastPlayedImbalanceRescueAction": "Cứu bài này",
+  "leastPlayedImbalanceLaterAction": "Để sau",
+  "tagEffectiveViews": "{effective} lượt trong tag (tổng {total})",
+  "@tagEffectiveViews": {
+    "placeholders": {
+      "effective": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "@exceptionsDisabled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@leastPlayedExceptionUpdateFailure": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "@leastPlayedViewBounds": {
+    "placeholders": {
+      "minViews": {
+        "type": "int"
+      },
+      "maxViews": {
+        "type": "int"
+      },
+      "threshold": {
+        "type": "int"
+      }
+    }
+  },
+  "@releasedLeastPlayedSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@rescuedLeastPlayedSongs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
       }
     }
   }

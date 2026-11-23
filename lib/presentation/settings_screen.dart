@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../domain/app_settings.dart';
+import '../domain/least_played_rules.dart';
 import '../domain/spatial_audio.dart';
 import '../l10n/app_localizations.dart';
 import 'music_controller.dart';
@@ -17,13 +18,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _minimumLength = TextEditingController();
   final _scanDirectories = TextEditingController();
   final _excludedDirectories = TextEditingController();
-  late AppSettings _settings;
+  Future<void> _pendingUpdate = Future<void>.value();
+  int? _draftLeastPlayedMaxGap;
+  int _leastPlayedMaxGapRevision = 0;
+  int? _draftOrbitSpeedSeconds;
+  int _orbitSpeedRevision = 0;
+  double? _draftPanWidth;
+  int _panWidthRevision = 0;
+  double? _draftSpatialDepth;
+  int _spatialDepthRevision = 0;
+  double? _draftWarmth;
+  int _warmthRevision = 0;
+  double? _draftOrbitRadius;
+  int _orbitRadiusRevision = 0;
+  int _dropdownResetGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _settings = context.read<MusicController>().settings;
-    _syncFields();
+    _syncFields(context.read<MusicController>().settings);
   }
 
   @override
@@ -34,20 +47,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  void _syncFields() {
-    _minimumLength.text = _settings.minimumDurationSeconds.toString();
-    _scanDirectories.text = _settings.scanDirectories.join('\n');
-    _excludedDirectories.text = _settings.excludedDirectories.join('\n');
+  void _syncFields(AppSettings settings) {
+    _minimumLength.text = settings.minimumDurationSeconds.toString();
+    _scanDirectories.text = settings.scanDirectories.join('\n');
+    _excludedDirectories.text = settings.excludedDirectories.join('\n');
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = context.read<MusicController>();
+    final controller = context.watch<MusicController>();
+    final liveSettings = controller.settings;
+    final displayedLeastPlayedMaxGap =
+        _draftLeastPlayedMaxGap ?? liveSettings.leastPlayedMaxGap;
+    final displayedOrbitSpeed =
+        _draftOrbitSpeedSeconds ?? liveSettings.orbitSpeedSeconds;
+    final displayedSpatialDepth =
+        _draftSpatialDepth ?? liveSettings.spatialDepth;
+    final displayedWarmth = _draftWarmth ?? liveSettings.warmth;
+    final displayedOrbitRadius = _draftOrbitRadius ?? liveSettings.orbitRadius;
     final l10n = AppLocalizations.of(context)!;
-    final twsWidth = _settings.outputProfile == OutputProfile.tws;
-    final displayedPanWidth = twsWidth
-        ? _settings.panWidth.clamp(0.55, 0.65).toDouble()
-        : _settings.panWidth;
+    final twsWidth = liveSettings.outputProfile == OutputProfile.tws;
+    final rawPanWidth = _draftPanWidth ?? liveSettings.panWidth;
+    final displayedPanWidth =
+        twsWidth ? rawPanWidth.clamp(0.55, 0.65).toDouble() : rawPanWidth;
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
@@ -55,7 +77,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           Text(l10n.theme, style: Theme.of(context).textTheme.titleLarge),
           DropdownButtonFormField<ThemePreference>(
-            initialValue: _settings.themePreference,
+            key: ValueKey('settings_theme_$_dropdownResetGeneration'),
+            initialValue: liveSettings.themePreference,
             decoration: InputDecoration(labelText: l10n.theme),
             items: [
               DropdownMenuItem(
@@ -71,20 +94,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Text(l10n.dark),
               ),
             ],
-            onChanged: (value) => _update(_settings.copyWith(
-              themePreference: value,
-            )),
+            onChanged: (value) => _update(
+              (current) => current.copyWith(themePreference: value),
+            ),
           ),
           DropdownButtonFormField<String>(
-            initialValue: _settings.languageCode,
+            key: ValueKey('settings_language_$_dropdownResetGeneration'),
+            initialValue: liveSettings.languageCode,
             decoration: InputDecoration(labelText: l10n.language),
             items: [
               DropdownMenuItem(value: 'system', child: Text(l10n.system)),
               DropdownMenuItem(value: 'vi', child: Text(l10n.vietnamese)),
               DropdownMenuItem(value: 'en', child: Text(l10n.english)),
             ],
-            onChanged: (value) =>
-                _update(_settings.copyWith(languageCode: value)),
+            onChanged: (value) => _update(
+              (current) => current.copyWith(languageCode: value),
+            ),
           ),
           const Divider(height: 32),
           Text(l10n.librarySection,
@@ -127,12 +152,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 return;
               }
               final directories = _lines(_scanDirectories.text);
-              await _update(_settings.copyWith(
-                minimumDurationSeconds: minimum,
-                scanDirectories: directories,
-                excludedDirectories: _lines(_excludedDirectories.text),
-              ));
-              if (!mounted) return;
+              final excluded = _lines(_excludedDirectories.text);
+              final saved = await _update(
+                (current) => current.copyWith(
+                  minimumDurationSeconds: minimum,
+                  scanDirectories: directories,
+                  excludedDirectories: excluded,
+                ),
+              );
+              if (!mounted || !saved) return;
               await controller.scan();
               if (mounted && controller.error == null) {
                 messenger.showSnackBar(
@@ -143,19 +171,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: const Icon(Icons.folder_open),
             label: Text(l10n.saveAndScan),
           ),
+          const SizedBox(height: 16),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.leastPlayedMaxGapTitle(displayedLeastPlayedMaxGap),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                l10n.leastPlayedMaxGapHelp(displayedLeastPlayedMaxGap),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              Slider(
+                key: const ValueKey('least_played_max_gap_slider'),
+                value: displayedLeastPlayedMaxGap
+                    .clamp(minLeastPlayedMaxGap, maxLeastPlayedMaxGap)
+                    .toDouble(),
+                min: minLeastPlayedMaxGap.toDouble(),
+                max: maxLeastPlayedMaxGap.toDouble(),
+                divisions: maxLeastPlayedMaxGap - minLeastPlayedMaxGap,
+                label: '+$displayedLeastPlayedMaxGap',
+                onChanged: (value) => setState(() {
+                  _leastPlayedMaxGapRevision++;
+                  _draftLeastPlayedMaxGap = value.round();
+                }),
+                onChangeEnd: (value) {
+                  final rounded = value.round();
+                  final revision = ++_leastPlayedMaxGapRevision;
+                  setState(() => _draftLeastPlayedMaxGap = rounded);
+                  _update(
+                    (current) => current.copyWith(leastPlayedMaxGap: rounded),
+                    onSettled: () {
+                      if (mounted && _leastPlayedMaxGapRevision == revision) {
+                        setState(() => _draftLeastPlayedMaxGap = null);
+                      }
+                    },
+                  );
+                },
+              ),
+            ],
+          ),
           const Divider(height: 32),
           Text(l10n.audioSection,
               style: Theme.of(context).textTheme.titleLarge),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(l10n.animatedBackground),
-            value: _settings.animatedBackgroundEnabled,
+            value: liveSettings.animatedBackgroundEnabled,
             onChanged: (value) => _update(
-              _settings.copyWith(animatedBackgroundEnabled: value),
+              (current) => current.copyWith(animatedBackgroundEnabled: value),
             ),
           ),
           DropdownButtonFormField<OutputProfile>(
-            initialValue: _settings.outputProfile,
+            key: ValueKey('settings_output_profile_$_dropdownResetGeneration'),
+            initialValue: liveSettings.outputProfile,
             decoration: InputDecoration(labelText: l10n.outputProfile),
             items: OutputProfile.values
                 .map(
@@ -166,20 +237,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 )
                 .toList(growable: false),
             onChanged: (value) {
-              final profile = value ?? _settings.outputProfile;
+              final profile = value ?? liveSettings.outputProfile;
               _update(
-                _settings.copyWith(
+                (current) => current.copyWith(
                   outputProfile: profile,
                   panWidth: profile == OutputProfile.tws
-                      ? _settings.panWidth.clamp(0.55, 0.65).toDouble()
-                      : _settings.panWidth,
+                      ? current.panWidth.clamp(0.55, 0.65).toDouble()
+                      : current.panWidth,
                 ),
               );
             },
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<SpatialPattern>(
-            initialValue: _settings.spatialPattern,
+            key: ValueKey('settings_spatial_pattern_$_dropdownResetGeneration'),
+            initialValue: liveSettings.spatialPattern,
             decoration: const InputDecoration(labelText: 'Spatial effect'),
             items: SpatialPattern.values
                 .map(
@@ -190,23 +262,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 )
                 .toList(growable: false),
             onChanged: (value) => _update(
-              _settings.copyWith(
-                  spatialPattern: value ?? _settings.spatialPattern),
+              (current) => current.copyWith(
+                spatialPattern: value ?? current.spatialPattern,
+              ),
             ),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(l10n.carMode),
-            value: _settings.outputProfile == OutputProfile.car,
+            value: liveSettings.outputProfile == OutputProfile.car,
             onChanged: (value) {
               final nextProfile =
                   value ? OutputProfile.car : OutputProfile.auto;
-              _update(_settings.copyWith(outputProfile: nextProfile));
+              _update(
+                  (current) => current.copyWith(outputProfile: nextProfile));
             },
           ),
-          if (_settings.outputProfile == OutputProfile.car)
+          if (liveSettings.outputProfile == OutputProfile.car)
             DropdownButtonFormField<CarSeatPosition>(
-              initialValue: _settings.carSeatPosition,
+              key: ValueKey('settings_car_seat_$_dropdownResetGeneration'),
+              initialValue: liveSettings.carSeatPosition,
               decoration: InputDecoration(labelText: l10n.carSeatPosition),
               items: CarSeatPosition.values
                   .map(
@@ -217,29 +292,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   )
                   .toList(growable: false),
               onChanged: (value) => _update(
-                _settings.copyWith(
-                  carSeatPosition: value ?? _settings.carSeatPosition,
+                (current) => current.copyWith(
+                  carSeatPosition: value ?? current.carSeatPosition,
                 ),
               ),
             ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(l10n.eightD),
-            value: _settings.eightDEnabled,
-            onChanged: (value) =>
-                _update(_settings.copyWith(eightDEnabled: value)),
+            value: liveSettings.eightDEnabled,
+            onChanged: (value) => _update(
+              (current) => current.copyWith(eightDEnabled: value),
+            ),
           ),
           _slider(
-            label: l10n.rotationPeriod(_settings.orbitSpeedSeconds),
-            value: _settings.orbitSpeedSeconds.toDouble(),
+            label: l10n.rotationPeriod(displayedOrbitSpeed),
+            value: displayedOrbitSpeed.toDouble(),
             min: 1,
             max: 30,
             onChanged: (value) => setState(() {
-              _settings = _settings.copyWith(orbitSpeedSeconds: value.round());
+              _orbitSpeedRevision++;
+              _draftOrbitSpeedSeconds = value.round();
             }),
-            onChangeEnd: (value) => _update(
-              _settings.copyWith(orbitSpeedSeconds: value.round()),
-            ),
+            onChangeEnd: (value) {
+              final rounded = value.round();
+              final revision = ++_orbitSpeedRevision;
+              setState(() => _draftOrbitSpeedSeconds = rounded);
+              _update(
+                (current) => current.copyWith(orbitSpeedSeconds: rounded),
+                onSettled: () {
+                  if (mounted && _orbitSpeedRevision == revision) {
+                    setState(() => _draftOrbitSpeedSeconds = null);
+                  }
+                },
+              );
+            },
           ),
           _slider(
             label: 'Width: ${displayedPanWidth.toStringAsFixed(2)}',
@@ -247,45 +334,91 @@ class _SettingsScreenState extends State<SettingsScreen> {
             min: twsWidth ? 0.55 : 0.0,
             max: twsWidth ? 0.65 : 1.0,
             onChanged: (value) => setState(() {
-              _settings = _settings.copyWith(panWidth: value);
+              _panWidthRevision++;
+              _draftPanWidth = value;
             }),
-            onChangeEnd: (value) =>
-                _update(_settings.copyWith(panWidth: value)),
+            onChangeEnd: (value) {
+              final revision = ++_panWidthRevision;
+              setState(() => _draftPanWidth = value);
+              _update(
+                (current) => current.copyWith(panWidth: value),
+                onSettled: () {
+                  if (mounted && _panWidthRevision == revision) {
+                    setState(() => _draftPanWidth = null);
+                  }
+                },
+              );
+            },
           ),
           _slider(
-            label: 'Depth: ${_settings.spatialDepth.toStringAsFixed(2)}',
-            value: _settings.spatialDepth,
+            label: 'Depth: ${displayedSpatialDepth.toStringAsFixed(2)}',
+            value: displayedSpatialDepth,
             min: 0.0,
             max: 1.0,
             onChanged: (value) => setState(() {
-              _settings = _settings.copyWith(spatialDepth: value);
+              _spatialDepthRevision++;
+              _draftSpatialDepth = value;
             }),
-            onChangeEnd: (value) =>
-                _update(_settings.copyWith(spatialDepth: value)),
+            onChangeEnd: (value) {
+              final revision = ++_spatialDepthRevision;
+              setState(() => _draftSpatialDepth = value);
+              _update(
+                (current) => current.copyWith(spatialDepth: value),
+                onSettled: () {
+                  if (mounted && _spatialDepthRevision == revision) {
+                    setState(() => _draftSpatialDepth = null);
+                  }
+                },
+              );
+            },
           ),
           _slider(
-            label: 'Warmth: ${_settings.warmth.toStringAsFixed(1)} dB',
-            value: _settings.warmth,
+            label: 'Warmth: ${displayedWarmth.toStringAsFixed(1)} dB',
+            value: displayedWarmth,
             min: -3.0,
             max: 3.0,
             onChanged: (value) => setState(() {
-              _settings = _settings.copyWith(warmth: value);
+              _warmthRevision++;
+              _draftWarmth = value;
             }),
-            onChangeEnd: (value) => _update(_settings.copyWith(warmth: value)),
+            onChangeEnd: (value) {
+              final revision = ++_warmthRevision;
+              setState(() => _draftWarmth = value);
+              _update(
+                (current) => current.copyWith(warmth: value),
+                onSettled: () {
+                  if (mounted && _warmthRevision == revision) {
+                    setState(() => _draftWarmth = null);
+                  }
+                },
+              );
+            },
           ),
           _slider(
-            label: l10n.orbitRadius(_settings.orbitRadius.toStringAsFixed(1)),
-            value: _settings.orbitRadius,
+            label: l10n.orbitRadius(displayedOrbitRadius.toStringAsFixed(1)),
+            value: displayedOrbitRadius,
             min: 0.1,
             max: 5,
             onChanged: (value) => setState(() {
-              _settings = _settings.copyWith(orbitRadius: value);
+              _orbitRadiusRevision++;
+              _draftOrbitRadius = value;
             }),
-            onChangeEnd: (value) =>
-                _update(_settings.copyWith(orbitRadius: value)),
+            onChangeEnd: (value) {
+              final revision = ++_orbitRadiusRevision;
+              setState(() => _draftOrbitRadius = value);
+              _update(
+                (current) => current.copyWith(orbitRadius: value),
+                onSettled: () {
+                  if (mounted && _orbitRadiusRevision == revision) {
+                    setState(() => _draftOrbitRadius = null);
+                  }
+                },
+              );
+            },
           ),
           DropdownButtonFormField<int>(
-            initialValue: _settings.crossfadeSeconds,
+            key: ValueKey('settings_crossfade_$_dropdownResetGeneration'),
+            initialValue: liveSettings.crossfadeSeconds,
             decoration: InputDecoration(labelText: l10n.crossfade),
             items: [
               DropdownMenuItem(value: 0, child: Text(l10n.off)),
@@ -295,7 +428,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               DropdownMenuItem(value: 10, child: Text(l10n.seconds(10))),
             ],
             onChanged: (value) => _update(
-              _settings.copyWith(crossfadeSeconds: value),
+              (current) => current.copyWith(crossfadeSeconds: value),
             ),
           ),
           const SizedBox(height: 8),
@@ -357,16 +490,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       );
 
-  Future<void> _update(AppSettings updated) async {
-    try {
-      await context.read<MusicController>().updateSettings(updated);
-      if (mounted) setState(() => _settings = updated);
-    } catch (error) {
-      if (!mounted) return;
-      _showError(
-        AppLocalizations.of(context)!.saveSettingsError(error.toString()),
-      );
-    }
+  Future<bool> _update(
+    AppSettings Function(AppSettings current) transform, {
+    VoidCallback? onSettled,
+  }) {
+    final controller = context.read<MusicController>();
+    final operation = _pendingUpdate.then((_) async {
+      final updated = transform(controller.settings);
+      try {
+        await controller.updateSettings(updated);
+        return true;
+      } catch (error) {
+        if (mounted) {
+          setState(() => _dropdownResetGeneration++);
+          _showError(
+            AppLocalizations.of(context)!.saveSettingsError(error.toString()),
+          );
+        }
+        return false;
+      } finally {
+        onSettled?.call();
+      }
+    });
+    _pendingUpdate = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return operation;
   }
 
   void _showError(String message) {

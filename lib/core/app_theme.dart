@@ -16,7 +16,8 @@ class AppTheme {
     );
     final surface = isDark ? _ocean : const Color(0xFFF4FBFC);
     final raisedSurface =
-        isDark ? const Color(0xFF0D2340) : const Color(0xFFEAF6F7);
+        isDark ? const Color(0xFF0A1E38) : const Color(0xFFEAF6F7);
+    final subtleAqua = _aqua.withValues(alpha: isDark ? 0.24 : 0.32);
 
     return ThemeData(
       colorScheme: scheme,
@@ -30,30 +31,40 @@ class AppTheme {
         scrolledUnderElevation: 0,
       ),
       cardTheme: CardThemeData(
-        color: raisedSurface,
+        color: isDark ? raisedSurface.withValues(alpha: 0.82) : raisedSurface,
         elevation: 0,
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: subtleAqua),
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: raisedSurface,
+        fillColor:
+            isDark ? raisedSurface.withValues(alpha: 0.65) : raisedSurface,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(color: subtleAqua),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide.none,
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(color: subtleAqua),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(24),
           borderSide: const BorderSide(color: _aqua, width: 1.5),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: surface,
-        indicatorColor: _aqua.withValues(alpha: isDark ? 0.18 : 0.22),
+        backgroundColor: isDark ? _ocean.withValues(alpha: 0.94) : surface,
+        indicatorColor: _aqua.withValues(alpha: isDark ? 0.14 : 0.2),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: _aqua.withValues(alpha: isDark ? 0.24 : 0.32),
+          ),
+        ),
         elevation: 0,
       ),
       sliderTheme: SliderThemeData(

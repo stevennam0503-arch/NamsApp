@@ -27,7 +27,7 @@ time or size changes.
 
 ## Features
 
-- SQLite library with play counts, editable mood tags, user playlists,
+- SQLite library with favorites, play counts, editable mood tags, user playlists,
   listening statistics, versioned migrations, and persisted player state.
 - Play counts increase as soon as a track starts in any playback mode, are shown
   beside tracks, and power a ranked Top 20 list in the Most played tab.
@@ -53,33 +53,8 @@ time or size changes.
 - MP3, FLAC, OGG, and WAV playback with SoLoud `LoadMode.disk`. M4A is not
   indexed because the current SoLoud decoder setup does not advertise support.
 - Fisher–Yates, weighted least-played, and mood-filtered shuffle.
-- 3D 8D spatial playback moves sound across the left/right and front/back axes,
-  with a dome pattern that rises above the head. Position-aware filtering,
-  reverb, and distance gain enhance front/rear distinction while thresholded
-  DSP updates limit FFI calls. Configurable speed and depth are designed for
-  headphones, with conservative tuning for car playback. The TWS · JBL Synergy
-  profile keeps the stereo center anchored, preserves high-frequency air, and
-  uses restrained reverb and extra headroom for earbuds with built-in spatial
-  processing. The separate Live Space mode keeps playback fixed in front and
-  uses profile-tuned Freeverb room ambience. The FFT-based equalizer and shared
-  echo are disabled by default because a flat EQ is not guaranteed to be
-  transparent and a short shared-channel echo can cause comb filtering. 8D's
-  biquad and Freeverb filters are also disabled by default; 8D continues to use
-  pan and volume motion. Live Space room preset, width, and depth are stored
-  separately from 8D's pattern, pan width, and depth. Mode changes create a
-  replacement voice from the already-loaded source, seek it to the estimated
-  current position, and use a 60 ms equal-power crossfade; same-mode tuning
-  continues to update the existing voice. Mode changes during a track-to-track
-  crossfade wait until that crossfade completes. Disk MP3 seeking can be slow,
-  so transition latency and position offset are device- and file-dependent.
-  The equalizer adjusts the mixed signal; it does not separate vocals or
-  instruments into stems. 8D remains available as an orbiting mode; switching
-  between them is automatic and mutually exclusive.
-  Quick Space tuning provides output profiles, 8D trajectories or Live Space
-  room presets (small club, live hall, open stage, and underwater), their
-  separate width/depth controls, warmth, and car-seat
-  positioning from Now Playing. An animated aura marks 8D, and a steady aura
-  marks Live Space. Optional crossfade remains available.
+- 8D spatial playback rotates the audio source around a stationary listener;
+  speed and orbit radius are configurable. Optional crossfade is available.
 - Sleep timers for 15/30/60 minutes or end of track; timed shutdown fades volume
   over the final 10 seconds.
 - Synchronized `.lrc` lyrics with tap-to-seek; embedded ID3 USLT/SYLT lyrics

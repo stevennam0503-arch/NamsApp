@@ -1,6 +1,9 @@
 import 'dart:math';
 
+import 'least_played_rules.dart';
 import 'song.dart';
+
+export 'least_played_rules.dart' show leastPlayedWeight;
 
 List<Song> fisherYatesShuffle(List<Song> songs, Random random) {
   final result = List<Song>.of(songs);
@@ -13,18 +16,56 @@ List<Song> fisherYatesShuffle(List<Song> songs, Random random) {
   return result;
 }
 
+List<Song> shuffleAvoidingFirst(
+  List<Song> songs,
+  Random random, {
+  Set<int> avoidFirstIds = const {},
+}) {
+  final result = fisherYatesShuffle(songs, random);
+  if (result.length < 2 ||
+      avoidFirstIds.isEmpty ||
+      !avoidFirstIds.contains(result.first.id)) {
+    return result;
+  }
+  final preferredIndices = [
+    for (var i = 1; i < result.length; i++)
+      if (!avoidFirstIds.contains(result[i].id)) i,
+  ];
+  if (preferredIndices.isEmpty) return result;
+  final swapIndex = preferredIndices[random.nextInt(preferredIndices.length)];
+  final temporary = result[0];
+  result[0] = result[swapIndex];
+  result[swapIndex] = temporary;
+  return result;
+}
+
 Song? weightedLeastPlayedChoice(
   List<Song> songs,
   Random random, {
   int? excludingId,
+  Set<String> moods = const {},
+  int maxGap = leastPlayedMaxGap,
+  LeastPlayedRules? precomputedRules,
 }) {
-  final candidates = songs.where((song) => song.id != excludingId).toList();
+  final rules =
+      precomputedRules ?? LeastPlayedRules(songs, moods: moods, maxGap: maxGap);
+  final candidates = rules.songs
+      .where(
+        (song) => song.id != excludingId && rules.isEligible(song),
+      )
+      .toList();
   if (candidates.isEmpty) {
-    if (songs.isEmpty) return null;
-    return songs[random.nextInt(songs.length)];
+    if (rules.blockedSongs.isEmpty) {
+      for (final song in rules.songs) {
+        if (song.id == excludingId && rules.isEligible(song)) {
+          return song;
+        }
+      }
+    }
+    return null;
   }
 
-  final weights = candidates.map(leastPlayedWeight).toList();
+  final weights = candidates.map(rules.weightOf).toList();
   final totalWeight = weights.fold<double>(0, (sum, weight) => sum + weight);
   var choice = random.nextDouble() * totalWeight;
   for (var i = 0; i < candidates.length; i++) {
@@ -34,20 +75,35 @@ Song? weightedLeastPlayedChoice(
   return candidates.last;
 }
 
-double leastPlayedSelectionProbability(Song song, List<Song> songs) {
+double leastPlayedSelectionProbability(
+  Song song,
+  List<Song> songs, {
+  Set<String> moods = const {},
+  int maxGap = leastPlayedMaxGap,
+  int? excludingId,
+}) {
   if (!songs.any((candidate) => candidate.id == song.id)) return 0;
-  final totalWeight = songs.fold<double>(
-      0, (sum, candidate) => sum + leastPlayedWeight(candidate));
-  return leastPlayedSelectionProbabilityWithTotal(song, totalWeight);
+  if (excludingId != null && song.id == excludingId) return 0;
+  final rules = LeastPlayedRules(songs, moods: moods, maxGap: maxGap);
+  if (!rules.songs.any((candidate) => candidate.id == song.id) ||
+      !rules.isEligible(song)) {
+    return 0;
+  }
+  return leastPlayedSelectionProbabilityWithTotal(
+    rules.weightOf(song),
+    rules.totalWeight(moods: moods, excludingId: excludingId),
+  );
 }
 
-double leastPlayedSelectionProbabilityWithTotal(Song song, double totalWeight) {
+double leastPlayedSelectionProbabilityWithTotal(
+  double weight,
+  double totalWeight, {
+  bool eligible = true,
+}) {
+  if (!eligible) return 0;
   if (totalWeight <= 0) return 0;
-  return leastPlayedWeight(song) / totalWeight;
+  return weight / totalWeight;
 }
-
-double leastPlayedWeight(Song song) =>
-    song.isLeastPlayedException ? 1 : 1 / (song.playCount + 1);
 
 List<Song> songsForMoodShuffle(
   List<Song> songs,
@@ -55,10 +111,14 @@ List<Song> songsForMoodShuffle(
   Random random, {
   Song? currentSong,
 }) {
+  final normalizedMoods = moods.map((mood) => mood.toLowerCase()).toSet();
   final matching = songs
       .where(
         (song) =>
-            song.moodTags.any(moods.contains) && song.id != currentSong?.id,
+            song.moodTags.any(
+              (mood) => normalizedMoods.contains(mood.toLowerCase()),
+            ) &&
+            song.id != currentSong?.id,
       )
       .toList();
   final shuffled = fisherYatesShuffle(matching, random);

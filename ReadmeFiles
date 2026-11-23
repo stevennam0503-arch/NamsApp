@@ -1,0 +1,437 @@
+# ReadmeFiles - selected files
+
+Included files: 4
+
+## File: `test/presentation/fish_swirl_background_test.dart`
+
+```dart
+import 'package:eight_d_pulse_player/presentation/widgets/fish_swirl_background.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+CustomPainter _bubblePainter(WidgetTester tester) => tester
+    .widget<CustomPaint>(
+      find.descendant(
+        of: find.byType(FishSwirlBackground),
+        matching: find.byType(CustomPaint),
+      ),
+    )
+    .painter!;
+
+void main() {
+  testWidgets('stops bubble animation when animate changes to false',
+      (tester) async {
+    var animate = true;
+    late StateSetter update;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            update = setState;
+            return SizedBox(
+              width: 360,
+              height: 640,
+              child: FishSwirlBackground(
+                animate: animate,
+                showSwirl: false,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    var repaintCount = 0;
+    _bubblePainter(tester).addListener(() => repaintCount++);
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(repaintCount, greaterThan(0));
+
+    update(() => animate = false);
+    await tester.pump();
+    _bubblePainter(tester).addListener(() => repaintCount++);
+    final stoppedRepaintCount = repaintCount;
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(repaintCount, stoppedRepaintCount);
+    expect(tester.takeException(), isNull);
+  });
+}
+```
+
+## File: `test/presentation/least_played_screens_test.dart`
+
+```dart
+import 'package:eight_d_pulse_player/data/media_scanner.dart';
+import 'package:eight_d_pulse_player/data/song_database.dart';
+import 'package:eight_d_pulse_player/data/song_repository.dart';
+import 'package:eight_d_pulse_player/domain/least_played_rules.dart';
+import 'package:eight_d_pulse_player/domain/song.dart';
+import 'package:eight_d_pulse_player/domain/tag_item.dart';
+import 'package:eight_d_pulse_player/l10n/app_localizations.dart';
+import 'package:eight_d_pulse_player/presentation/least_played_screens.dart';
+import 'package:eight_d_pulse_player/presentation/music_controller.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+Song _song(int id, int playCount, {List<String> moods = const []}) => Song(
+      id: id,
+      title: id == 1 ? 'Other' : 'Tag song $id',
+      artist: 'Artist',
+      album: 'Album',
+      durationMs: 60000,
+      path: '/music/$id.mp3',
+      playCount: playCount,
+      moodTags: moods,
+      addedDate: 0,
+    );
+
+class _TestMusicController extends MusicController {
+  _TestMusicController(SongRepository repository, this._songs)
+      : super(repository: repository);
+
+  List<Song> _songs;
+  Map<int, Set<String>>? lastRescueScopes;
+
+  @override
+  List<Song> get songs => List.unmodifiable(_songs);
+
+  @override
+  List<TagItem> get tags => const [
+        TagItem(id: 1, name: 'Chill', songCount: 2),
+        TagItem(id: 2, name: 'Workout', songCount: 2),
+      ];
+
+  @override
+  LeastPlayedRules get leastPlayedRules => LeastPlayedRules(_songs);
+
+  int playCountFor(int id) =>
+      _songs.singleWhere((song) => song.id == id).playCount;
+
+  @override
+  Future<Map<int, int>> rescueLowestSongs(
+    Set<int> songIds, {
+    Set<String> moods = const {},
+    Map<int, Set<String>>? moodsBySong,
+  }) async {
+    lastRescueScopes = moodsBySong;
+    final nextCounts = <int, int>{};
+    for (final id in songIds) {
+      final scope = moodsBySong?[id] ?? moods;
+      final rules = scope.isEmpty
+          ? leastPlayedRules
+          : LeastPlayedRules(_songs, moods: scope);
+      nextCounts.addAll(rules.rescuePlayCounts({id}));
+    }
+    final previousCounts = <int, int>{};
+    for (final entry in nextCounts.entries) {
+      final song = _songs.singleWhere((candidate) => candidate.id == entry.key);
+      previousCounts[entry.key] = song.playCount;
+    }
+    _songs = [
+      for (final song in _songs)
+        if (nextCounts[song.id] case final count?)
+          song.copyWith(playCount: count)
+        else
+          song,
+    ];
+    notifyListeners();
+    return previousCounts;
+  }
+
+  @override
+  Future<void> restorePlayCounts(Map<int, int> playCounts) async {
+    _songs = [
+      for (final song in _songs)
+        if (playCounts[song.id] case final count?)
+          song.copyWith(playCount: count)
+        else
+          song,
+    ];
+    notifyListeners();
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('shows global and tag groups and supports scoped rescue undo',
+      (tester) async {
+    sqfliteFfiInit();
+    final database = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repository = SongRepository(database, MediaScanner());
+    final controller = _TestMusicController(
+      repository,
+      [
+        _song(1, 0),
+        _song(2, 20, moods: ['Chill']),
+        _song(3, 30, moods: ['Chill']),
+      ],
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MusicController>.value(
+        value: controller,
+        child: const MaterialApp(
+          locale: Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: LowestLeastPlayedSongsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tất cả'), findsOneWidget);
+    expect(find.text('Chill (1)'), findsOneWidget);
+    expect(find.text('Other'), findsOneWidget);
+    expect(find.text('Tag song 2'), findsOneWidget);
+
+    final tagRow = find.ancestor(
+      of: find.text('Tag song 2'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: tagRow, matching: find.byType(TextButton)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(controller.playCountFor(2), 26);
+    expect(controller.lastRescueScopes, {
+      2: {'Chill'}
+    });
+    expect(find.text('Hoàn tác'), findsOneWidget);
+
+    await tester.tap(find.text('Hoàn tác'));
+    await tester.pumpAndSettle();
+
+    expect(controller.playCountFor(2), 20);
+  });
+
+  testWidgets('select all merges tag scopes for songs in multiple sections',
+      (tester) async {
+    sqfliteFfiInit();
+    final database = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repository = SongRepository(database, MediaScanner());
+    final controller = _TestMusicController(
+      repository,
+      [
+        _song(1, 0),
+        _song(2, 20, moods: ['Chill', 'Workout']),
+        _song(3, 30, moods: ['Chill', 'Workout']),
+      ],
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<MusicController>.value(
+        value: controller,
+        child: const MaterialApp(
+          locale: Locale('vi'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: LowestLeastPlayedSongsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.checklist));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.select_all));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.volunteer_activism));
+    await tester.pumpAndSettle();
+
+    expect(controller.lastRescueScopes?[2], {'Chill', 'Workout'});
+  });
+}
+```
+
+## File: `test/presentation/music_controller_tag_scope_test.dart`
+
+```dart
+import 'package:eight_d_pulse_player/data/media_scanner.dart';
+import 'package:eight_d_pulse_player/data/song_database.dart';
+import 'package:eight_d_pulse_player/data/song_repository.dart';
+import 'package:eight_d_pulse_player/domain/song.dart';
+import 'package:eight_d_pulse_player/presentation/music_controller.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+Song _song(int id, int playCount) => Song(
+      id: id,
+      title: 'Song $id',
+      artist: 'Artist',
+      album: 'Album',
+      durationMs: 60000,
+      path: '/music/$id.mp3',
+      playCount: playCount,
+      moodTags: const [],
+      addedDate: 0,
+    );
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+
+  test('tag-scoped rescue and undo update only the tag offset', () async {
+    final database = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repository = SongRepository(database, MediaScanner());
+    await database.synchronize([_song(1, 12), _song(2, 40)]);
+    await database.setPlayCounts({1: 12, 2: 40});
+    final first = (await database.getSongs()).first;
+    final second = (await database.getSongs()).last;
+    final tagName = 'Tag scope';
+    final tagId = await database.createTag(tagName);
+    await database.setSongTags(first.id, {tagId});
+    await database.setSongTags(second.id, {tagId});
+    await database.setSongTagOffsets({
+      second.id: {tagName: 20}
+    });
+
+    final controller = MusicController(repository: repository);
+    await controller.initialize();
+
+    final previousCounts = await controller.rescueLowestSongs(
+      {first.id},
+      moodsBySong: {
+        first.id: {tagName},
+      },
+    );
+    var saved = {
+      for (final song in await database.getSongs()) song.id: song,
+    };
+    expect(previousCounts[first.id], 12);
+    expect(saved[first.id]!.playCount, 12);
+    expect(saved[first.id]!.tagOffsets[tagName], 44);
+    expect(saved[first.id]!.effectivePlayCount({tagName}), 56);
+
+    await controller.restorePlayCounts(previousCounts);
+    saved = {
+      for (final song in await database.getSongs()) song.id: song,
+    };
+    expect(saved[first.id]!.playCount, 12);
+    expect(saved[first.id]!.tagOffsets[tagName], 0);
+    expect(saved[first.id]!.effectivePlayCount({tagName}), 12);
+
+    controller.dispose();
+    await database.close();
+  });
+}
+```
+
+## File: `test/presentation/ocean_vortex_scene_test.dart`
+
+```dart
+import 'package:eight_d_pulse_player/presentation/ocean_vortex_scene.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('renders the dark ocean and fish without loading image assets',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 360,
+          height: 640,
+          child: OceanVortexScene(
+            animated: false,
+            playing: false,
+            allowAnimation: true,
+            isEightD: false,
+            isLiveSpace: false,
+            orbitSpeedSeconds: 7,
+            dominantColor: Color(0xFF1E7FB8),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.descendant(
+        of: find.byType(OceanVortexScene),
+        matching: find.byType(CustomPaint),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('stops scene animation when playback pauses', (tester) async {
+    var playing = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Column(
+            children: [
+              Expanded(
+                child: OceanVortexScene(
+                  animated: true,
+                  playing: playing,
+                  allowAnimation: true,
+                  isEightD: false,
+                  isLiveSpace: false,
+                  orbitSpeedSeconds: 7,
+                  dominantColor: const Color(0xFF1E7FB8),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => playing = false),
+                child: const Text('Pause'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 125));
+    await tester.tap(find.text('Pause'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pauses the scene in the background', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SizedBox(
+          width: 360,
+          height: 640,
+          child: OceanVortexScene(
+            animated: true,
+            playing: true,
+            allowAnimation: true,
+            isEightD: false,
+            isLiveSpace: false,
+            orbitSpeedSeconds: 7,
+            dominantColor: Color(0xFF1E7FB8),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 125));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(tester.takeException(), isNull);
+  });
+}
+```

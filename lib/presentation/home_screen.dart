@@ -11,6 +11,7 @@ import '../domain/tag_item.dart';
 import '../l10n/app_localizations.dart';
 import 'music_controller.dart';
 import 'now_playing_screen.dart';
+import 'ocean_route_lifecycle.dart';
 import 'ocean_waves.dart';
 import 'playlist_screen.dart';
 import 'queue_screen.dart';
@@ -64,7 +65,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> with RouteAware {
+class _HomeScreenState extends State<HomeScreen>
+    with WidgetsBindingObserver, RouteAware {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _selectedSongIds = {};
@@ -72,6 +74,8 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
   Timer? _scrollResumeTimer;
   MusicController? _musicController;
   PageRoute<dynamic>? _route;
+  bool _routeIsTop = true;
+  bool _appResumed = true;
   bool _isSelecting = false;
   bool _onlyUntagged = false;
   bool _imbalanceDialogOpen = false;
@@ -79,6 +83,9 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     final controller = context.read<MusicController>();
     _musicController = controller;
     controller.addListener(_handleControllerEvents);
@@ -95,19 +102,39 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
       if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
       _route = route;
       oceanWaveRouteObserver.subscribe(this, route);
+      _routeIsTop = route.isCurrent;
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    setState(() => _appResumed = resumed);
+  }
+
+  @override
+  void didPush() {
+    if (!_routeIsTop && mounted) setState(() => _routeIsTop = true);
   }
 
   @override
   void didPushNext() {
     _resetScrolling();
+    if (_routeIsTop && mounted) setState(() => _routeIsTop = false);
   }
 
   @override
   void didPopNext() {
     _resetScrolling();
+    if (!_routeIsTop && mounted) setState(() => _routeIsTop = true);
     if (!mounted) return;
     _consumePendingEvents(context.read<MusicController>());
+  }
+
+  @override
+  void didPop() {
+    if (_routeIsTop && mounted) setState(() => _routeIsTop = false);
   }
 
   void _handleControllerEvents() {
@@ -175,6 +202,7 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
     _musicController?.removeListener(_handleControllerEvents);
     _musicController = null;
@@ -190,47 +218,51 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
     final controller = context.read<MusicController>();
     final l10n = AppLocalizations.of(context)!;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return PopScope(
-      canPop: !_isSelecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isSelecting) _exitSelectionMode();
-      },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            child: isDark
-                ? Selector<MusicController, _HomeBackgroundSelection>(
-                    selector: (_, c) => (
-                      animatedBackgroundEnabled:
-                          c.settings.animatedBackgroundEnabled,
-                      isPlaying: c.isPlaying,
-                    ),
-                    builder: (context, bg, _) => ValueListenableBuilder<bool>(
-                      valueListenable: _scrolling,
-                      builder: (context, scrolling, _) => FishSwirlBackground(
-                        animate: bg.animatedBackgroundEnabled &&
-                            bg.isPlaying &&
-                            !scrolling,
-                        showSwirl: false,
-                        framesPerSecond: 20,
+    final screenActive = _routeIsTop && _appResumed;
+    return TickerMode(
+      enabled: screenActive,
+      child: PopScope(
+        canPop: !_isSelecting,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _isSelecting) _exitSelectionMode();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: isDark
+                  ? Selector<MusicController, _HomeBackgroundSelection>(
+                      selector: (_, c) => (
+                        animatedBackgroundEnabled:
+                            c.settings.animatedBackgroundEnabled,
+                        isPlaying: c.isPlaying,
+                      ),
+                      builder: (context, bg, _) => ValueListenableBuilder<bool>(
+                        valueListenable: _scrolling,
+                        builder: (context, scrolling, _) => FishSwirlBackground(
+                          animate: bg.animatedBackgroundEnabled &&
+                              bg.isPlaying &&
+                              !scrolling &&
+                              screenActive,
+                          showSwirl: false,
+                          framesPerSecond: 20,
+                        ),
+                      ),
+                    )
+                  : const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color(0xFFF4FBFC),
+                            Color(0xFFE6F4F7),
+                            Color(0xFFD9EEF2),
+                          ],
+                        ),
                       ),
                     ),
-                  )
-                : const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color(0xFFF4FBFC),
-                          Color(0xFFE6F4F7),
-                          Color(0xFFD9EEF2),
-                        ],
-                      ),
-                    ),
-                  ),
-          ),
+            ),
           Scaffold(
             backgroundColor: Colors.transparent,
             appBar: PreferredSize(
@@ -442,7 +474,8 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
                             valueListenable: _scrolling,
                             builder: (context, scrolling, _) =>
                                 OceanWaveBackdrop(
-                              animated: hero.animatedBackgroundEnabled,
+                              animated: hero.animatedBackgroundEnabled &&
+                                  screenActive,
                               paused: !hero.isPlaying || scrolling,
                               borderRadius: BorderRadius.circular(23),
                               child: SizedBox(
@@ -738,6 +771,7 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -819,7 +853,7 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
 
   Future<void> _openNowPlaying(BuildContext context) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      OceanDepthPageRoute<void>(
         builder: (_) => const NowPlayingScreen(),
       ),
     );
@@ -833,7 +867,7 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
     switch (destination) {
       case 'queue':
         await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const QueueScreen()),
+          OceanDepthPageRoute<void>(builder: (_) => const QueueScreen()),
         );
       case 'playlists':
         await Navigator.of(context).push(

@@ -21,6 +21,7 @@ import 'least_played_screens.dart';
 import 'lyrics_screen.dart';
 import 'music_controller.dart';
 import 'nams_idea_screen.dart';
+import 'ocean_route_lifecycle.dart';
 import 'ocean_waves.dart' show oceanWaveRouteObserver;
 import 'queue_screen.dart';
 import 'shuffle_mode_sheet.dart';
@@ -265,7 +266,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               body: Center(child: Text(l10n.noSongSelected)),
             );
           }
-          return Listener(
+          final screenActive = _routeIsTop && _appResumed;
+          return TickerMode(
+            enabled: screenActive,
+            child: Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (event) =>
                 _eyeController.triggerTap(event.localPosition),
@@ -597,7 +601,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                               ),
                               const SizedBox(height: 14),
                               RepaintBoundary(
-                                child: _PlaybackProgress(song: song),
+                                child: _PlaybackProgress(
+                                  song: song,
+                                  active: screenActive,
+                                ),
                               ),
                               const SizedBox(height: 4),
                               _playbackControls(context, controller),
@@ -667,7 +674,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                       child: RepaintBoundary(
                                         child: _Lyrics(
                                           song: song,
-                                          enabled: _routeTransitionComplete,
+                                          enabled: _routeTransitionComplete &&
+                                              screenActive,
                                         ),
                                       ),
                                     ),
@@ -677,7 +685,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                     tooltip: l10n.queue,
                                     color: const Color(0xB8C6E4F4),
                                     onPressed: () => Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
+                                      OceanDepthPageRoute<void>(
                                         builder: (_) => const QueueScreen(),
                                       ),
                                     ),
@@ -697,6 +705,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 ),
               ],
             ),
+          ),
           );
         },
       );
@@ -977,9 +986,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 }
 
 class _PlaybackProgress extends StatefulWidget {
-  const _PlaybackProgress({required this.song});
+  const _PlaybackProgress({required this.song, required this.active});
 
   final Song song;
+  final bool active;
 
   @override
   State<_PlaybackProgress> createState() => _PlaybackProgressState();
@@ -990,11 +1000,32 @@ class _PlaybackProgressState extends State<_PlaybackProgress> {
   final ScrubPositionHold _positionHold = ScrubPositionHold();
   Timer? _holdTimeout;
   MusicController? _controller;
+  bool _observingPosition = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _controller = context.read<MusicController>();
+    final nextController = context.read<MusicController>();
+    if (!identical(_controller, nextController)) {
+      if (_observingPosition) {
+        _controller?.player.removeLivePositionObserver();
+        _observingPosition = false;
+      }
+      _controller = nextController;
+    }
+    _syncPositionObserver();
+  }
+
+  void _syncPositionObserver() {
+    final controller = _controller;
+    if (controller == null) return;
+    if (widget.active && !_observingPosition) {
+      _observingPosition = true;
+      controller.player.addLivePositionObserver();
+    } else if (!widget.active && _observingPosition) {
+      _observingPosition = false;
+      controller.player.removeLivePositionObserver();
+    }
   }
 
   void _finishScrubbing(MusicController controller) {
@@ -1011,12 +1042,19 @@ class _PlaybackProgressState extends State<_PlaybackProgress> {
     if (oldWidget.song.id != widget.song.id) {
       _finishScrubbing(context.read<MusicController>());
     }
+    if (oldWidget.active != widget.active) {
+      _syncPositionObserver();
+    }
   }
 
   @override
   void dispose() {
     _holdTimeout?.cancel();
     final controller = _controller;
+    if (_observingPosition) {
+      _observingPosition = false;
+      controller?.player.removeLivePositionObserver();
+    }
     if (controller != null && controller.isScrubbing) {
       controller.setScrubbing(false);
     }
@@ -1027,7 +1065,7 @@ class _PlaybackProgressState extends State<_PlaybackProgress> {
   Widget build(BuildContext context) {
     final controller = context.read<MusicController>();
     return StreamBuilder<Duration>(
-      stream: controller.player.positionStream,
+      stream: widget.active ? controller.player.positionStream : null,
       initialData: controller.player.position,
       builder: (context, snapshot) {
         final position = snapshot.data ?? controller.player.position;
@@ -1146,6 +1184,7 @@ class _LyricsState extends State<_Lyrics> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.enabled) return const SizedBox(height: 64);
     final lyrics = _lyrics;
     if (lyrics == null) return const SizedBox(height: 64);
     return FutureBuilder<List<LyricLine>>(
@@ -1166,7 +1205,10 @@ class _LyricsState extends State<_Lyrics> {
           );
         }
         return StreamBuilder<Duration>(
-          stream: context.read<MusicController>().player.positionStream,
+          stream: widget.enabled
+              ? context.read<MusicController>().player.positionStream
+              : null,
+          initialData: context.read<MusicController>().player.position,
           builder: (context, positionSnapshot) {
             final position = positionSnapshot.data ?? Duration.zero;
             final active = activeLyricLineIndex(lines, position);

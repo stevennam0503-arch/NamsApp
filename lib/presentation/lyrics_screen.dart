@@ -8,6 +8,7 @@ import '../domain/lyric_line.dart';
 import '../domain/song.dart';
 import '../l10n/app_localizations.dart';
 import 'music_controller.dart';
+import 'ocean_waves.dart' show oceanWaveRouteObserver;
 
 class LyricsScreen extends StatefulWidget {
   const LyricsScreen({required this.song, super.key});
@@ -18,24 +19,103 @@ class LyricsScreen extends StatefulWidget {
   State<LyricsScreen> createState() => _LyricsScreenState();
 }
 
-class _LyricsScreenState extends State<LyricsScreen> {
+class _LyricsScreenState extends State<LyricsScreen>
+    with WidgetsBindingObserver, RouteAware {
   final ScrollController _scrollController = ScrollController();
   late final Future<List<LyricLine>> _lyrics;
+  MusicController? _controller;
   StreamSubscription<Duration>? _positionSubscription;
+  PageRoute<dynamic>? _route;
+  bool _routeIsTop = true;
+  bool _appResumed = true;
+  bool _observingPosition = false;
   int _activeIndex = -1;
+
+  bool get _isScreenActive => _routeIsTop && _appResumed;
 
   @override
   void initState() {
     super.initState();
-    final player = context.read<MusicController>().player;
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    final controller = context.read<MusicController>();
+    _controller = controller;
     _lyrics = LyricsRepository().load(widget.song);
-    _positionSubscription = player.positionStream.listen(_updateActiveLine);
-    _lyrics.then((lines) => _updateActiveLine(player.position, lines));
+    _syncPositionListening();
+    _lyrics.then((lines) => _updateActiveLine(controller.player.position, lines));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && route != _route) {
+      if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+      _route = route;
+      oceanWaveRouteObserver.subscribe(this, route);
+      _routeIsTop = route.isCurrent;
+      _syncPositionListening();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    _syncPositionListening();
+  }
+
+  @override
+  void didPush() => _setRouteTop(true);
+
+  @override
+  void didPushNext() => _setRouteTop(false);
+
+  @override
+  void didPopNext() => _setRouteTop(true);
+
+  @override
+  void didPop() => _setRouteTop(false);
+
+  void _setRouteTop(bool isTop) {
+    if (_routeIsTop == isTop) return;
+    _routeIsTop = isTop;
+    _syncPositionListening();
+  }
+
+  void _syncPositionListening() {
+    final controller = _controller;
+    if (controller == null) return;
+    if (_isScreenActive) {
+      if (!_observingPosition) {
+        _observingPosition = true;
+        controller.player.addLivePositionObserver();
+      }
+      _positionSubscription ??=
+          controller.player.positionStream.listen(_updateActiveLine);
+      _updateActiveLine(controller.player.position);
+    } else {
+      if (_observingPosition) {
+        _observingPosition = false;
+        controller.player.removeLivePositionObserver();
+      }
+      unawaited(_positionSubscription?.cancel());
+      _positionSubscription = null;
+    }
   }
 
   @override
   void dispose() {
-    _positionSubscription?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+    if (_observingPosition) {
+      _observingPosition = false;
+      _controller?.player.removeLivePositionObserver();
+    }
+    unawaited(_positionSubscription?.cancel());
+    _positionSubscription = null;
     _scrollController.dispose();
     super.dispose();
   }

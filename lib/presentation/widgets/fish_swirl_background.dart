@@ -223,8 +223,11 @@ class _FishSwirlBackgroundState extends State<FishSwirlBackground>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appResumed = state == AppLifecycleState.resumed;
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
     _syncTimer();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -243,6 +246,7 @@ class _FishSwirlBackgroundState extends State<FishSwirlBackground>
     if (_routeIsTop == isTop) return;
     _routeIsTop = isTop;
     _syncTimer();
+    if (mounted) setState(() {});
   }
 
   void _syncVideo({bool allowNotify = true}) {
@@ -580,6 +584,7 @@ class _FishSwirlBackgroundState extends State<FishSwirlBackground>
   @override
   Widget build(BuildContext context) {
     final textures = _textures;
+    final hibernating = !_routeIsTop || !_appResumed;
     return IgnorePointer(
       child: LayoutBuilder(
         builder: (context, box) {
@@ -596,37 +601,54 @@ class _FishSwirlBackgroundState extends State<FishSwirlBackground>
                   ),
                 ),
               ),
-              if (widget.showSwirl)
-                Align(
-                  alignment: Alignment(0, widget.verticalAlign),
-                  child: _buildSwirl(textures, box.maxWidth, box.maxHeight),
-                ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [0.0, 0.48, 0.74, 1.0],
-                    colors: [
-                      Color(0x00030B16),
-                      Color(0x00030B16),
-                      Color(0x88030B16),
-                      Color(0xCC030B16),
-                    ],
-                  ),
-                ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 420),
+                reverseDuration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOutCubic,
+                child: hibernating
+                    ? const SizedBox.expand(key: ValueKey('swirl-hibernated'))
+                    : Stack(
+                        key: const ValueKey('swirl-active'),
+                        fit: StackFit.expand,
+                        children: [
+                          if (widget.showSwirl)
+                            Align(
+                              alignment: Alignment(0, widget.verticalAlign),
+                              child: _buildSwirl(
+                                textures,
+                                box.maxWidth,
+                                box.maxHeight,
+                              ),
+                            ),
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: [0.0, 0.48, 0.74, 1.0],
+                                colors: [
+                                  Color(0x00030B16),
+                                  Color(0x00030B16),
+                                  Color(0x88030B16),
+                                  Color(0xCC030B16),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (textures != null && widget.bubbleCount > 0)
+                            RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _BubbleAtlasPainter(
+                                  atlas: textures.atlas,
+                                  simulation: _sim,
+                                  repaint: _frameTick,
+                                ),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                        ],
+                      ),
               ),
-              if (textures != null && widget.bubbleCount > 0)
-                RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _BubbleAtlasPainter(
-                      atlas: textures.atlas,
-                      simulation: _sim,
-                      repaint: _frameTick,
-                    ),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
             ],
           );
         },

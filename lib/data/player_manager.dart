@@ -162,6 +162,8 @@ class PlayerManager {
   bool _completing = false;
   bool _crossfading = false;
   bool _uiActive = true;
+  bool _livePositionDemandManaged = false;
+  int _livePositionObservers = 0;
   bool _restoredFromState = false;
   bool _resumeWithoutPlayCount = false;
   int _songStartCount = 0;
@@ -309,6 +311,29 @@ class PlayerManager {
   bool get usesEventDrivenBackground =>
       _adapter?.capabilities.pushesTrackCompletionEvents ?? false;
   bool get hasScheduledPositionTimer => _positionTimer != null;
+  bool get hasLivePositionObservers => _livePositionObservers > 0;
+
+  void setLivePositionDemandManaged(bool managed) {
+    if (_livePositionDemandManaged == managed) return;
+    _livePositionDemandManaged = managed;
+    if (_playing) _syncPositionTimer();
+  }
+
+  void addLivePositionObserver() {
+    _livePositionObservers++;
+    if (_livePositionObservers == 1 && _playing) {
+      _updatePosition();
+      _syncPositionTimer();
+    }
+  }
+
+  void removeLivePositionObserver() {
+    if (_livePositionObservers <= 0) return;
+    _livePositionObservers--;
+    if (_livePositionObservers == 0 && _playing) {
+      _syncPositionTimer();
+    }
+  }
 
   void setLeastPlayedMaxGap(int maxGap) {
     final clamped =
@@ -5057,7 +5082,9 @@ class PlayerManager {
       _positionTimerInterval = null;
       return;
     }
-    if (!_uiActive && usesEventDrivenBackground) {
+    final needsForegroundPolling =
+        _uiActive && (!_livePositionDemandManaged || _livePositionObservers > 0);
+    if (!needsForegroundPolling && usesEventDrivenBackground) {
       _scheduleBackgroundOneShotTimer();
       return;
     }

@@ -324,7 +324,7 @@ void main() {
   });
 
   testWidgets(
-      'QueueScreen renders duplicate song IDs without key errors and highlights only active queueIndex',
+      'QueueScreen shows only the single preloaded next song on the Dolphin and hides past history',
       (tester) async {
     final database = SongDatabase(
       factory: databaseFactoryFfi,
@@ -332,18 +332,19 @@ void main() {
     );
     final songA = _song(1, title: 'Track A');
     final songB = _song(2, title: 'Track B');
+    final songC = _song(3, title: 'Track C');
     final controller = _FakeUiMusicController(
       SongRepository(database, MediaScanner()),
-      [songA, songB],
+      [songA, songB, songC],
     );
     controller.player.onStateChanged = null;
-    await controller.player.setCatalog([songA, songB]);
+    await controller.player.setCatalog([songA, songB, songC]);
     controller.player.restorePlayerState(
       const PlayerState(
-        currentSongId: 1,
+        currentSongId: 2,
         positionMs: 0,
-        queueSongIds: [1, 2, 1],
-        queueIndex: 2,
+        queueSongIds: [1, 2, 3],
+        queueIndex: 1,
         shuffleMode: ShuffleMode.leastPlayed,
         selectedMoods: {},
         isEightDEnabled: false,
@@ -362,12 +363,15 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
 
-    // Renders both duplicate Track A rows without Duplicate Key exception
-    expect(find.text('Track A'), findsNWidgets(2));
-    // Only the active queueIndex (index 2) shows the equalizer icon!
-    expect(find.byIcon(Icons.equalizer), findsOneWidget);
+    // Only the 1 preloaded upcoming track (Track C) is rendered on the Dolphin;
+    // past history (Track A) is cleaned out of the queue UI.
+    expect(find.byKey(const Key('dolphin-song-crest')), findsOneWidget);
+    expect(find.text('Track C'), findsOneWidget);
+    expect(find.text('Track A'), findsNothing);
+    expect(find.textContaining('Track B'), findsOneWidget);
   });
 
   testWidgets(

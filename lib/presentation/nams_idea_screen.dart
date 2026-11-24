@@ -9,6 +9,7 @@ import '../domain/song_spatial_preset.dart';
 import '../domain/spatial_audio.dart';
 import '../l10n/app_localizations.dart';
 import 'music_controller.dart';
+import 'ocean_waves.dart';
 
 enum NamsIdeaSpatialMode { off, eightD, liveSpace }
 
@@ -21,7 +22,8 @@ class NamsIdeaScreen extends StatefulWidget {
   State<NamsIdeaScreen> createState() => _NamsIdeaScreenState();
 }
 
-class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
+class _NamsIdeaScreenState extends State<NamsIdeaScreen>
+    with WidgetsBindingObserver, RouteAware {
   static const _aqua = Color(0xFF43E0D3);
   static const _navy = Color(0xFF06162D);
 
@@ -30,10 +32,19 @@ class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
   int? _selectedSegmentIndex;
   bool _saved = false;
   bool _saving = false;
+  PageRoute<dynamic>? _route;
+  bool _routeIsTop = true;
+  bool _appResumed = true;
+  bool _observingPosition = false;
+
+  bool get _screenActive => _routeIsTop && _appResumed;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _controller = context.read<MusicController>();
     final savedPreset = widget.song.spatialPreset;
     _preset = savedPreset ??
@@ -48,10 +59,68 @@ class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
       _selectedSegmentIndex = _preset.segments.indexOf(activeSegment);
     }
     _controller.player.setSegmentAutomationPaused(true);
+    _syncPositionObserver();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && route != _route) {
+      if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+      _route = route;
+      oceanWaveRouteObserver.subscribe(this, route);
+      _routeIsTop = route.isCurrent;
+      _syncPositionObserver();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    _syncPositionObserver();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didPush() => _setRouteTop(true);
+
+  @override
+  void didPushNext() => _setRouteTop(false);
+
+  @override
+  void didPopNext() => _setRouteTop(true);
+
+  @override
+  void didPop() => _setRouteTop(false);
+
+  void _setRouteTop(bool isTop) {
+    if (_routeIsTop == isTop) return;
+    _routeIsTop = isTop;
+    _syncPositionObserver();
+    if (mounted) setState(() {});
+  }
+
+  void _syncPositionObserver() {
+    if (_screenActive && !_observingPosition) {
+      _observingPosition = true;
+      _controller.player.addLivePositionObserver();
+    } else if (!_screenActive && _observingPosition) {
+      _observingPosition = false;
+      _controller.player.removeLivePositionObserver();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_route != null) oceanWaveRouteObserver.unsubscribe(this);
+    if (_observingPosition) {
+      _observingPosition = false;
+      _controller.player.removeLivePositionObserver();
+    }
     if (!_saved) unawaited(_controller.endSegmentPreview());
     super.dispose();
   }
@@ -363,10 +432,12 @@ class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<Duration>(
-        stream: _controller.player.positionStream,
-        initialData: _controller.player.position,
-        builder: (context, snapshot) {
+      body: TickerMode(
+        enabled: _screenActive,
+        child: StreamBuilder<Duration>(
+          stream: _screenActive ? _controller.player.positionStream : null,
+          initialData: _controller.player.position,
+          builder: (context, snapshot) {
           final position = snapshot.data ?? Duration.zero;
           final duration = Duration(milliseconds: widget.song.durationMs);
           final maxMs = math.max(1, duration.inMilliseconds);
@@ -403,6 +474,7 @@ class _NamsIdeaScreenState extends State<NamsIdeaScreen> {
             ],
           );
         },
+        ),
       ),
     );
   }

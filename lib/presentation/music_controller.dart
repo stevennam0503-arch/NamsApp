@@ -142,6 +142,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _songSubscription = _playerManager.songStream.listen(_handleSongChanged);
     _positionSubscription =
         _playerManager.positionStream.listen(_handlePosition);
+    _playerManager.setLivePositionDemandManaged(true);
   }
 
   void setScrubbing(bool scrubbing) {
@@ -976,6 +977,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
       _stateSaveTimer = null;
       unawaited(_persistPlayerState());
     });
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> _persistPlayerState() async {

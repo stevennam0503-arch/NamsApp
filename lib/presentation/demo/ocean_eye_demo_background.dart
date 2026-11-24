@@ -285,8 +285,11 @@ class _OceanEyeDemoBackgroundState extends State<OceanEyeDemoBackground>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _appResumed = state == AppLifecycleState.resumed;
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
     _syncTimer();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -310,6 +313,7 @@ class _OceanEyeDemoBackgroundState extends State<OceanEyeDemoBackground>
     if (_routeIsTop == isTop) return;
     _routeIsTop = isTop;
     _syncTimer();
+    if (mounted) setState(() {});
   }
 
   void _syncVideo({bool allowNotify = true}) {
@@ -732,6 +736,7 @@ class _OceanEyeDemoBackgroundState extends State<OceanEyeDemoBackground>
   @override
   Widget build(BuildContext context) {
     final textures = _textures;
+    final hibernating = !_routeIsTop || !_appResumed;
     return IgnorePointer(
       child: LayoutBuilder(
         builder: (context, box) {
@@ -748,81 +753,98 @@ class _OceanEyeDemoBackgroundState extends State<OceanEyeDemoBackground>
                   ),
                 ),
               ),
-              Align(
-                alignment: Alignment(0, widget.verticalAlign),
-                child: AnimatedOpacity(
-                  opacity: textures != null ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 450),
-                  curve: Curves.easeOut,
-                  child: textures != null
-                      ? _buildEyeLayers(textures, box.maxWidth, box.maxHeight)
-                      : const SizedBox.shrink(),
-                ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 420),
+                reverseDuration: const Duration(milliseconds: 160),
+                switchInCurve: Curves.easeOutCubic,
+                child: hibernating
+                    ? const SizedBox.expand(key: ValueKey('eye-hibernated'))
+                    : Stack(
+                        key: const ValueKey('eye-active'),
+                        fit: StackFit.expand,
+                        children: [
+                          Align(
+                            alignment: Alignment(0, widget.verticalAlign),
+                            child: AnimatedOpacity(
+                              opacity: textures != null ? 1.0 : 0.0,
+                              duration: const Duration(milliseconds: 450),
+                              curve: Curves.easeOut,
+                              child: textures != null
+                                  ? _buildEyeLayers(
+                                      textures,
+                                      box.maxWidth,
+                                      box.maxHeight,
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
+                          ),
+                          // Lớp sương sáng đại dương cực dịu phủ mượt phía trên & phía dưới mí mắt
+                          // (gộp vào 1 RepaintBoundary tĩnh duy nhất để GPU cache 1 lần thay vì blend 3 lớp mỗi frame).
+                          const RepaintBoundary(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: RadialGradient(
+                                      center: Alignment(0.0, -0.92),
+                                      radius: 0.56,
+                                      stops: [0.0, 0.58, 1.0],
+                                      colors: [
+                                        Color(0x161B80A8),
+                                        Color(0x080B3B58),
+                                        Color(0x00030C18),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: RadialGradient(
+                                      center: Alignment(0.0, 0.24),
+                                      radius: 0.72,
+                                      stops: [0.0, 0.42, 0.78, 1.0],
+                                      colors: [
+                                        Color(0x2226A2C8),
+                                        Color(0x10125B7C),
+                                        Color(0x05082A42),
+                                        Color(0x00030C18),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      stops: [0.0, 0.50, 0.78, 1.0],
+                                      colors: [
+                                        Color(0x00030B16),
+                                        Color(0x00030B16),
+                                        Color(0x64030B16),
+                                        Color(0xB4030B16),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (textures != null && widget.bubbleCount > 0)
+                            RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _DemoBubbleAtlasPainter(
+                                  atlas: textures.moteAtlas,
+                                  simulation: _sim,
+                                  repaint: _frameTick,
+                                ),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                        ],
+                      ),
               ),
-              // Lớp sương sáng đại dương cực dịu phủ mượt phía trên & phía dưới mí mắt
-              // (gộp vào 1 RepaintBoundary tĩnh duy nhất để GPU cache 1 lần thay vì blend 3 lớp mỗi frame).
-              const RepaintBoundary(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment(0.0, -0.92),
-                          radius: 0.56,
-                          stops: [0.0, 0.58, 1.0],
-                          colors: [
-                            Color(0x161B80A8),
-                            Color(0x080B3B58),
-                            Color(0x00030C18),
-                          ],
-                        ),
-                      ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: Alignment(0.0, 0.24),
-                          radius: 0.72,
-                          stops: [0.0, 0.42, 0.78, 1.0],
-                          colors: [
-                            Color(0x2226A2C8),
-                            Color(0x10125B7C),
-                            Color(0x05082A42),
-                            Color(0x00030C18),
-                          ],
-                        ),
-                      ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0.0, 0.50, 0.78, 1.0],
-                          colors: [
-                            Color(0x00030B16),
-                            Color(0x00030B16),
-                            Color(0x64030B16),
-                            Color(0xB4030B16),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (textures != null && widget.bubbleCount > 0)
-                RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _DemoBubbleAtlasPainter(
-                      atlas: textures.moteAtlas,
-                      simulation: _sim,
-                      repaint: _frameTick,
-                    ),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
             ],
           );
         },

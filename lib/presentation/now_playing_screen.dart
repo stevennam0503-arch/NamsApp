@@ -2507,7 +2507,7 @@ const List<_FszEffectDescriptor> _fszEffectsCatalog = [
   _FszEffectDescriptor(
     id: 'hollowTwin',
     title: 'Hát bè',
-    subtitle: 'Tắt xoay · Hòa âm nốt ngân & đáp cuối câu',
+    subtitle: 'Tắt xoay · Dò tone bè quãng 3 & đáp cuối câu',
     icon: Icons.groups_rounded,
     color: Color(0xFF7CE8FF),
   ),

@@ -27,6 +27,27 @@ constexpr int kGhostBufSize = 16384;
 constexpr int kGhostMask = kGhostBufSize - 1;
 constexpr int kXtcBufSize = 128;
 constexpr int kXtcMask = kXtcBufSize - 1;
+constexpr int kPitchDecim = 8;
+constexpr int kPitchBufSize = 256;
+constexpr int kPitchBufMask = kPitchBufSize - 1;
+constexpr int kPitchHop = 128; // 128 decimated samples = 1024 audio frames (~21.3 ms @ 48 kHz)
+
+// Krumhansl-Kessler Major & Minor tonal hierarchy profiles (zero-mean normalized for Pearson correlation).
+constexpr float kMajProfile[12] = {
+    0.720f, -0.453f, -0.097f, -0.425f, 0.159f, 0.077f,
+    -0.371f, 0.390f, -0.408f, -0.046f, -0.436f, -0.268f
+};
+constexpr float kMinProfile[12] = {
+    0.722f, -0.354f, -0.107f, 0.442f, -0.378f, -0.104f,
+    -0.395f, 0.256f, 0.029f, -0.351f, -0.160f, -0.210f
+};
+
+// Diatonic harmony intervals (semitones) indexed by pitch class relative to key root (0..11).
+// Outside-scale chromatic degrees map to 0 (sentinel -> safe octave fallback so it NEVER clashes!).
+constexpr int kMajUpSt[12]   = {  4,  0,  3,  0,  3,  4,  0,  4,  0,  3,  0,  3 };
+constexpr int kMajDownSt[12] = { -5,  0, -5,  0, -4, -5,  0, -3,  0, -4,  0, -4 };
+constexpr int kMinUpSt[12]   = {  3,  0,  3,  4,  0,  3,  0,  3,  4,  0,  4,  0 };
+constexpr int kMinDownSt[12] = { -5,  0, -4, -3,  0, -5,  0, -4, -3,  0, -3,  0 };
 
 constexpr int kCombTunings44k[kNumCombs] = {
     1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617,
@@ -155,33 +176,45 @@ struct SpatialDspCore {
     float gvHpAlpha = 0.028f;
     float gvBpAlpha = 0.52f;
 
-    // Hát bè (Artist-Grade Backing Vocals: untouched dead-center Lead + dynamic sustain-swelled
-    // vowel-pure +12st Angelic Falsetto & -12st Warm Chest Hum + sidechain-ducked 195/255 ms
-    // harmonized stereo Call-and-Response phrase-end answers!).
+    // Hát bè v2 (Artist-Grade Scale-Aware Diatonic Harmony + Percussive Rejection + PSOLA Windowing!):
+    // - Untouched dead-center Lead;
+    // - Real-time 8x-decimated YIN pitch tracker + 12-bin Krumhansl-Kessler Major/Minor Key lock;
+    // - Even-period Pitch-Synchronous Hann (2*k*T0) singing Diatonic 3rds/4ths (+3/+4 st R, -3/-4/-5 st L)
+    //   when key & pitch confidence are high, seamlessly falling back to safe octave (+12/-12 st) otherwise;
+    // - Snare/percussive transient suppressor + Center-dominance guard + Sustain Swell + Sidechain Reply!
     float gVowelLp1 = 0.0f;
     float gVowelLp2 = 0.0f;
-    float gVowelAlpha = 0.17f;
-    float harmBaseUp = 864.0f;
-    float harmWinUp = 2688.0f;
+    float gVowelAlpha = 0.22f;
+    float harmBaseUp = 768.0f;
+    float harmWinUp = 1728.0f;
     float harmPhUp = 0.0f;
-    float harmIncUp = 0.000372f;
-    float harmBaseDn = 1056.0f;
-    float harmWinDn = 3072.0f;
+    float harmBaseDn = 960.0f;
+    float harmWinDn = 1920.0f;
     float harmPhDn = 0.0f;
-    float harmIncDn = 0.000163f;
+    float curRatioUp = 2.0f;
+    float tgtRatioUp = 2.0f;
+    float curRatioDn = 0.5f;
+    float tgtRatioDn = 0.5f;
+    float curWinUp = 2688.0f;
+    float tgtWinUp = 2688.0f;
+    float curWinDn = 3072.0f;
+    float tgtWinDn = 3072.0f;
+    float curDiatonicMix = 0.0f;
+    float tgtDiatonicMix = 0.0f;
+    float ratioSmoothAlpha = 0.0005f;
     float replyDelayL = 9360.0f;
     float replyDelayR = 12240.0f;
-    float replyModDepth = 76.0f;
+    float replyModDepth = 96.0f;
     float replyLfoPhase = 0.0f;
     float replyLfoInc = 0.0000079f;
     float gHiHpLp = 0.0f;
-    float gHiHpAlpha = 0.070f;
+    float gHiHpAlpha = 0.044f;
     float gHiLp = 0.0f;
-    float gHiLpAlpha = 0.27f;
+    float gHiLpAlpha = 0.31f;
     float gLoHpLp = 0.0f;
-    float gLoHpAlpha = 0.019f;
+    float gLoHpAlpha = 0.021f;
     float gLoLp = 0.0f;
-    float gLoLpAlpha = 0.114f;
+    float gLoLpAlpha = 0.24f;
     float gApUp1 = 0.0f;
     float gApUp2 = 0.0f;
     float gApDn1 = 0.0f;
@@ -189,17 +222,43 @@ struct SpatialDspCore {
     float vocFastEnv = 0.0f;
     float vocSlowEnv = 0.0f;
     float pastVocEnv = 0.0f;
+    float percFastEnv = 0.0f;
+    float percSlowEnv = 0.0f;
+    float percGate = 1.0f;
+    float midDomEnv = 0.0f;
+    float sideDomEnv = 0.0f;
     float sustainGate = 0.0f;
     float replyGate = 0.0f;
     float vocFastAtkAlpha = 0.0012f;
     float vocFastRelAlpha = 0.00028f;
     float vocSlowAtkAlpha = 0.00007f;
     float vocSlowRelAlpha = 0.00005f;
+    float percFastAtkAlpha = 0.010f;
+    float percFastRelAlpha = 0.00083f;
+    float percSlowAlpha = 0.00046f;
+    float percGateAtkAlpha = 0.010f;
+    float percGateRelAlpha = 0.00046f;
+    float domEnvAlpha = 0.00035f;
     float pastEnvAlpha = 0.00046f;
     float gateAtkAlpha = 0.00009f;
     float gateRelAlpha = 0.00013f;
     float replyAtkAlpha = 0.00028f;
     float replyRelAlpha = 0.00074f;
+
+    // 8x-decimated YIN Pitch + 12-bin Chromagram Song Key Tracker (zero heap alloc!).
+    float pitchBuf[kPitchBufSize] = {};
+    int pitchWriteIdx = 0;
+    int pitchDecimCounter = 0;
+    int pitchHopCounter = 0;
+    float pitchDecimAcc = 0.0f;
+    float chromaHist[12] = {};
+    float chromaTotal = 0.0f;
+    int lockedKeyRoot = 0;
+    bool lockedKeyMinor = false;
+    float keyConfidence = 0.0f;
+    float lastGoodF0Hz = 0.0f;
+    float pitchClarity = 0.0f;
+    int pitchHoldHops = 0;
 
     // Abyss Vacuum (195 Hz suction HPF) state — preserved 100%.
     float abyssHpLpL = 0.0f;
@@ -275,30 +334,35 @@ struct SpatialDspCore {
         erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6000.0 / sr));
 
         // 1. Shared center vocal band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc +
-        //    Artist-Grade Hát bè (strict 2nd-order consonant-free vowel band 260 Hz - 1.45 kHz,
-        //    dynamic sustain-swelled +12st Angelic Falsetto & -12st Warm Chest Hum, and
-        //    sidechain-ducked 195/255 ms harmonized stereo Call-and-Response phrase answers!).
+        //    Artist-Grade Hát bè v2 (220 Hz - 2.1 kHz pure vowel band, snare suppressor,
+        //    real-time YIN pitch + 12-bin Key detector, Diatonic 3rd/4th PSOLA harmony,
+        //    and sidechain-ducked 195/255 ms stereo Call-and-Response phrase answers!).
         gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
         gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 5600.0 / sr));
-        gVowelAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1450.0 / sr));
-        harmBaseUp = static_cast<float>(0.018 * sr);
-        harmWinUp = std::max(256.0f, static_cast<float>(0.056 * sr));
-        harmIncUp = 1.0f / harmWinUp;
-        harmBaseDn = static_cast<float>(0.022 * sr);
-        harmWinDn = std::max(256.0f, static_cast<float>(0.064 * sr));
-        harmIncDn = 0.5f / harmWinDn;
+        gVowelAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2100.0 / sr));
+        harmBaseUp = static_cast<float>(0.016 * sr);
+        harmWinUp = std::max(256.0f, static_cast<float>(0.044 * sr));
+        harmBaseDn = static_cast<float>(0.020 * sr);
+        harmWinDn = std::max(256.0f, static_cast<float>(0.048 * sr));
+        ratioSmoothAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.042 * sr)));
         replyDelayL = std::min(static_cast<float>(0.195 * sr), static_cast<float>(kGhostBufSize - 256));
         replyDelayR = std::min(static_cast<float>(0.255 * sr), static_cast<float>(kGhostBufSize - 256));
         replyModDepth = static_cast<float>(0.0020 * sr);
         replyLfoInc = static_cast<float>(0.38 / sr);
-        gHiHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 550.0 / sr));
-        gHiLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2400.0 / sr));
-        gLoHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 145.0 / sr));
-        gLoLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 920.0 / sr));
+        gHiHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 250.0 / sr));
+        gHiLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2900.0 / sr));
+        gLoHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 155.0 / sr));
+        gLoLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2100.0 / sr));
         vocFastAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.018 * sr)));
         vocFastRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.075 * sr)));
-        vocSlowAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.300 * sr)));
-        vocSlowRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.420 * sr)));
+        vocSlowAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.280 * sr)));
+        vocSlowRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.400 * sr)));
+        percFastAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.002 * sr)));
+        percFastRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.024 * sr)));
+        percSlowAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
+        percGateAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.0025 * sr)));
+        percGateRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
+        domEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.060 * sr)));
         pastEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
         gateAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.240 * sr)));
         gateRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.160 * sr)));
@@ -354,11 +418,32 @@ struct SpatialDspCore {
         gvHpLp = gvBpLp = 0.0f;
         gVowelLp1 = gVowelLp2 = 0.0f;
         harmPhUp = harmPhDn = replyLfoPhase = 0.0f;
+        curRatioUp = tgtRatioUp = 2.0f;
+        curRatioDn = tgtRatioDn = 0.5f;
+        curWinUp = tgtWinUp = harmWinUp;
+        curWinDn = tgtWinDn = harmWinDn;
+        curDiatonicMix = tgtDiatonicMix = 0.0f;
         gHiHpLp = gHiLp = gLoHpLp = gLoLp = 0.0f;
         gApUp1 = gApUp2 = gApDn1 = gApDn2 = 0.0f;
         vocFastEnv = vocSlowEnv = pastVocEnv = 0.0f;
+        percFastEnv = percSlowEnv = 0.0f;
+        percGate = 1.0f;
+        midDomEnv = sideDomEnv = 0.0f;
         sustainGate = 0.0f;
         replyGate = 0.0f;
+        std::memset(pitchBuf, 0, sizeof(pitchBuf));
+        std::memset(chromaHist, 0, sizeof(chromaHist));
+        pitchWriteIdx = 0;
+        pitchDecimCounter = 0;
+        pitchHopCounter = 0;
+        pitchDecimAcc = 0.0f;
+        chromaTotal = 0.0f;
+        lockedKeyRoot = 0;
+        lockedKeyMinor = false;
+        keyConfidence = 0.0f;
+        lastGoodF0Hz = 0.0f;
+        pitchClarity = 0.0f;
+        pitchHoldHops = 0;
         abyssHpLpL = abyssHpLpR = 0.0f;
         bandVocLp = 0.0f;
         xtcLpL = xtcLpR = 0.0f;
@@ -388,6 +473,227 @@ struct SpatialDspCore {
             apIdxL[i] = 0;
             apIdxR[i] = 0;
         }
+    }
+
+    /**
+     * Runs once every 1024 audio frames (~21.3 ms @ 48 kHz) on the 8x-decimated pure vowel buffer:
+     * 1. YIN CMNDF pitch detector (85 Hz..1000 Hz) with parabolic sub-cent interpolation;
+     * 2. 12-bin Krumhansl-Kessler Chromagram Major/Minor Song Key lock (~6s sliding memory);
+     * 3. Diatonic 3rd/4th harmony target ratios (+3/+4 st UP, -3/-4/-5 st DOWN) with fail-safe
+     *    octave fallback (+12/-12 st) whenever key or pitch confidence is low or chromatic;
+     * 4. Even-period Pitch-Synchronous Overlap-Add window length (win = 2 * k * T0) for zero
+     *    crossfade phase cancellation!
+     */
+    void analyzePitchAndHarmony() noexcept {
+        if (configuredRate <= 0) return;
+        const float decSr = static_cast<float>(configuredRate) / static_cast<float>(kPitchDecim);
+        const int minLag = std::max(4, static_cast<int>(std::floor(decSr / 1000.0f)));
+        const int maxLag = std::min(96, static_cast<int>(std::ceil(decSr / 85.0f)));
+        constexpr int kYinW = 128;
+
+        // Gather contiguous 228-sample window ending at pitchWriteIdx.
+        float win[kYinW + 100];
+        const int totalNeed = kYinW + maxLag + 2;
+        const int startIdx = (pitchWriteIdx - totalNeed) & kPitchBufMask;
+        float energy = 0.0f;
+        for (int i = 0; i < totalNeed; ++i) {
+            const float s = pitchBuf[(startIdx + i) & kPitchBufMask];
+            win[i] = s;
+            if (i < kYinW) energy += s * s;
+        }
+        const float rms = std::sqrt(energy / static_cast<float>(kYinW));
+
+        // Gently decay chroma memory (~6s time constant) so song key adapts smoothly on modulation.
+        chromaTotal *= 0.9965f;
+        for (int i = 0; i < 12; ++i) {
+            chromaHist[i] *= 0.9965f;
+        }
+
+        if (rms < 0.012f) {
+            pitchClarity *= 0.7f;
+            if (pitchHoldHops > 0) {
+                --pitchHoldHops;
+            } else {
+                tgtDiatonicMix = 0.0f;
+            }
+            return;
+        }
+
+        // 1. YIN Difference + CMNDF.
+        float rawDiff[100];
+        float cmnd[100];
+        rawDiff[0] = 0.0f;
+        cmnd[0] = 1.0f;
+        float runningSum = 0.0f;
+        for (int tau = 1; tau <= maxLag + 1; ++tau) {
+            float diff = 0.0f;
+            for (int j = 0; j < kYinW; ++j) {
+                const float d = win[j] - win[j + tau];
+                diff += d * d;
+            }
+            rawDiff[tau] = diff;
+            runningSum += diff;
+            cmnd[tau] = (runningSum > 1e-12f) ? (diff * static_cast<float>(tau) / runningSum) : 1.0f;
+        }
+
+        // First local minimum below 0.24 threshold (avoids octave-doubling traps!).
+        int bestTau = -1;
+        float bestVal = 1.0f;
+        for (int tau = minLag; tau <= maxLag; ++tau) {
+            if (cmnd[tau] < 0.24f) {
+                while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) {
+                    ++tau;
+                }
+                bestTau = tau;
+                bestVal = cmnd[tau];
+                break;
+            }
+        }
+        if (bestTau < 0) {
+            for (int tau = minLag; tau <= maxLag; ++tau) {
+                if (cmnd[tau] < bestVal) {
+                    bestVal = cmnd[tau];
+                    bestTau = tau;
+                }
+            }
+        }
+
+        const float clarity = std::clamp((0.34f - bestVal) / 0.26f, 0.0f, 1.0f);
+        pitchClarity = pitchClarity * 0.45f + clarity * 0.55f;
+
+        if (bestTau < minLag || clarity < 0.35f) {
+            if (pitchHoldHops > 0) {
+                --pitchHoldHops;
+            } else if (pitchClarity < 0.20f) {
+                tgtDiatonicMix = 0.0f;
+                tgtRatioUp = 2.0f;
+                tgtRatioDn = 0.5f;
+                tgtWinUp = harmWinUp;
+                tgtWinDn = harmWinDn;
+            }
+            return;
+        }
+
+        // Textbook YIN Step 5: unbiased parabolic interpolation on raw difference d(tau) (NOT skewed CMNDF!).
+        float tauInterp = static_cast<float>(bestTau);
+        if (bestTau > minLag && bestTau < maxLag) {
+            const float s0 = rawDiff[bestTau - 1];
+            const float s1 = rawDiff[bestTau];
+            const float s2 = rawDiff[bestTau + 1];
+            if (s1 <= s0 && s1 <= s2) {
+                const float denom = 2.0f * (s0 - 2.0f * s1 + s2);
+                if (std::fabs(denom) > 1e-9f) {
+                    const float delta = std::clamp((s0 - s2) / denom, -0.5f, 0.5f);
+                    tauInterp += delta;
+                }
+            }
+        }
+
+        const float f0 = decSr / std::max(tauInterp, 1.0f);
+        if (f0 < 85.0f || f0 > 1000.0f) return;
+        lastGoodF0Hz = f0;
+        pitchHoldHops = 14; // ~300 ms graceful hold across short consonant gaps.
+
+        // 2. Pitch-Synchronous Overlap-Add window (exact EVEN multiple 2*k*T0 -> zero phase cancel!).
+        const float srF = static_cast<float>(configuredRate);
+        const float periodSamples = srF / f0;
+        const int halfCycles = std::clamp(
+            static_cast<int>(std::lround(0.018f * srF / periodSamples)),
+            2,
+            12
+        );
+        const float psolaWin = std::clamp(
+            2.0f * static_cast<float>(halfCycles) * periodSamples,
+            0.020f * srF,
+            0.056f * srF
+        );
+        tgtWinUp = psolaWin;
+        tgtWinDn = psolaWin;
+
+        // 3. 12-Bin Chromagram Accumulation + Krumhansl-Kessler Major/Minor Key Lock.
+        const float midi = 69.0f + 12.0f * std::log2(f0 / 440.0f);
+        const int pc = ((static_cast<int>(std::lround(midi)) % 12) + 12) % 12;
+        const float weight = clarity * std::min(rms * 4.0f, 1.0f);
+        chromaHist[pc] += weight;
+        chromaTotal += weight;
+
+        // Count distinct active pitch classes (prevents guessing Major vs Minor on a single isolated tone!).
+        float maxBin = 0.0f;
+        float meanChroma = 0.0f;
+        for (int i = 0; i < 12; ++i) {
+            if (chromaHist[i] > maxBin) maxBin = chromaHist[i];
+            meanChroma += chromaHist[i];
+        }
+        meanChroma /= 12.0f;
+        int distinctPcs = 0;
+        float chromaVar = 0.0f;
+        for (int i = 0; i < 12; ++i) {
+            if (maxBin > 1e-6f && chromaHist[i] >= maxBin * 0.14f) ++distinctPcs;
+            const float d = chromaHist[i] - meanChroma;
+            chromaVar += d * d;
+        }
+
+        if (distinctPcs >= 2 && chromaTotal >= 1.4f && chromaVar > 1e-6f) {
+            const float invStd = 1.0f / std::sqrt(chromaVar);
+            float bestCorr = -2.0f;
+            float secondCorr = -2.0f;
+            int bestRoot = lockedKeyRoot;
+            bool bestMin = lockedKeyMinor;
+
+            for (int r = 0; r < 12; ++r) {
+                float dotMaj = 0.0f;
+                float dotMin = 0.0f;
+                for (int k = 0; k < 12; ++k) {
+                    const float c = (chromaHist[(r + k) % 12] - meanChroma) * invStd;
+                    dotMaj += c * kMajProfile[k];
+                    dotMin += c * kMinProfile[k];
+                }
+                if (dotMaj > bestCorr) {
+                    secondCorr = bestCorr;
+                    bestCorr = dotMaj;
+                    bestRoot = r;
+                    bestMin = false;
+                } else if (dotMaj > secondCorr) {
+                    secondCorr = dotMaj;
+                }
+                if (dotMin > bestCorr) {
+                    secondCorr = bestCorr;
+                    bestCorr = dotMin;
+                    bestRoot = r;
+                    bestMin = true;
+                } else if (dotMin > secondCorr) {
+                    secondCorr = dotMin;
+                }
+            }
+
+            // Hysteresis: switch key cleanly when new key beats current key decisively.
+            const float margin = bestCorr - secondCorr;
+            if (bestCorr > 0.42f && (margin > 0.04f || keyConfidence < 0.35f)) {
+                lockedKeyRoot = bestRoot;
+                lockedKeyMinor = bestMin;
+            }
+            const float targetConf = std::clamp((bestCorr - 0.36f) / 0.32f, 0.0f, 1.0f);
+            keyConfidence = keyConfidence * 0.70f + targetConf * 0.30f;
+        } else {
+            keyConfidence *= 0.92f;
+        }
+
+        // 4. Compute Exact Diatonic Harmony Intervals (+3/+4 st UP, -3/-4/-5 st DOWN) with Fail-Safe Octave!
+        if (keyConfidence >= 0.38f) {
+            const int deg = (pc - lockedKeyRoot + 12) % 12;
+            const int upSt = lockedKeyMinor ? kMinUpSt[deg] : kMajUpSt[deg];
+            const int dnSt = lockedKeyMinor ? kMinDownSt[deg] : kMajDownSt[deg];
+            if (upSt != 0 && dnSt != 0) {
+                tgtRatioUp = std::pow(2.0f, static_cast<float>(upSt) / 12.0f);
+                tgtRatioDn = std::pow(2.0f, static_cast<float>(dnSt) / 12.0f);
+                tgtDiatonicMix = 1.0f;
+                return;
+            }
+        }
+        // Fail-safe always-in-key Angelic Octave (+12/-12 st) when key not yet locked or chromatic note!
+        tgtRatioUp = 2.0f;
+        tgtRatioDn = 0.5f;
+        tgtDiatonicMix = 0.0f;
     }
 
     // DspMode: 0 = Live Space, 1 = Standard True Binaural 8D, 2 = 6-Direction Spherical Hyper-3D ("Đổi gió")
@@ -940,9 +1246,14 @@ struct SpatialDspCore {
         float lgvHpLp = gvHpLp, lgvBpLp = gvBpLp;
         float lgVowelLp1 = gVowelLp1, lgVowelLp2 = gVowelLp2;
         float lHarmPhUp = harmPhUp, lHarmPhDn = harmPhDn, lReplyLfoPh = replyLfoPhase;
+        float lCurRatioUp = curRatioUp, lCurRatioDn = curRatioDn;
+        float lCurWinUp = curWinUp, lCurWinDn = curWinDn;
+        float lCurDiatonic = curDiatonicMix;
         float lgHiHpLp = gHiHpLp, lgHiLp = gHiLp, lgLoHpLp = gLoHpLp, lgLoLp = gLoLp;
         float lgApUp1 = gApUp1, lgApUp2 = gApUp2, lgApDn1 = gApDn1, lgApDn2 = gApDn2;
         float lVocFastEnv = vocFastEnv, lVocSlowEnv = vocSlowEnv, lPastVocEnv = pastVocEnv;
+        float lPercFastEnv = percFastEnv, lPercSlowEnv = percSlowEnv, lPercGate = percGate;
+        float lMidDomEnv = midDomEnv, lSideDomEnv = sideDomEnv;
         float lSustainGate = sustainGate, lReplyGate = replyGate;
         float lAbyssHpLpL = abyssHpLpL, lAbyssHpLpR = abyssHpLpR;
         float lBandVocLp = bandVocLp;
@@ -1042,41 +1353,89 @@ struct SpatialDspCore {
             const float finalSubR = anchSubR * subAnchorFrac + sweepSubR * subSweepFrac;
 
             // 3. Clean Center Vocal Band (220 Hz - 5.6 kHz) for "Ngồi giữa ban nhạc" +
-            //    Strict 2nd-order Consonant-Free Vowel Band (260 Hz - 1.45 kHz) for "Hát bè".
+            //    Pure Vowel Band (220 Hz - 2.1 kHz) + Snare/Percussive Transient Suppressor +
+            //    Continuous 8x-decimated YIN Pitch & Song-Key Chromagram Tracker!
             lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
             lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
             lgVowelLp1 += gVowelAlpha * (lgvBpLp - lgVowelLp1);
             lgVowelLp2 += gVowelAlpha * (lgVowelLp1 - lgVowelLp2);
-            gBuf[lGhostW] = lgVowelLp2;
+
+            // Percussive / Snare Suppressor: detects razor-fast snare cracks (<12 ms spikes) and ducks
+            // the harmonizer feed BEFORE writing into ghostBuf so snare hits never get pitched or echoed!
+            const float rawVAbs = std::fabs(lgVowelLp2);
+            lPercFastEnv += ((rawVAbs > lPercFastEnv) ? percFastAtkAlpha : percFastRelAlpha) * (rawVAbs - lPercFastEnv);
+            lPercSlowEnv += percSlowAlpha * (rawVAbs - lPercSlowEnv);
+            const float percCrest = lPercFastEnv / std::max(lPercSlowEnv, 0.006f);
+            const float targetPercGate = (percCrest > 1.85f)
+                ? std::clamp(1.0f - (percCrest - 1.85f) * 0.55f, 0.10f, 1.0f)
+                : 1.0f;
+            lPercGate += ((targetPercGate < lPercGate) ? percGateAtkAlpha : percGateRelAlpha) * (targetPercGate - lPercGate);
+
+            // Center-dominance guard (reduces wide-stereo instrument bleed when no centered vocal is present).
+            lMidDomEnv += domEnvAlpha * (std::fabs(midRaw) - lMidDomEnv);
+            lSideDomEnv += domEnvAlpha * (std::fabs(sideRaw) - lSideDomEnv);
+            const float centerDomGate = std::clamp((lMidDomEnv / std::max(lMidDomEnv + lSideDomEnv, 0.008f) - 0.34f) * 3.2f, 0.25f, 1.0f);
+
+            const float cleanVowel = lgVowelLp2 * lPercGate;
+            gBuf[lGhostW] = cleanVowel;
+
+            // Continuously feed 8x-decimated YIN + Key Chromagram so song key is already locked when Hát bè starts!
+            pitchDecimAcc += cleanVowel;
+            if (++pitchDecimCounter >= kPitchDecim) {
+                pitchBuf[pitchWriteIdx] = pitchDecimAcc * (1.0f / static_cast<float>(kPitchDecim));
+                pitchWriteIdx = (pitchWriteIdx + 1) & kPitchBufMask;
+                pitchDecimAcc = 0.0f;
+                pitchDecimCounter = 0;
+                if (++pitchHopCounter >= kPitchHop) {
+                    pitchHopCounter = 0;
+                    analyzePitchAndHarmony();
+                }
+            }
 
             float mainL = dirInL;
             float mainR = dirInR;
 
-            // 3a. "Hát bè" (HOLLOW_TWIN): ARTIST-GRADE BACKING VOCALS (Hát bè, NOT hát cùng!).
+            // 3a. "Hát bè" v2 (HOLLOW_TWIN): ARTIST-GRADE SCALE-AWARE DIATONIC HARMONY + PSOLA + CALL-RESPONSE!
             //     - Lead stays 100% UNTOUCHED dead-center in front!
-            //     - Layer 1 (Sustained Vowel Harmony Swell): ONLY swells smoothly on sustained melodic
-            //       notes (>280 ms, stays silent on rapid lyrics/staccato!) with always-in-key pure-vowel
-            //       +12st Angelic Falsetto (Right) & -12st Warm Chest Hum Choir (Left), allpass-diffused!
-            //     - Layer 2 (Sidechain-Ducked Phrase-End Call-and-Response): Stays compressed (-28 dB)
-            //       while Lead sings, then blooms out Left (195 ms) & Right (255 ms) harmonized the
-            //       moment Lead pauses at the end of a vocal phrase!
+            //     - Layer 1 (Sustained Vowel Harmony Swell): ONLY swells smoothly on sustained melodic notes
+            //       (>260 ms, stays silent on rapid lyrics/rap!) singing Diatonic 3rds/4ths (+3/+4 st Right,
+            //       -3/-4/-5 st Left) with Even-Period Pitch-Synchronous Hann (2*k*T0), automatically falling
+            //       back to safe always-in-key Octave (+12/-12 st) whenever key/pitch confidence is low!
+            //     - Layer 2 (Sidechain-Ducked Phrase-End Call-and-Response): Strictly 0.000 while Lead sings,
+            //       blooming stereo harmonized vocal-booth answers (195 ms L / 255 ms R) when Lead pauses!
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
-                // Live vowel envelope trackers.
-                const float curAbs = std::fabs(lgVowelLp2);
+                const float curAbs = std::fabs(cleanVowel);
                 lVocFastEnv += ((curAbs > lVocFastEnv) ? vocFastAtkAlpha : vocFastRelAlpha) * (curAbs - lVocFastEnv);
                 lVocSlowEnv += ((curAbs > lVocSlowEnv) ? vocSlowAtkAlpha : vocSlowRelAlpha) * (curAbs - lVocSlowEnv);
 
-                // Sustain Swell Gate: opens ONLY when note is held smoothly, stays closed on rapid speech/rap!
+                // Sustain Swell Gate: opens smoothly ONLY on sustained sung notes, stays closed on rapid speech/rap!
                 const float sustainRatio = lVocSlowEnv / std::max(lVocFastEnv, 0.006f);
                 const float targetSwell = (lVocSlowEnv > 0.015f && sustainRatio > 0.56f)
-                    ? std::clamp((sustainRatio - 0.56f) / 0.30f, 0.0f, 1.0f)
+                    ? std::clamp((sustainRatio - 0.56f) / 0.30f, 0.0f, 1.0f) * centerDomGate
                     : 0.0f;
                 lSustainGate += ((targetSwell > lSustainGate) ? gateAtkAlpha : gateRelAlpha) * (targetSwell - lSustainGate);
 
-                // High Angelic Falsetto (+12st = 2.0x, 56 ms Hann, 550 Hz..2.4 kHz silk, 2-stage allpass).
-                lHarmPhUp += harmIncUp;
+                // Smoothly glide within diatonic 3rds/4ths; snap cleanly across octave<->diatonic mode jumps (zero siren!).
+                if (std::fabs(tgtRatioUp - lCurRatioUp) > 0.35f) {
+                    lCurRatioUp = tgtRatioUp;
+                } else {
+                    lCurRatioUp += ratioSmoothAlpha * (tgtRatioUp - lCurRatioUp);
+                }
+                if (std::fabs(tgtRatioDn - lCurRatioDn) > 0.18f) {
+                    lCurRatioDn = tgtRatioDn;
+                } else {
+                    lCurRatioDn += ratioSmoothAlpha * (tgtRatioDn - lCurRatioDn);
+                }
+                lCurWinUp += ratioSmoothAlpha * (tgtWinUp - lCurWinUp);
+                lCurWinDn += ratioSmoothAlpha * (tgtWinDn - lCurWinDn);
+                lCurDiatonic += ratioSmoothAlpha * (tgtDiatonicMix - lCurDiatonic);
+
+                // Upper Backing Voice (Right: Diatonic +3/+4 st Soprano/Tenor or +12 st Angelic Falsetto).
+                const float safeWinUp = std::max(256.0f, lCurWinUp);
+                const float incUp = std::max(0.01f, lCurRatioUp - 1.0f) / safeWinUp;
+                lHarmPhUp += incUp;
                 if (lHarmPhUp >= 1.0f) lHarmPhUp -= 1.0f;
                 const float phUpA = lHarmPhUp;
                 float phUpB = phUpA + 0.5f;
@@ -1084,18 +1443,23 @@ struct SpatialDspCore {
                 const float wUpA = 0.5f * (1.0f - std::cos(kTwoPiF * phUpA));
                 const float wUpB = 1.0f - wUpA;
                 const float rawUp =
-                    wUpA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpA) * harmWinUp) +
-                    wUpB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpB) * harmWinUp);
+                    wUpA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpA) * safeWinUp) +
+                    wUpB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpB) * safeWinUp);
                 lgHiHpLp += gHiHpAlpha * (rawUp - lgHiHpLp);
                 const float hiHp = rawUp - lgHiHpLp;
                 lgHiLp += gHiLpAlpha * (hiHp - lgHiLp);
-                const float apU1 = 0.60f * lgHiLp + lgApUp1;
-                lgApUp1 = lgHiLp - 0.60f * apU1;
-                const float highChoir = -0.52f * apU1 + lgApUp2;
-                lgApUp2 = apU1 + 0.52f * highChoir;
+                // Lighter diffusion for crisp natural Diatonic 3rds, lush diffusion for Octave shimmer!
+                const float apCoeffU1 = 0.58f - 0.16f * lCurDiatonic;
+                const float apCoeffU2 = 0.50f - 0.14f * lCurDiatonic;
+                const float apU1 = apCoeffU1 * lgHiLp + lgApUp1;
+                lgApUp1 = lgHiLp - apCoeffU1 * apU1;
+                const float highChoir = -apCoeffU2 * apU1 + lgApUp2;
+                lgApUp2 = apU1 + apCoeffU2 * highChoir;
 
-                // Warm Chest Choir Hum (-12st = 0.5x, 64 ms Hann, 145 Hz..920 Hz velvet pad, 2-stage allpass).
-                lHarmPhDn += harmIncDn;
+                // Lower Backing Voice (Left: Diatonic -3/-4/-5 st Alto/Baritone or -12 st Warm Chest Hum).
+                const float safeWinDn = std::max(256.0f, lCurWinDn);
+                const float incDn = std::max(0.01f, 1.0f - lCurRatioDn) / safeWinDn;
+                lHarmPhDn += incDn;
                 if (lHarmPhDn >= 1.0f) lHarmPhDn -= 1.0f;
                 const float phDnA = lHarmPhDn;
                 float phDnB = phDnA + 0.5f;
@@ -1103,17 +1467,19 @@ struct SpatialDspCore {
                 const float wDnA = 0.5f * (1.0f - std::cos(kTwoPiF * phDnA));
                 const float wDnB = 1.0f - wDnA;
                 const float rawDn =
-                    wDnA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnA * harmWinDn) +
-                    wDnB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnB * harmWinDn);
+                    wDnA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnA * safeWinDn) +
+                    wDnB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnB * safeWinDn);
                 lgLoHpLp += gLoHpAlpha * (rawDn - lgLoHpLp);
                 const float loHp = rawDn - lgLoHpLp;
                 lgLoLp += gLoLpAlpha * (loHp - lgLoLp);
-                const float apD1 = -0.60f * lgLoLp + lgApDn1;
-                lgApDn1 = lgLoLp + 0.60f * apD1;
-                const float lowChoir = 0.52f * apD1 + lgApDn2;
-                lgApDn2 = apD1 - 0.52f * lowChoir;
+                const float apCoeffD1 = 0.58f - 0.16f * lCurDiatonic;
+                const float apCoeffD2 = 0.50f - 0.14f * lCurDiatonic;
+                const float apD1 = -apCoeffD1 * lgLoLp + lgApDn1;
+                lgApDn1 = lgLoLp + apCoeffD1 * apD1;
+                const float lowChoir = apCoeffD2 * apD1 + lgApDn2;
+                lgApDn2 = apD1 - apCoeffD2 * lowChoir;
 
-                // Sidechain-Ducked Phrase-End Call-and-Response (195 ms Left / 255 ms Right chorused answer!).
+                // Sidechain-Ducked Phrase-End Call-and-Response (195 ms Left / 255 ms Right chorused answer).
                 lReplyLfoPh += replyLfoInc;
                 if (lReplyLfoPh >= 1.0f) lReplyLfoPh -= 1.0f;
                 const float rAng = kTwoPiF * lReplyLfoPh;
@@ -1122,21 +1488,22 @@ struct SpatialDspCore {
                 const float pastAbs = 0.5f * (std::fabs(replyRawL) + std::fabs(replyRawR));
                 lPastVocEnv += pastEnvAlpha * (pastAbs - lPastVocEnv);
                 const float duckRatio = lVocFastEnv / std::max(lPastVocEnv, 0.008f);
-                // Strictly 0.000 while Lead sings (zero comb-filtering on center Lead!);
-                // blooms cleanly to 1.0 the instant Lead pauses at phrase end!
                 const float targetReply = (lPastVocEnv > 0.012f && duckRatio < 0.72f)
-                    ? std::clamp((0.72f - duckRatio) / 0.42f, 0.0f, 1.0f)
+                    ? std::clamp((0.72f - duckRatio) / 0.42f, 0.0f, 1.0f) * centerDomGate
                     : 0.0f;
                 lReplyGate += ((targetReply > lReplyGate) ? replyAtkAlpha : replyRelAlpha) * (targetReply - lReplyGate);
 
                 // Wide stereo wings around untouched dead-center Lead!
-                const float swellL = (lowChoir * 0.56f + highChoir * 0.14f) * lSustainGate;
-                const float swellR = (highChoir * 0.62f + lowChoir * 0.14f) * lSustainGate;
-                const float ansL = (replyRawL * 0.72f + lowChoir * 0.32f) * lReplyGate;
-                const float ansR = (replyRawR * 0.72f + highChoir * 0.32f) * lReplyGate;
+                // Diatonic 3rds/4ths sit at tasteful studio backing balance (~-8..-9 dB under Lead).
+                const float hiGain = 0.56f - 0.14f * lCurDiatonic;
+                const float loGain = 0.52f - 0.12f * lCurDiatonic;
+                const float swellL = (lowChoir * loGain + highChoir * 0.08f) * lSustainGate;
+                const float swellR = (highChoir * hiGain + lowChoir * 0.08f) * lSustainGate;
+                const float ansL = (replyRawL * 0.72f + lowChoir * 0.30f) * lReplyGate;
+                const float ansR = (replyRawR * 0.72f + highChoir * 0.30f) * lReplyGate;
 
-                ghostOutL = (swellL + ansL * 0.78f) * ghostMix * gain;
-                ghostOutR = (swellR + ansR * 0.78f) * ghostMix * gain;
+                ghostOutL = (swellL + ansL * 0.76f) * ghostMix * gain;
+                ghostOutR = (swellR + ansR * 0.76f) * ghostMix * gain;
             }
             lGhostW = (lGhostW + 1) & kGhostMask;
 
@@ -1378,6 +1745,11 @@ struct SpatialDspCore {
         harmPhUp = lHarmPhUp;
         harmPhDn = lHarmPhDn;
         replyLfoPhase = lReplyLfoPh;
+        curRatioUp = lCurRatioUp;
+        curRatioDn = lCurRatioDn;
+        curWinUp = lCurWinUp;
+        curWinDn = lCurWinDn;
+        curDiatonicMix = lCurDiatonic;
         gHiHpLp = flushDenormal(lgHiHpLp);
         gHiLp = flushDenormal(lgHiLp);
         gLoHpLp = flushDenormal(lgLoHpLp);
@@ -1389,6 +1761,11 @@ struct SpatialDspCore {
         vocFastEnv = flushDenormal(lVocFastEnv);
         vocSlowEnv = flushDenormal(lVocSlowEnv);
         pastVocEnv = flushDenormal(lPastVocEnv);
+        percFastEnv = flushDenormal(lPercFastEnv);
+        percSlowEnv = flushDenormal(lPercSlowEnv);
+        percGate = flushDenormal(lPercGate);
+        midDomEnv = flushDenormal(lMidDomEnv);
+        sideDomEnv = flushDenormal(lSideDomEnv);
         sustainGate = flushDenormal(lSustainGate);
         replyGate = flushDenormal(lReplyGate);
         abyssHpLpL = flushDenormal(lAbyssHpLpL); abyssHpLpR = flushDenormal(lAbyssHpLpR);

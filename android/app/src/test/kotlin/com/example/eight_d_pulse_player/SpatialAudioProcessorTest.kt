@@ -1029,10 +1029,11 @@ class SpatialAudioProcessorTest {
             val lowLeft250 = dftMag(sustOut, 0, 250.0, sStart, sEnd)
             val lowRight250 = dftMag(sustOut, 1, 250.0, sStart, sEnd)
             val leadAvg = 0.5 * (leadL + leadR)
-            println("FSZ_AUDIT hatBe sustained500Hz lead=(L=${"%.4f".format(leadL)},R=${"%.4f".format(leadR)},bal=${"%.3f".format(leadBal)}) hi1k=(L=${"%.4f".format(highLeft1k)},R=${"%.4f".format(highRight1k)}) lo250=(L=${"%.4f".format(lowLeft250)},R=${"%.4f".format(lowRight250)})")
+            println("FSZ_AUDIT hatBe sustained500Hz f0=${"%.2f".format(pSust.lastGoodF0Hz)} keyConf=${"%.2f".format(pSust.keyConfidence)} ratio=(${"%.3f".format(pSust.curRatioUp)},${"%.3f".format(pSust.curRatioDn)}) win=${"%.1f".format(pSust.curWinUp)} dia=${"%.2f".format(pSust.curDiatonicMix)} lead=(L=${"%.4f".format(leadL)},R=${"%.4f".format(leadR)},bal=${"%.3f".format(leadBal)}) hi1k=(L=${"%.4f".format(highLeft1k)},R=${"%.4f".format(highRight1k)}) lo250=(L=${"%.4f".format(lowLeft250)},R=${"%.4f".format(lowRight250)})")
+            assertTrue("Hát bè must track 500 Hz within 1.0 Hz (f0=${pSust.lastGoodF0Hz})", abs(pSust.lastGoodF0Hz - 500.0f) < 1.0f)
             assertTrue("Hát bè must preserve dead-center Lead intact (bal=$leadBal, avg=$leadAvg)", leadBal > 0.88 && leadAvg > 0.08)
-            assertTrue("Hát bè must bloom angelic +12st (1000 Hz) falsetto backing on RIGHT (R=$highRight1k vs L=$highLeft1k)", highRight1k > highLeft1k * 2.2 && highRight1k > leadAvg * 0.14 && highRight1k < leadAvg * 0.75)
-            assertTrue("Hát bè must bloom warm -12st (250 Hz) chest hum backing on LEFT (L=$lowLeft250 vs R=$lowRight250)", lowLeft250 > lowRight250 * 2.2 && lowLeft250 > leadAvg * 0.12 && lowLeft250 < leadAvg * 0.75)
+            assertTrue("Hát bè must bloom angelic +12st (1000 Hz) falsetto backing on RIGHT (R=$highRight1k vs L=$highLeft1k)", highRight1k > highLeft1k * 2.2 && highRight1k > leadAvg * 0.22 && highRight1k < leadAvg * 0.65)
+            assertTrue("Hát bè must bloom warm -12st (250 Hz) chest hum backing on LEFT (L=$lowLeft250 vs R=$lowRight250)", lowLeft250 > lowRight250 * 2.2 && lowLeft250 > leadAvg * 0.18 && lowLeft250 < leadAvg * 0.65)
 
             // (B) Staccato / Rapid Speech (6.25 syllables/sec @ 500 Hz) -> sustain gate MUST stay closed (NOT singing on top of fast lyrics)!
             val pRap = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
@@ -1098,6 +1099,144 @@ class SpatialAudioProcessorTest {
             for (s in hotO) hotPeak = max(hotPeak, abs(s))
             println("FSZ_AUDIT hatBe hot0dBPeak=${"%.3f".format(hotPeak)}")
             assertTrue("Hát bè must stay cleanly clip-free (< 0.92 peak) on hot 0 dBFS chorus (got $hotPeak)", hotPeak < 0.92f)
+
+            // (E) SCALE-AWARE DIATONIC HARMONY — C MAJOR MELODY (C4 -> E4 -> G4 -> F4 -> C4):
+            //     Must lock exact C Major (root=0, minor=false) and on sustained final C4 (261.63 Hz):
+            //     - Right upper backing sings EXACT Major 3rd E4 (329.63 Hz, +4 st), dominating wrong Eb4 (311.13 Hz)!
+            //     - Left lower backing sings EXACT P4-below G3 (196.00 Hz, -5 st)!
+            run {
+                val pMaj = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+                val notes = listOf(
+                    261.6256 to 0.55, // C4
+                    329.6276 to 0.55, // E4
+                    391.9954 to 0.55, // G4
+                    349.2282 to 0.55, // F4
+                    261.6256 to 1.40, // sustained C4 phrase climax!
+                )
+                var lastOut = FloatArray(0)
+                var phaseAcc = 0.0
+                for ((freq, durSec) in notes) {
+                    val nF = (durSec * sr).toInt()
+                    val b = ByteBuffer.allocateDirect(nF * 2 * 4).order(ByteOrder.nativeOrder())
+                    val step = 2.0 * PI * freq / sr
+                    for (f in 0 until nF) {
+                        val s = (sin(phaseAcc) * 0.42).toFloat()
+                        phaseAcc += step
+                        b.putFloat(s); b.putFloat(s)
+                    }
+                    b.flip()
+                    pMaj.queueInput(b)
+                    lastOut = readFloatStereo(pMaj.output)
+                }
+                val mStart = (0.75 * sr).toInt()
+                val mEnd = (1.30 * sr).toInt()
+                val leadC4 = 0.5 * (dftMag(lastOut, 0, 261.6256, mStart, mEnd) + dftMag(lastOut, 1, 261.6256, mStart, mEnd))
+                val maj3RightE4 = dftMag(lastOut, 1, 329.6276, mStart, mEnd)
+                val maj3LeftE4 = dftMag(lastOut, 0, 329.6276, mStart, mEnd)
+                val wrongMin3RightEb4 = dftMag(lastOut, 1, 311.1270, mStart, mEnd)
+                val lowP4LeftG3 = dftMag(lastOut, 0, 195.9977, mStart, mEnd)
+                val lowP4RightG3 = dftMag(lastOut, 1, 195.9977, mStart, mEnd)
+                println(
+                    "FSZ_AUDIT hatBe cMajor key=(root=${pMaj.lockedKeyRoot},min=${pMaj.lockedKeyMinor},conf=${"%.2f".format(pMaj.keyConfidence)},f0=${"%.1f".format(pMaj.lastGoodF0Hz)}) " +
+                        "leadC4=${"%.4f".format(leadC4)} rightE4=${"%.4f".format(maj3RightE4)} (leftE4=${"%.4f".format(maj3LeftE4)}, wrongEb4=${"%.4f".format(wrongMin3RightEb4)}) " +
+                        "leftG3=${"%.4f".format(lowP4LeftG3)} (rightG3=${"%.4f".format(lowP4RightG3)})",
+                )
+                assertEquals("C Major melody must lock exact root C (0)", 0, pMaj.lockedKeyRoot)
+                assertFalse("C Major melody must lock Major mode (minor=false)", pMaj.lockedKeyMinor)
+                assertTrue("C Major key confidence must be high (conf=${pMaj.keyConfidence})", pMaj.keyConfidence > 0.45f)
+                assertTrue(
+                    "Right backing on C4 in C Major must sing exact Major 3rd E4 (+4 st) dominating out-of-key Eb4 (E4=$maj3RightE4 vs Eb4=$wrongMin3RightEb4, leftE4=$maj3LeftE4)",
+                    maj3RightE4 > wrongMin3RightEb4 * 4.0 && maj3RightE4 > maj3LeftE4 * 2.0 && maj3RightE4 > leadC4 * 0.10,
+                )
+                assertTrue(
+                    "Left backing on C4 in C Major must sing exact lower G3 (-5 st) (L=$lowP4LeftG3 vs R=$lowP4RightG3)",
+                    lowP4LeftG3 > lowP4RightG3 * 2.0 && lowP4LeftG3 > leadC4 * 0.08,
+                )
+            }
+
+            // (F) SCALE-AWARE DIATONIC HARMONY — A MINOR MELODY (A4 -> C5 -> E5 -> D5 -> A4):
+            //     Must lock exact A Minor (root=9, minor=true) and on sustained final A4 (440 Hz):
+            //     - Right upper backing sings EXACT Minor 3rd C5 (523.25 Hz, +3 st), dominating out-of-key C#5 (554.37 Hz)!
+            //     - Left lower backing sings EXACT P4-below E4 (329.63 Hz, -5 st)!
+            run {
+                val pMin = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+                val notes = listOf(
+                    440.0000 to 0.55, // A4
+                    523.2511 to 0.55, // C5
+                    659.2551 to 0.55, // E5
+                    587.3295 to 0.55, // D5
+                    440.0000 to 1.40, // sustained A4 phrase climax!
+                )
+                var lastOut = FloatArray(0)
+                var phaseAcc = 0.0
+                for ((freq, durSec) in notes) {
+                    val nF = (durSec * sr).toInt()
+                    val b = ByteBuffer.allocateDirect(nF * 2 * 4).order(ByteOrder.nativeOrder())
+                    val step = 2.0 * PI * freq / sr
+                    for (f in 0 until nF) {
+                        val s = (sin(phaseAcc) * 0.42).toFloat()
+                        phaseAcc += step
+                        b.putFloat(s); b.putFloat(s)
+                    }
+                    b.flip()
+                    pMin.queueInput(b)
+                    lastOut = readFloatStereo(pMin.output)
+                }
+                val mStart = (0.75 * sr).toInt()
+                val mEnd = (1.30 * sr).toInt()
+                val leadA4 = 0.5 * (dftMag(lastOut, 0, 440.0, mStart, mEnd) + dftMag(lastOut, 1, 440.0, mStart, mEnd))
+                val min3RightC5 = dftMag(lastOut, 1, 523.2511, mStart, mEnd)
+                val min3LeftC5 = dftMag(lastOut, 0, 523.2511, mStart, mEnd)
+                val wrongMaj3RightCs5 = dftMag(lastOut, 1, 554.3653, mStart, mEnd)
+                val lowP4LeftE4 = dftMag(lastOut, 0, 329.6276, mStart, mEnd)
+                val lowP4RightE4 = dftMag(lastOut, 1, 329.6276, mStart, mEnd)
+                println(
+                    "FSZ_AUDIT hatBe aMinor key=(root=${pMin.lockedKeyRoot},min=${pMin.lockedKeyMinor},conf=${"%.2f".format(pMin.keyConfidence)},f0=${"%.1f".format(pMin.lastGoodF0Hz)}) " +
+                        "leadA4=${"%.4f".format(leadA4)} rightC5=${"%.4f".format(min3RightC5)} (leftC5=${"%.4f".format(min3LeftC5)}, wrongCs5=${"%.4f".format(wrongMaj3RightCs5)}) " +
+                        "leftE4=${"%.4f".format(lowP4LeftE4)} (rightE4=${"%.4f".format(lowP4RightE4)})",
+                )
+                assertEquals("A Minor melody must lock exact root A (9)", 9, pMin.lockedKeyRoot)
+                assertTrue("A Minor melody must lock Minor mode (minor=true)", pMin.lockedKeyMinor)
+                assertTrue("A Minor key confidence must be high (conf=${pMin.keyConfidence})", pMin.keyConfidence > 0.45f)
+                assertTrue(
+                    "Right backing on A4 in A Minor must sing exact Minor 3rd C5 (+3 st) dominating out-of-key C#5 (C5=$min3RightC5 vs Cs5=$wrongMaj3RightCs5, leftC5=$min3LeftC5)",
+                    min3RightC5 > wrongMaj3RightCs5 * 4.0 && min3RightC5 > min3LeftC5 * 2.0 && min3RightC5 > leadA4 * 0.10,
+                )
+                assertTrue(
+                    "Left backing on A4 in A Minor must sing exact lower E4 (-5 st) (L=$lowP4LeftE4 vs R=$lowP4RightE4)",
+                    lowP4LeftE4 > lowP4RightE4 * 2.0 && lowP4LeftE4 > leadA4 * 0.10,
+                )
+            }
+
+            // (G) PERCUSSIVE SNARE REJECTION: sharp 4 ms snare-drum bursts (750 Hz @ 4 hits/sec) MUST NOT trigger
+            //     pitched harmony artifacts or loud snare echoes during the silence between hits!
+            run {
+                val pSnare = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+                val snFrames = (1.2 * sr).toInt()
+                val snBuf = ByteBuffer.allocateDirect(snFrames * 2 * 4).order(ByteOrder.nativeOrder())
+                for (f in 0 until snFrames) {
+                    val t = f.toDouble() / sr
+                    val cyclePos = t % 0.25
+                    val hit = if (cyclePos < 0.006) (sin(2.0 * PI * 750.0 * t) * 0.70 * (1.0 - cyclePos / 0.006)).toFloat() else 0f
+                    snBuf.putFloat(hit); snBuf.putFloat(hit)
+                }
+                snBuf.flip()
+                pSnare.queueInput(snBuf)
+                val snOut = readFloatStereo(pSnare.output)
+                // Measure energy in the quiet gap 180..230 ms after hit at t=0.75s (where a naive 195ms echo would fire!).
+                val gStart = (0.93 * sr).toInt()
+                val gEnd = (0.98 * sr).toInt()
+                var gapSq = 0.0
+                for (f in gStart until gEnd) {
+                    gapSq += 0.5 * (snOut[f * 2] * snOut[f * 2] + snOut[f * 2 + 1] * snOut[f * 2 + 1])
+                }
+                val snareGapRms = sqrt(gapSq / (gEnd - gStart))
+                println("FSZ_AUDIT hatBe snareEchoSuppression gapRms=${"%.4f".format(snareGapRms)} vs vocalReply=${"%.4f".format(beRepAvg)}")
+                assertTrue(
+                    "Percussive snare hits must be strongly suppressed from generating backing echoes (snareGap=$snareGapRms vs vocalReply=$beRepAvg)",
+                    snareGapRms < beRepAvg * 0.25 && snareGapRms < 0.012,
+                )
+            }
         }
 
         // 2b. "Dưới nước" (UNDERWATER_DIVE): 100% exact Live Space Underwater parameters!

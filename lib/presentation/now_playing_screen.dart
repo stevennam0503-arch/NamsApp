@@ -1997,7 +1997,7 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'Giữ đè fsz hoặc chạm đây để soi & nghe thử 7 chiêu Đạo diễn',
+                              'Giữ đè fsz hoặc chạm đây để soi & nghe thử 6 chiêu Đạo diễn',
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
@@ -2499,52 +2499,45 @@ class _FszEffectDescriptor {
 const List<_FszEffectDescriptor> _fszEffectsCatalog = [
   _FszEffectDescriptor(
     id: 'whisper',
-    title: 'Dí sát thì thầm',
-    subtitle: 'ASMR khô ráo sát thái dương',
+    title: 'Sát tai',
+    subtitle: 'ASMR khô tuyệt đối dí sát vành tai',
     icon: Icons.hearing_rounded,
     color: Color(0xFF43E0D3),
   ),
   _FszEffectDescriptor(
     id: 'hollowTwin',
-    title: 'Tách đôi rỗng tâm',
-    subtitle: 'Đứng yên 8D · 2 giọng sau gáy',
+    title: 'Song ca',
+    subtitle: 'Tắt xoay 8D · 2 ca sĩ Trái & Phải',
     icon: Icons.people_alt_rounded,
     color: Color(0xFF7CE8FF),
   ),
   _FszEffectDescriptor(
     id: 'abyss',
     title: 'Hố đen hút xa',
-    subtitle: 'Rút bass vào xa rồi bung mạnh',
+    subtitle: 'Rút bass vào hang sâu rồi bung mạnh',
     icon: Icons.cyclone_rounded,
     color: Color(0xFF8C9EFF),
   ),
   _FszEffectDescriptor(
-    id: 'doppler',
-    title: 'Xoáy Doppler ngược',
-    subtitle: 'Vút méo cao độ + bóng xoay ngược',
-    icon: Icons.tornado_rounded,
-    color: Color(0xFFFFB74D),
-  ),
-  _FszEffectDescriptor(
     id: 'beatGravity',
-    title: 'Nhịp đập theo Bass',
-    subtitle: 'Vòm cao + sub phập phồng theo kick',
+    title: 'Nhịp đập theo bass',
+    subtitle: 'Vòm cao + sub đập mạnh theo kick',
     icon: Icons.graphic_eq_rounded,
     color: Color(0xFFFF6E91),
   ),
   _FszEffectDescriptor(
-    id: 'shards',
-    title: 'Mảnh vang quay tròn',
-    subtitle: 'Cắt đuôi giọng nảy Trái → Gáy → Phải',
-    icon: Icons.auto_awesome_rounded,
+    id: 'bandSurround',
+    title: 'Ngồi giữa ban nhạc',
+    subtitle: 'Ca sĩ đứng trước · nhạc cụ xoay 8D',
+    icon: Icons.surround_sound_rounded,
     color: Color(0xFF69F0AE),
   ),
   _FszEffectDescriptor(
-    id: 'halo',
-    title: 'Thoát khỏi hộp sọ',
-    subtitle: 'Khử crosstalk đẩy nhạc rộng ngoài đầu',
-    icon: Icons.blur_circular_rounded,
-    color: Color(0xFFCE93D8),
+    id: 'studioMonitors',
+    title: 'Loa phòng thu trước mặt',
+    subtitle: 'Tắt xoay 8D · cặp loa cách mặt 1.8m',
+    icon: Icons.speaker_group_rounded,
+    color: Color(0xFFFFB74D),
   ),
 ];
 
@@ -2645,7 +2638,7 @@ class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Đạo diễn fsz · 7 Hiệu ứng',
+                          'Đạo diễn fsz · 6 Hiệu ứng',
                           style:
                               Theme.of(context).textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.w700,

@@ -9,32 +9,34 @@ import kotlin.math.sqrt
 
 /**
  * Spatial choreography scenes orchestrated by the `fsz` Music-Reactive Director.
- * Contains 1 home base (`CORE_6D`) + 7 distinct psychoacoustic signature effects.
+ * Contains 1 home base (`CORE_6D`) + 6 curated, unmistakable psychoacoustic effects.
+ *
+ * Orbit speed rule:
+ * - Every rotating scene (`CORE_6D`, `WHISPER_RUSH`, `ABYSS_VACUUM`, `BEAT_GRAVITY`, `BAND_SURROUND`)
+ *   strictly obeys 1.0x of the user's outer `orbitSpeedSeconds` slider!
+ * - Stationary stage scenes (`HOLLOW_TWIN`, `STUDIO_MONITORS`) freeze 8D rotation (`0.0x`).
  */
 enum class FszScene(val wireName: String) {
-    /** Razor-sharp 6-direction holographic foundation & Drop impact punch. */
+    /** Razor-sharp 6-direction holographic foundation & Drop impact punch (1.0x outer cycle). */
     CORE_6D("core"),
 
-    /** Bone-dry hyper-close ASMR ear-to-ear whisper sweep on intimate vocals. */
+    /** "Sát tai": Hyper-close bone-dry ASMR micro-on-ear sweep (1.0x outer cycle). */
     WHISPER_RUSH("whisper"),
 
-    /** Frozen 8D + 94% hollowed center vocal split into 2 distinct rear-neck singers. */
+    /** "Song ca": Frozen 8D + 96% hollowed center split into 2 distinct Left/Right singers. */
     HOLLOW_TWIN("hollowTwin"),
 
-    /** Black-hole suction collapse into infinite distant reverb, snapping wide open on return. */
+    /** "Hố đen hút xa": Black-hole 195 Hz suction into infinite dark reverb (1.0x outer cycle). */
     ABYSS_VACUUM("abyss"),
 
-    /** Real velocity-driven Doppler pitch-glide + counter-orbiting phantom collisions. */
-    DOPPLER_VORTEX("doppler"),
-
-    /** Overhead air dome + chest sub-bass gravity pulsing explosively on every kick hit. */
+    /** "Nhịp đập theo bass": Overhead air dome + chest sub-bass pulsing on kicks (1.0x outer cycle). */
     BEAT_GRAVITY("beatGravity"),
 
-    /** Phrase-gap capture bouncing crystalline vocal/snare shards Left -> Rear -> Right. */
-    ORBIT_SHARDS("shards"),
+    /** "Ngồi giữa ban nhạc": Lead vocal anchored front-center while instruments orbit 360° (1.0x outer cycle). */
+    BAND_SURROUND("bandSurround"),
 
-    /** RACE crosstalk cancellation + hyper-wide room reflections pushing sound outside headphones. */
-    OUT_OF_HEAD_HALO("halo");
+    /** "Loa phòng thu trước mặt": Frozen 8D + physical 0.27 ms Binaural Crossfeed + 6-tap studio room. */
+    STUDIO_MONITORS("studioMonitors");
 
     companion object {
         fun fromWireName(raw: String?): FszScene? = when (raw) {
@@ -42,10 +44,9 @@ enum class FszScene(val wireName: String) {
             "whisper" -> WHISPER_RUSH
             "hollowTwin" -> HOLLOW_TWIN
             "abyss" -> ABYSS_VACUUM
-            "doppler" -> DOPPLER_VORTEX
             "beatGravity" -> BEAT_GRAVITY
-            "shards" -> ORBIT_SHARDS
-            "halo" -> OUT_OF_HEAD_HALO
+            "bandSurround" -> BAND_SURROUND
+            "studioMonitors" -> STUDIO_MONITORS
             else -> null
         }
     }
@@ -54,13 +55,14 @@ enum class FszScene(val wireName: String) {
 /**
  * Zero-allocation, sample-rate-invariant real-time Music-Reactive Spatial Director for `fsz`.
  *
- * Orchestrates 7 distinct spatial effects around a crisp 6-direction `CORE_6D` anchor with:
+ * Orchestrates 6 distinct spatial effects around a crisp 6-direction `CORE_6D` anchor with:
  * - Warm-up (3.0s) & silence gate,
  * - Track-relative adaptive baselines (works on both dynamic acoustic & brickwalled mixes),
  * - Fast-rap syllable-rate veto (`HOLLOW_TWIN` strictly blocked on rapid rap),
- * - Drop emergency release (`0.32s` snap back to `CORE_6D` punch),
+ * - Drop emergency release (`0.30s` snap back to `CORE_6D` punch),
  * - Heavy-sub veto & per-stunt cooldowns for tasteful rotation,
- * - Instant manual audition lock (`lockedScene`) for A/B comparison in the Long-Press `fsz` Deck!
+ * - Exact 1.0x adherence to the user's outer `orbitSpeedSeconds` slider on all rotating scenes,
+ * - Instant manual audition lock (`lockedScene`) for A/B comparison in the Long-Press `fsz` Deck.
  */
 internal class FszMusicDirector {
 
@@ -75,17 +77,15 @@ internal class FszMusicDirector {
         private const val WHISPER_MIN_SEC = 4.5
         private const val WHISPER_MAX_SEC = 8.2
         private const val HOLLOW_MIN_SEC = 4.2
-        private const val HOLLOW_MAX_SEC = 7.6
+        private const val HOLLOW_MAX_SEC = 7.8
         private const val ABYSS_MIN_SEC = 3.8
         private const val ABYSS_MAX_SEC = 7.8
-        private const val DOPPLER_MIN_SEC = 3.2
-        private const val DOPPLER_MAX_SEC = 5.4
         private const val GRAVITY_MIN_SEC = 4.5
-        private const val GRAVITY_MAX_SEC = 8.0
-        private const val SHARDS_MIN_SEC = 4.5
-        private const val SHARDS_MAX_SEC = 8.2
-        private const val HALO_MIN_SEC = 4.8
-        private const val HALO_MAX_SEC = 8.5
+        private const val GRAVITY_MAX_SEC = 8.2
+        private const val BAND_MIN_SEC = 4.8
+        private const val BAND_MAX_SEC = 8.6
+        private const val STUDIO_MIN_SEC = 4.8
+        private const val STUDIO_MAX_SEC = 8.5
 
         private const val STUNT_COOLDOWN_SEC = 18.0
     }
@@ -103,11 +103,15 @@ internal class FszMusicDirector {
     @Volatile var wWhisper: Double = 0.0; private set
     @Volatile var wHollowTwin: Double = 0.0; private set
     @Volatile var wAbyss: Double = 0.0; private set
-    @Volatile var wDoppler: Double = 0.0; private set
     @Volatile var wBeatGravity: Double = 0.0; private set
-    @Volatile var wOrbitShards: Double = 0.0; private set
-    @Volatile var wHalo: Double = 0.0; private set
+    @Volatile var wBandSurround: Double = 0.0; private set
+    @Volatile var wStudioMonitors: Double = 0.0; private set
 
+    /**
+     * Exact rotation gate in [0.0, 1.0]:
+     * - 1.0 on every rotating scene (obeys 100% of the outer `orbitSpeedSeconds` slider),
+     * - 0.0 on stationary stage scenes (`HOLLOW_TWIN` & `STUDIO_MONITORS`).
+     */
     var speedMultiplier: Double = 1.0
         private set
     var dropPunchEnv: Double = 0.0
@@ -160,19 +164,17 @@ internal class FszMusicDirector {
     private var confirmWhisper: Double = 0.0
     private var confirmHollow: Double = 0.0
     private var confirmAbyss: Double = 0.0
-    private var confirmDoppler: Double = 0.0
     private var confirmGravity: Double = 0.0
-    private var confirmShards: Double = 0.0
-    private var confirmHalo: Double = 0.0
+    private var confirmBand: Double = 0.0
+    private var confirmStudio: Double = 0.0
     private var rapAbortSec: Double = 0.0
 
     private var cdWhisper: Double = 0.0
     private var cdHollow: Double = 0.0
     private var cdAbyss: Double = 0.0
-    private var cdDoppler: Double = 0.0
     private var cdGravity: Double = 0.0
-    private var cdShards: Double = 0.0
-    private var cdHalo: Double = 0.0
+    private var cdBand: Double = 0.0
+    private var cdStudio: Double = 0.0
 
     fun reset(clearLock: Boolean = false) {
         if (clearLock) {
@@ -184,12 +186,11 @@ internal class FszMusicDirector {
         wWhisper = if (initial == FszScene.WHISPER_RUSH) 1.0 else 0.0
         wHollowTwin = if (initial == FszScene.HOLLOW_TWIN) 1.0 else 0.0
         wAbyss = if (initial == FszScene.ABYSS_VACUUM) 1.0 else 0.0
-        wDoppler = if (initial == FszScene.DOPPLER_VORTEX) 1.0 else 0.0
         wBeatGravity = if (initial == FszScene.BEAT_GRAVITY) 1.0 else 0.0
-        wOrbitShards = if (initial == FszScene.ORBIT_SHARDS) 1.0 else 0.0
-        wHalo = if (initial == FszScene.OUT_OF_HEAD_HALO) 1.0 else 0.0
+        wBandSurround = if (initial == FszScene.BAND_SURROUND) 1.0 else 0.0
+        wStudioMonitors = if (initial == FszScene.STUDIO_MONITORS) 1.0 else 0.0
 
-        speedMultiplier = 1.0
+        speedMultiplier = if (initial == FszScene.HOLLOW_TWIN || initial == FszScene.STUDIO_MONITORS) 0.0 else 1.0
         dropPunchEnv = 0.0
         abyssBreath = 0.0
         beatPulse = 0.0
@@ -232,19 +233,17 @@ internal class FszMusicDirector {
         confirmWhisper = 0.0
         confirmHollow = 0.0
         confirmAbyss = 0.0
-        confirmDoppler = 0.0
         confirmGravity = 0.0
-        confirmShards = 0.0
-        confirmHalo = 0.0
+        confirmBand = 0.0
+        confirmStudio = 0.0
         rapAbortSec = 0.0
 
         cdWhisper = 0.0
         cdHollow = 0.0
         cdAbyss = 0.0
-        cdDoppler = 0.0
         cdGravity = 0.0
-        cdShards = 0.0
-        cdHalo = 0.0
+        cdBand = 0.0
+        cdStudio = 0.0
     }
 
     /**
@@ -258,10 +257,9 @@ internal class FszMusicDirector {
             FszScene.WHISPER_RUSH.wireName to wWhisper,
             FszScene.HOLLOW_TWIN.wireName to wHollowTwin,
             FszScene.ABYSS_VACUUM.wireName to wAbyss,
-            FszScene.DOPPLER_VORTEX.wireName to wDoppler,
             FszScene.BEAT_GRAVITY.wireName to wBeatGravity,
-            FszScene.ORBIT_SHARDS.wireName to wOrbitShards,
-            FszScene.OUT_OF_HEAD_HALO.wireName to wHalo,
+            FszScene.BAND_SURROUND.wireName to wBandSurround,
+            FszScene.STUDIO_MONITORS.wireName to wStudioMonitors,
         ),
         "beatPulse" to beatPulse,
     )
@@ -290,10 +288,9 @@ internal class FszMusicDirector {
         cdWhisper = max(0.0, cdWhisper - dt)
         cdHollow = max(0.0, cdHollow - dt)
         cdAbyss = max(0.0, cdAbyss - dt)
-        cdDoppler = max(0.0, cdDoppler - dt)
         cdGravity = max(0.0, cdGravity - dt)
-        cdShards = max(0.0, cdShards - dt)
-        cdHalo = max(0.0, cdHalo - dt)
+        cdBand = max(0.0, cdBand - dt)
+        cdStudio = max(0.0, cdStudio - dt)
         dropReleaseRemaining = max(0.0, dropReleaseRemaining - dt)
         dropRefractory = max(0.0, dropRefractory - dt)
         kickRefractory = max(0.0, kickRefractory - dt)
@@ -355,7 +352,7 @@ internal class FszMusicDirector {
         medMid += aMed * (mid - medMid)
         medSide += aMed * (side - medSide)
 
-        // Sub-bass kick transient detector (strict counter for Auto Director + sensitive pulse for BEAT_GRAVITY).
+        // Sub-bass kick transient detector.
         fastSub += aSubFast * (sub - fastSub)
         refSub += aSubRef * (sub - refSub)
         val kickFired = kickRefractory <= 0.0 &&
@@ -389,7 +386,7 @@ internal class FszMusicDirector {
         vocPeakHold += peakAlpha * (voc - vocPeakHold)
         vocalSustain = (vocSmoothShort / max(vocPeakHold, 0.01)).coerceIn(0.0, 1.0)
 
-        // High-frequency riser / hi-hat / snare onset tracker.
+        // High-frequency hi-hat / snare / shimmer tracker.
         fastHigh += aHighFast * (high - fastHigh)
         refHigh += aHighRef * (high - refHigh)
         val highFired = highRefractory <= 0.0 &&
@@ -425,15 +422,12 @@ internal class FszMusicDirector {
         val relEnergy = medRms / baseFloor
         val fastRelEnergy = fastRms / baseFloor
         val surgeRatio = fastRms / medFloor
-        val energySlope = (fastRms - medRms) / baseFloor
 
         val midDominance = medMid / max(medMid + medSide, 0.012)
         val vocalRatio = medVoc / medFloor
         val vocalDominance = vocalRatio * midDominance
         val subRatio = medSub / medFloor
         val subSurge = fastSub / max(medSub, 0.008)
-        val highRatio = fastHigh / max(fastRms, 0.015)
-        val highRiseRatio = if (highRatio >= 0.09) fastHigh / max(slowHigh, 0.008) else 1.0
         val rhythmicMotion = kickRateHz + highOnsetRateHz
 
         // 4. Anti-Vibe-Killer Vetoes.
@@ -450,7 +444,7 @@ internal class FszMusicDirector {
 
         // 5. Active stunt exit evaluation.
         if (activeScene != FszScene.CORE_6D) {
-            // Note: BEAT_GRAVITY welcomes drops; all other stunts cleanly release to CORE_6D on big drops!
+            // BEAT_GRAVITY welcomes drops; other stunts cleanly snap back to CORE_6D on big drops.
             if (dropDetected && activeScene != FszScene.BEAT_GRAVITY) {
                 transitionTo(FszScene.CORE_6D, isDropRelease = true)
                 decayConfirmations(dt)
@@ -487,13 +481,6 @@ internal class FszMusicDirector {
                         transitionTo(FszScene.CORE_6D, isDropRelease = isRapAbort)
                     }
                 }
-                FszScene.DOPPLER_VORTEX -> {
-                    val pastMin = sceneElapsedSeconds >= DOPPLER_MIN_SEC
-                    val calmed = rhythmicMotion < 1.0 && energySlope < -0.04
-                    if (sceneElapsedSeconds >= DOPPLER_MAX_SEC || (pastMin && calmed)) {
-                        transitionTo(FszScene.CORE_6D, isDropRelease = false)
-                    }
-                }
                 FszScene.BEAT_GRAVITY -> {
                     val pastMin = sceneElapsedSeconds >= GRAVITY_MIN_SEC
                     val beatStopped = kickRateHz < 0.7 && fastRelEnergy < 0.75
@@ -501,17 +488,17 @@ internal class FszMusicDirector {
                         transitionTo(FszScene.CORE_6D, isDropRelease = false)
                     }
                 }
-                FszScene.ORBIT_SHARDS -> {
-                    val pastMin = sceneElapsedSeconds >= SHARDS_MIN_SEC
-                    val tooBusy = vocalOnsetRateHz > 4.4 || vocalDominance < 0.12
-                    if (sceneElapsedSeconds >= SHARDS_MAX_SEC || (pastMin && tooBusy)) {
+                FszScene.BAND_SURROUND -> {
+                    val pastMin = sceneElapsedSeconds >= BAND_MIN_SEC
+                    val bandDropped = vocalDominance < 0.14 || fastRelEnergy < 0.55
+                    if (sceneElapsedSeconds >= BAND_MAX_SEC || (pastMin && bandDropped)) {
                         transitionTo(FszScene.CORE_6D, isDropRelease = false)
                     }
                 }
-                FszScene.OUT_OF_HEAD_HALO -> {
-                    val pastMin = sceneElapsedSeconds >= HALO_MIN_SEC
+                FszScene.STUDIO_MONITORS -> {
+                    val pastMin = sceneElapsedSeconds >= STUDIO_MIN_SEC
                     val tooIntense = fastRelEnergy > 1.30 && kickRateHz > 2.6
-                    if (sceneElapsedSeconds >= HALO_MAX_SEC || (pastMin && tooIntense)) {
+                    if (sceneElapsedSeconds >= STUDIO_MAX_SEC || (pastMin && tooIntense)) {
                         transitionTo(FszScene.CORE_6D, isDropRelease = false)
                     }
                 }
@@ -523,7 +510,7 @@ internal class FszMusicDirector {
             return
         }
 
-        // 6. Currently in CORE_6D: accumulate confirmation hysteresis across all 7 stunts.
+        // 6. Currently in CORE_6D: accumulate confirmation hysteresis across all 6 signature scenes.
         val steadyRelax = if (sceneElapsedSeconds > 12.0) 0.85 else 1.0
 
         val abyssCond = !isHeavySubMoment &&
@@ -532,44 +519,44 @@ internal class FszMusicDirector {
             ((relEnergy < (0.70 / steadyRelax).coerceAtMost(0.78) && vocalDominance < 0.24) || relEnergy < 0.42)
         confirmAbyss = updateConfirm(confirmAbyss, abyssCond && cdAbyss <= 0.0, dt)
 
-        val dopplerBuild = fastRelEnergy >= 0.72 * steadyRelax &&
-            ((energySlope > 0.035 * steadyRelax) || (highRiseRatio > 1.15 * steadyRelax)) &&
-            (rhythmicMotion >= 1.30 * steadyRelax || highOnsetRateHz >= 1.15 * steadyRelax)
-        confirmDoppler = updateConfirm(confirmDoppler, dopplerBuild && cdDoppler <= 0.0, dt)
-
         val gravityCond = fastRelEnergy >= 0.96 * steadyRelax &&
             (kickRateHz >= 1.45 * steadyRelax || (subRatio >= 0.28 && rhythmicMotion >= 1.35 * steadyRelax))
         confirmGravity = updateConfirm(confirmGravity, gravityCond && cdGravity <= 0.0, dt)
 
+        // HOLLOW_TWIN ("Song ca"): centered sustained singing vocal (not rap, not wide-band stereo dominated).
         val hollowCond = !isFastRapOrPercussive &&
             !isHeavySubMoment &&
+            midDominance >= 0.69 * steadyRelax &&
             vocalDominance >= 0.28 * steadyRelax &&
-            vocalSustain >= 0.60 * steadyRelax &&
+            vocalSustain >= 0.58 * steadyRelax &&
             vocalOnsetRateHz < 2.2 &&
             relEnergy in (0.85 * steadyRelax)..2.20
         confirmHollow = updateConfirm(confirmHollow, hollowCond && cdHollow <= 0.0, dt)
 
+        // BAND_SURROUND ("Ngồi giữa ban nhạc"): clear lead vocal surrounded by genuinely wide stereo instruments!
+        // Requires >= 32% stereo side energy (midDominance <= 0.68) so solo centered vocals go to HOLLOW_TWIN.
+        val bandCond = !isHeavySubMoment &&
+            vocalDominance >= 0.20 * steadyRelax &&
+            midDominance in 0.44..0.68 &&
+            relEnergy in (0.75 * steadyRelax)..1.75
+        confirmBand = updateConfirm(confirmBand, bandCond && cdBand <= 0.0, dt)
+
+        // WHISPER_RUSH ("Sát tai"): soft intimate vocal passage.
         val whisperCond = !isHeavySubMoment &&
             vocalDominance >= 0.24 * steadyRelax &&
             vocalOnsetRateHz < 3.6 &&
             kickRateHz < 1.85 &&
-            relEnergy in 0.38..(0.80 / steadyRelax).coerceAtMost(0.86)
+            relEnergy in 0.38..(0.82 / steadyRelax).coerceAtMost(0.86)
         confirmWhisper = updateConfirm(confirmWhisper, whisperCond && cdWhisper <= 0.0, dt)
 
-        val shardsCond = !isHeavySubMoment &&
-            vocalDominance >= 0.20 * steadyRelax &&
-            vocalOnsetRateHz in 1.0..3.8 &&
-            vocalSustain in 0.30..0.72 &&
-            relEnergy in 0.72..1.40
-        confirmShards = updateConfirm(confirmShards, shardsCond && cdShards <= 0.0, dt)
-
-        // OUT_OF_HEAD_HALO triggers strictly on genuinely wide stereo lush passages (never steals ABYSS or normal pop!).
-        val haloCond = !isHeavySubMoment &&
-            midDominance < (0.55 / steadyRelax).coerceAtMost(0.58) &&
+        // STUDIO_MONITORS ("Loa phòng thu trước mặt"): genuinely wide spacious instrumental / acoustic passage
+        // (midDominance < 0.54 so normal stereo pop stays in CORE_6D and quiet breakdowns cleanly trigger ABYSS!).
+        val studioCond = !isHeavySubMoment &&
+            midDominance < (0.54 / steadyRelax).coerceAtMost(0.57) &&
             vocalDominance < 0.24 &&
             kickRateHz < 2.0 &&
-            relEnergy in 0.68..1.20
-        confirmHalo = updateConfirm(confirmHalo, haloCond && cdHalo <= 0.0, dt)
+            relEnergy in 0.68..1.22
+        confirmStudio = updateConfirm(confirmStudio, studioCond && cdStudio <= 0.0, dt)
 
         val urgentAbyss = relEnergy < 0.52 &&
             vocalDominance < 0.24 &&
@@ -582,13 +569,12 @@ internal class FszMusicDirector {
             transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
         } else if (breatherDone) {
             when {
-                confirmDoppler >= 0.50 -> transitionTo(FszScene.DOPPLER_VORTEX, isDropRelease = false)
                 confirmAbyss >= 0.70 -> transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
-                confirmHollow >= 0.72 -> transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false)
+                confirmHollow >= 0.68 -> transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false)
                 confirmWhisper >= 0.72 -> transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false)
+                confirmBand >= 0.80 -> transitionTo(FszScene.BAND_SURROUND, isDropRelease = false)
                 confirmGravity >= 0.65 -> transitionTo(FszScene.BEAT_GRAVITY, isDropRelease = false)
-                confirmShards >= 0.70 -> transitionTo(FszScene.ORBIT_SHARDS, isDropRelease = false)
-                confirmHalo >= 0.75 -> transitionTo(FszScene.OUT_OF_HEAD_HALO, isDropRelease = false)
+                confirmStudio >= 0.75 -> transitionTo(FszScene.STUDIO_MONITORS, isDropRelease = false)
             }
         }
 
@@ -605,10 +591,9 @@ internal class FszMusicDirector {
             FszScene.WHISPER_RUSH -> cdWhisper = STUNT_COOLDOWN_SEC
             FszScene.HOLLOW_TWIN -> cdHollow = STUNT_COOLDOWN_SEC
             FszScene.ABYSS_VACUUM -> cdAbyss = STUNT_COOLDOWN_SEC
-            FszScene.DOPPLER_VORTEX -> cdDoppler = STUNT_COOLDOWN_SEC
             FszScene.BEAT_GRAVITY -> cdGravity = STUNT_COOLDOWN_SEC
-            FszScene.ORBIT_SHARDS -> cdShards = STUNT_COOLDOWN_SEC
-            FszScene.OUT_OF_HEAD_HALO -> cdHalo = STUNT_COOLDOWN_SEC
+            FszScene.BAND_SURROUND -> cdBand = STUNT_COOLDOWN_SEC
+            FszScene.STUDIO_MONITORS -> cdStudio = STUNT_COOLDOWN_SEC
             FszScene.CORE_6D -> Unit
         }
         activeScene = next
@@ -619,7 +604,7 @@ internal class FszMusicDirector {
         }
         if (next != FszScene.CORE_6D) {
             confirmWhisper = 0.0; confirmHollow = 0.0; confirmAbyss = 0.0
-            confirmDoppler = 0.0; confirmGravity = 0.0; confirmShards = 0.0; confirmHalo = 0.0
+            confirmGravity = 0.0; confirmBand = 0.0; confirmStudio = 0.0
         }
     }
 
@@ -628,10 +613,9 @@ internal class FszMusicDirector {
         confirmWhisper = max(0.0, confirmWhisper - decay)
         confirmHollow = max(0.0, confirmHollow - decay)
         confirmAbyss = max(0.0, confirmAbyss - decay)
-        confirmDoppler = max(0.0, confirmDoppler - decay)
         confirmGravity = max(0.0, confirmGravity - decay)
-        confirmShards = max(0.0, confirmShards - decay)
-        confirmHalo = max(0.0, confirmHalo - decay)
+        confirmBand = max(0.0, confirmBand - decay)
+        confirmStudio = max(0.0, confirmStudio - decay)
         rapAbortSec = max(0.0, rapAbortSec - decay)
     }
 
@@ -640,39 +624,36 @@ internal class FszMusicDirector {
         val tWhisper = if (activeScene == FszScene.WHISPER_RUSH) 1.0 else 0.0
         val tHollow = if (activeScene == FszScene.HOLLOW_TWIN) 1.0 else 0.0
         val tAbyss = if (activeScene == FszScene.ABYSS_VACUUM) 1.0 else 0.0
-        val tDoppler = if (activeScene == FszScene.DOPPLER_VORTEX) 1.0 else 0.0
         val tGravity = if (activeScene == FszScene.BEAT_GRAVITY) 1.0 else 0.0
-        val tShards = if (activeScene == FszScene.ORBIT_SHARDS) 1.0 else 0.0
-        val tHalo = if (activeScene == FszScene.OUT_OF_HEAD_HALO) 1.0 else 0.0
+        val tBand = if (activeScene == FszScene.BAND_SURROUND) 1.0 else 0.0
+        val tStudio = if (activeScene == FszScene.STUDIO_MONITORS) 1.0 else 0.0
 
         val tau = when {
-            isManualLock -> 0.42 // Snappy audition switching when comparing tiles manually!
+            isManualLock -> 0.42
             dropReleaseRemaining > 0.0 && activeScene == FszScene.CORE_6D -> 0.30
             activeScene == FszScene.CORE_6D -> 0.78
-            activeScene == FszScene.DOPPLER_VORTEX -> 0.70
             activeScene == FszScene.ABYSS_VACUUM -> 1.10
-            else -> 1.05
+            else -> 1.02
         }
         val a = alpha(dt, tau)
         var c = wCore + a * (tCore - wCore)
         var wh = wWhisper + a * (tWhisper - wWhisper)
         var ho = wHollowTwin + a * (tHollow - wHollowTwin)
         var ab = wAbyss + a * (tAbyss - wAbyss)
-        var dp = wDoppler + a * (tDoppler - wDoppler)
         var gr = wBeatGravity + a * (tGravity - wBeatGravity)
-        var sh = wOrbitShards + a * (tShards - wOrbitShards)
-        var ha = wHalo + a * (tHalo - wHalo)
+        var ba = wBandSurround + a * (tBand - wBandSurround)
+        var st = wStudioMonitors + a * (tStudio - wStudioMonitors)
 
-        val sum = c + wh + ho + ab + dp + gr + sh + ha
+        val sum = c + wh + ho + ab + gr + ba + st
         if (sum > 1e-6) {
             val inv = 1.0 / sum
             c *= inv; wh *= inv; ho *= inv; ab *= inv
-            dp *= inv; gr *= inv; sh *= inv; ha *= inv
+            gr *= inv; ba *= inv; st *= inv
         } else {
-            c = 1.0; wh = 0.0; ho = 0.0; ab = 0.0; dp = 0.0; gr = 0.0; sh = 0.0; ha = 0.0
+            c = 1.0; wh = 0.0; ho = 0.0; ab = 0.0; gr = 0.0; ba = 0.0; st = 0.0
         }
         wCore = c; wWhisper = wh; wHollowTwin = ho; wAbyss = ab
-        wDoppler = dp; wBeatGravity = gr; wOrbitShards = sh; wHalo = ha
+        wBeatGravity = gr; wBandSurround = ba; wStudioMonitors = st
 
         // Inside ABYSS_VACUUM: stays deeply pulled-in during manual audition, breathes gracefully in Auto!
         val targetAbyssBreath = if (activeScene == FszScene.ABYSS_VACUUM) {
@@ -680,7 +661,6 @@ internal class FszMusicDirector {
                 1.0
             } else {
                 val frac = (sceneElapsedSeconds / ABYSS_MAX_SEC).coerceIn(0.0, 1.0)
-                // Quick dramatic suction pull in first 1.2s, holds deep, then releases cleanly!
                 min(1.0, sin(PI * frac) * 1.35).coerceIn(0.0, 1.0)
             }
         } else {
@@ -688,38 +668,20 @@ internal class FszMusicDirector {
         }
         abyssBreath += alpha(dt, 0.55) * (targetAbyssBreath - abyssBreath)
 
-        // Scene-tailored orbit velocity:
-        // - HOLLOW_TWIN freezes 8D completely (0.02x) so 2 rear singers shine on a rock-steady stage!
-        // - DOPPLER_VORTEX whips up to 5.0x for real physical Doppler pitch shift!
-        // - ORBIT_SHARDS & OUT_OF_HEAD_HALO keep gentle serene motion (0.45x / 0.35x).
-        val dopplerRamp = if (activeScene == FszScene.DOPPLER_VORTEX) {
-            if (isManualLock) 4.4 else (2.4 + 2.6 * (sceneElapsedSeconds / 1.8).coerceIn(0.0, 1.0))
-        } else {
-            1.0
-        }
+        // Exact 1.0x outer orbit cycle for every rotating scene; 0.0x freeze for stationary stages!
         val targetSpeed = when (activeScene) {
-            FszScene.HOLLOW_TWIN -> 0.02
-            FszScene.DOPPLER_VORTEX -> dopplerRamp
-            FszScene.BEAT_GRAVITY -> 0.55
-            FszScene.ORBIT_SHARDS -> 0.42
-            FszScene.OUT_OF_HEAD_HALO -> 0.32
-            else ->
-                1.0 * wCore +
-                    0.72 * wWhisper +
-                    0.50 * wAbyss +
-                    0.02 * wHollowTwin +
-                    dopplerRamp * wDoppler +
-                    0.55 * wBeatGravity +
-                    0.42 * wOrbitShards +
-                    0.32 * wHalo
+            FszScene.HOLLOW_TWIN, FszScene.STUDIO_MONITORS -> 0.0
+            else -> (1.0 - (wHollowTwin + wStudioMonitors)).coerceIn(0.0, 1.0)
         }
         val speedTau = when {
             dropReleaseRemaining > 0.0 -> 0.24
-            isManualLock -> 0.32
-            activeScene == FszScene.HOLLOW_TWIN || activeScene == FszScene.DOPPLER_VORTEX -> 0.40
-            else -> 0.62
+            isManualLock -> 0.30
+            else -> 0.45
         }
         speedMultiplier += alpha(dt, speedTau) * (targetSpeed - speedMultiplier)
+        if (targetSpeed == 0.0 && speedMultiplier < 0.002) {
+            speedMultiplier = 0.0
+        }
     }
 
     private fun alpha(dt: Double, tauSeconds: Double): Double =

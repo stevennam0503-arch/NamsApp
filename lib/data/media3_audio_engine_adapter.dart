@@ -562,6 +562,15 @@ class Media3AudioEngineAdapter
         final activeScene = map['activeScene'] as String? ?? 'core';
         final lockedScene = map['lockedScene'] as String?;
         final beatPulse = (map['beatPulse'] as num?)?.toDouble() ?? 0.0;
+        final storyboardReady = map['storyboardReady'] == true;
+        final scanning = map['scanning'] == true;
+        final archetype = map['archetype'] as String?;
+        final section = map['section'] as String?;
+        final nextScene = map['nextScene'] as String?;
+        final nextCueInSec = (map['nextCueInSec'] as num?)?.toDouble() ?? -1.0;
+        final nextDropInSec =
+            (map['nextDropInSec'] as num?)?.toDouble() ?? -1.0;
+        final cueCount = (map['cueCount'] as num?)?.toInt() ?? 0;
         final rawWeights = map['weights'];
         final weights = <String, double>{};
         if (rawWeights is Map) {
@@ -580,6 +589,14 @@ class Media3AudioEngineAdapter
               lockedScene: lockedScene,
               weights: weights,
               beatPulse: beatPulse.clamp(0.0, 1.0),
+              storyboardReady: storyboardReady,
+              scanning: scanning,
+              archetype: archetype,
+              section: section,
+              nextScene: nextScene,
+              nextCueInSec: nextCueInSec.isFinite ? nextCueInSec : -1.0,
+              nextDropInSec: nextDropInSec.isFinite ? nextDropInSec : -1.0,
+              cueCount: cueCount,
             ),
           ),
         );

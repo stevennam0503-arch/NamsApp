@@ -2578,6 +2578,28 @@ class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
     return sceneId;
   }
 
+  String _archetypeDisplayName(String? raw) => switch (raw) {
+        'balladVocal' => 'Ballad · Vocal xuyên suốt',
+        'edmDrop' => 'EDM · Bass Drop',
+        'rapHipHop' => 'Rap · Hip-Hop',
+        'fullBand' => 'Pop · Ban nhạc',
+        'instrumental' => 'Hòa tấu · Không lời',
+        _ => 'Phân tích toàn bài',
+      };
+
+  String _sectionDisplayName(String? raw) => switch (raw) {
+        'intro' => 'Intro',
+        'verseIntimate' => 'Phiên khúc lắng',
+        'verseGroove' => 'Phiên khúc nhịp',
+        'preChorusBuild' => 'Build-up',
+        'dropImpact' => 'Cú Drop!',
+        'chorusPeak' => 'Điệp khúc',
+        'bridgeBreakdown' => 'Bridge · Lắng sâu',
+        'instrumentalSolo' => 'Solo nhạc cụ',
+        'outro' => 'Outro',
+        _ => '',
+      };
+
   Future<void> _selectScene(String? sceneId) async {
     await HapticFeedback.selectionClick();
     await widget.controller.setFszLockedScene(sceneId);
@@ -2710,6 +2732,10 @@ class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
                       ),
                     ],
                   ),
+                  if (isAuto) ...[
+                    const SizedBox(height: 10),
+                    _buildProducerScriptStrip(context, telemetry, accent),
+                  ],
                   const SizedBox(height: 14),
                   LayoutBuilder(
                     builder: (context, constraints) {
@@ -2745,6 +2771,143 @@ class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  Widget _buildProducerScriptStrip(
+    BuildContext context,
+    FszDirectorTelemetry telemetry,
+    Color accent,
+  ) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasBoard = telemetry.storyboardReady;
+    final sectionLabel = _sectionDisplayName(telemetry.section);
+    final dropSoon = hasBoard &&
+        telemetry.nextDropInSec >= 0.0 &&
+        telemetry.nextDropInSec <= 10.0;
+    final cueSoon = hasBoard &&
+        telemetry.nextScene != null &&
+        telemetry.nextCueInSec >= 0.0 &&
+        telemetry.nextCueInSec <= 10.0;
+
+    final String headerText;
+    if (hasBoard) {
+      final cuesTag =
+          telemetry.cueCount > 0 ? ' · ${telemetry.cueCount} cảnh' : '';
+      headerText =
+          'Kịch bản DJ · ${_archetypeDisplayName(telemetry.archetype)}$cuesTag';
+    } else if (telemetry.scanning) {
+      headerText = 'Đang quét bản đồ năng lượng toàn bài...';
+    } else {
+      headerText = 'Đạo diễn trực tiếp (tự biến hóa theo nhạc)';
+    }
+
+    String lookaheadText = '';
+    if (dropSoon) {
+      final secs = telemetry.nextDropInSec.ceil().clamp(1, 10);
+      lookaheadText = 'Cú Drop sau ${secs}s → Bung Nền 6D';
+    } else if (cueSoon) {
+      final secs = telemetry.nextCueInSec.ceil().clamp(1, 10);
+      lookaheadText =
+          'Sắp tới (${secs}s): ${_sceneDisplayName(telemetry.nextScene!)}';
+    }
+
+    final borderCol = dropSoon
+        ? const Color(0xFFFFB74D).withValues(alpha: 0.55)
+        : (hasBoard
+            ? accent.withValues(alpha: 0.36)
+            : colorScheme.outlineVariant.withValues(alpha: 0.45));
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderCol, width: 1.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                hasBoard
+                    ? Icons.auto_awesome_rounded
+                    : (telemetry.scanning
+                        ? Icons.graphic_eq_rounded
+                        : Icons.sensors_rounded),
+                size: 15,
+                color: hasBoard ? accent : colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  headerText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: hasBoard
+                            ? colorScheme.onSurface
+                            : colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+              if (hasBoard && sectionLabel.isNotEmpty)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    sectionLabel,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 10.5,
+                        ),
+                  ),
+                ),
+            ],
+          ),
+          if (lookaheadText.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Icon(
+                  dropSoon
+                      ? Icons.bolt_rounded
+                      : Icons.fast_forward_rounded,
+                  size: 14,
+                  color: dropSoon
+                      ? const Color(0xFFFFB74D)
+                      : accent.withValues(alpha: 0.85),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    lookaheadText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11.5,
+                          color: dropSoon
+                              ? const Color(0xFFFFB74D)
+                              : colorScheme.onSurfaceVariant,
+                          fontWeight:
+                              dropSoon ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

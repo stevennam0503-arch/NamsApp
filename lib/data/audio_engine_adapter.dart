@@ -326,12 +326,28 @@ class FszDirectorTelemetry {
     this.lockedScene,
     this.weights = const {'core': 1.0},
     this.beatPulse = 0.0,
+    this.storyboardReady = false,
+    this.scanning = false,
+    this.archetype,
+    this.section,
+    this.nextScene,
+    this.nextCueInSec = -1.0,
+    this.nextDropInSec = -1.0,
+    this.cueCount = 0,
   });
 
   final String activeScene;
   final String? lockedScene;
   final Map<String, double> weights;
   final double beatPulse;
+  final bool storyboardReady;
+  final bool scanning;
+  final String? archetype;
+  final String? section;
+  final String? nextScene;
+  final double nextCueInSec;
+  final double nextDropInSec;
+  final int cueCount;
 
   double weightOf(String scene) => (weights[scene] ?? 0.0).clamp(0.0, 1.0);
 }

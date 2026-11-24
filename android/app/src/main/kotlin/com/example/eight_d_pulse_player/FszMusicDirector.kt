@@ -100,8 +100,28 @@ internal class FszMusicDirector {
     @Volatile
     var lockedScene: FszScene? = null
 
+    /** Full-song Producer / DJ storyboard populated asynchronously by [FszTrackAnalyzer] (zero audio delay). */
+    @Volatile
+    var storyboard: FszSongStoryboard? = null
+        private set
+
+    @Volatile
+    var scanningStoryboard: Boolean = false
+        private set
+
     @Volatile
     var activeScene: FszScene = FszScene.CORE_6D
+        private set
+
+    // Live Producer HUD telemetry (lock-free volatile read by 120ms UI monitor ONLY when deck is open).
+    @Volatile var currentSection: FszSectionKind? = null; private set
+    @Volatile var nextPlannedScene: FszScene? = null; private set
+    @Volatile var nextCueInSec: Double = -1.0; private set
+    @Volatile var upcomingDropInSec: Double = -1.0; private set
+
+    // Sample-accurate media-timeline position clock (synced on play/seek/gapless/crossfade).
+    @Volatile
+    var trackPositionSec: Double = 0.0
         private set
 
     // Normalized scene weights (sum == 1.0), volatile-readable by telemetry snapshot.
@@ -184,10 +204,56 @@ internal class FszMusicDirector {
     private var cdGravity: Double = 0.0
     private var cdBand: Double = 0.0
     private var cdStudio: Double = 0.0
+    private var lastAutoFallbackIdx: Int = 0
+    private var storyboardRapCooldownSec: Double = 0.0
 
-    fun reset(clearLock: Boolean = false) {
+    fun attachStoryboard(board: FszSongStoryboard?) {
+        storyboard = board
+        scanningStoryboard = false
+        if (board != null) {
+            refreshLookaheadTelemetry(board, trackPositionSec.toFloat())
+        } else {
+            currentSection = null
+            nextPlannedScene = null
+            nextCueInSec = -1.0
+            upcomingDropInSec = -1.0
+        }
+    }
+
+    fun setScanningStoryboard(scanning: Boolean) {
+        scanningStoryboard = scanning
+    }
+
+    fun setTrackPositionSeconds(posSec: Double) {
+        trackPositionSec = posSec.coerceAtLeast(0.0)
+        val board = storyboard
+        if (board != null) {
+            refreshLookaheadTelemetry(board, trackPositionSec.toFloat())
+        }
+    }
+
+    private fun refreshLookaheadTelemetry(board: FszSongStoryboard, posF: Float) {
+        val idx = board.cueIndexAt(posF)
+        currentSection = if (idx >= 0) board.cues[idx].section else null
+        val upcoming = board.nextCueChangeWithin(posF, horizonSec = 10.0f)
+        nextPlannedScene = upcoming?.scene
+        nextCueInSec = if (upcoming != null) max(0.0, (upcoming.startSec - posF).toDouble()) else -1.0
+        val dropDt = board.secondsToNextDrop(posF, horizonSec = 10.0f)
+        upcomingDropInSec = if (dropDt >= 0f) dropDt.toDouble() else -1.0
+    }
+
+    fun reset(clearLock: Boolean = false, clearStoryboard: Boolean = false) {
         if (clearLock) {
             lockedScene = null
+        }
+        if (clearStoryboard) {
+            storyboard = null
+            scanningStoryboard = false
+            trackPositionSec = 0.0
+            currentSection = null
+            nextPlannedScene = null
+            nextCueInSec = -1.0
+            upcomingDropInSec = -1.0
         }
         val initial = lockedScene ?: FszScene.CORE_6D
         activeScene = initial
@@ -256,26 +322,38 @@ internal class FszMusicDirector {
         cdGravity = 0.0
         cdBand = 0.0
         cdStudio = 0.0
+        storyboardRapCooldownSec = 0.0
     }
 
     /**
      * Snapshot read on the main thread ONLY while the Long-Press `fsz` Deck UI is open.
      */
-    fun snapshotForUi(): Map<String, Any?> = mapOf(
-        "activeScene" to activeScene.wireName,
-        "lockedScene" to lockedScene?.wireName,
-        "weights" to mapOf(
-            FszScene.CORE_6D.wireName to wCore,
-            FszScene.WHISPER_RUSH.wireName to wWhisper,
-            FszScene.HOLLOW_TWIN.wireName to wHollowTwin,
-            FszScene.ABYSS_VACUUM.wireName to wAbyss,
-            FszScene.UNDERWATER_DIVE.wireName to wUnderwater,
-            FszScene.BEAT_GRAVITY.wireName to wBeatGravity,
-            FszScene.BAND_SURROUND.wireName to wBandSurround,
-            FszScene.STUDIO_MONITORS.wireName to wStudioMonitors,
-        ),
-        "beatPulse" to beatPulse,
-    )
+    fun snapshotForUi(): Map<String, Any?> {
+        val board = storyboard
+        return mapOf(
+            "activeScene" to activeScene.wireName,
+            "lockedScene" to lockedScene?.wireName,
+            "weights" to mapOf(
+                FszScene.CORE_6D.wireName to wCore,
+                FszScene.WHISPER_RUSH.wireName to wWhisper,
+                FszScene.HOLLOW_TWIN.wireName to wHollowTwin,
+                FszScene.ABYSS_VACUUM.wireName to wAbyss,
+                FszScene.UNDERWATER_DIVE.wireName to wUnderwater,
+                FszScene.BEAT_GRAVITY.wireName to wBeatGravity,
+                FszScene.BAND_SURROUND.wireName to wBandSurround,
+                FszScene.STUDIO_MONITORS.wireName to wStudioMonitors,
+            ),
+            "beatPulse" to beatPulse,
+            "storyboardReady" to (board != null),
+            "scanning" to scanningStoryboard,
+            "archetype" to board?.archetype?.wireName,
+            "section" to currentSection?.wireName,
+            "nextScene" to nextPlannedScene?.wireName,
+            "nextCueInSec" to nextCueInSec,
+            "nextDropInSec" to upcomingDropInSec,
+            "cueCount" to (board?.cues?.size ?: 0),
+        )
+    }
 
     /**
      * Ingests a block's 5 raw acoustic RMS features and advances the choreography state machine.
@@ -296,7 +374,8 @@ internal class FszMusicDirector {
         val high = if (rawHighRms.isFinite() && rawHighRms > 0f) rawHighRms.toDouble() else 0.0
         val total = sqrt(mid * mid + side * side)
 
-        // Advance timers, cooldowns, and envelopes.
+        // Advance media timeline, timers, cooldowns, and envelopes.
+        trackPositionSec += dt
         sceneElapsedSeconds += dt
         cdWhisper = max(0.0, cdWhisper - dt)
         cdHollow = max(0.0, cdHollow - dt)
@@ -310,8 +389,14 @@ internal class FszMusicDirector {
         kickRefractory = max(0.0, kickRefractory - dt)
         vocRefractory = max(0.0, vocRefractory - dt)
         highRefractory = max(0.0, highRefractory - dt)
+        storyboardRapCooldownSec = max(0.0, storyboardRapCooldownSec - dt)
         dropPunchEnv *= exp(-dt / 1.5)
         beatPulse *= exp(-dt / 0.21)
+
+        val activeBoard = storyboard
+        if (activeBoard != null) {
+            refreshLookaheadTelemetry(activeBoard, trackPositionSec.toFloat())
+        }
 
         val manualLock = lockedScene
 
@@ -422,6 +507,67 @@ internal class FszMusicDirector {
             decayConfirmations(dt)
             updateSmoothWeights(dt, isManualLock = true)
             return
+        }
+
+        // =========================================================================
+        // PRODUCER / DJ STORYBOARD EXECUTION (Full-Song Map + 10s Forward Lookahead)
+        // =========================================================================
+        if (activeBoard != null) {
+            val posF = trackPositionSec.toFloat()
+            val cueIdx = activeBoard.cueIndexAt(posF)
+            if (cueIdx >= 0) {
+                val cue = activeBoard.cues[cueIdx]
+                var plannedScene = cue.scene
+                var fastDropSnap = cue.isDropImpact
+
+                // Live real-time safety guardrails STILL protect the listener even on pre-planned cues:
+                // 1) Live Rap Veto: if a live verse suddenly raps fast, never leave HOLLOW_TWIN on!
+                if (plannedScene == FszScene.HOLLOW_TWIN) {
+                    if (vocalOnsetRateHz > 3.9 || vocalSustain < 0.34) {
+                        rapAbortSec += dt
+                    } else {
+                        rapAbortSec = max(0.0, rapAbortSec - dt * 2.0)
+                    }
+                    if (rapAbortSec >= 0.35) {
+                        storyboardRapCooldownSec = 4.0
+                        rapAbortSec = 0.0
+                    }
+                    if (storyboardRapCooldownSec > 0.0) {
+                        plannedScene = FszScene.CORE_6D
+                        fastDropSnap = true
+                    }
+                } else {
+                    rapAbortSec = max(0.0, rapAbortSec - dt * 2.0)
+                }
+
+                // 2) Live unexpected massive Drop snap: release non-BEAT_GRAVITY stunts cleanly!
+                val baseFloorLive = max(slowBaselineRms, 0.015)
+                val medFloorLive = max(medRms, 0.015)
+                val liveDrop = dropRefractory <= 0.0 &&
+                    (fastRms / medFloorLive) > 1.48 &&
+                    medRms > 0.016 &&
+                    ((fastSub / max(medSub, 0.008)) > 1.52 || (fastRms / baseFloorLive) > 1.32)
+                if (liveDrop || (cue.isDropImpact && activeScene != FszScene.CORE_6D)) {
+                    dropRefractory = 3.0
+                    dropPunchEnv = 1.0
+                    if (liveDrop && plannedScene != FszScene.BEAT_GRAVITY) {
+                        fastDropSnap = true
+                    }
+                }
+
+                if (plannedScene != activeScene) {
+                    transitionTo(plannedScene, isDropRelease = fastDropSnap)
+                }
+                decayConfirmations(dt)
+                val plannedCueDur = max(1.0, (cue.endSec - cue.startSec).toDouble())
+                val plannedCueProgress = ((posF - cue.startSec) / max(0.5f, cue.endSec - cue.startSec)).toDouble().coerceIn(0.0, 1.0)
+                updateSmoothWeights(
+                    dt = dt,
+                    isManualLock = false,
+                    plannedAbyssFrac = if (plannedScene == FszScene.ABYSS_VACUUM && plannedCueDur >= 2.0) plannedCueProgress else -1.0,
+                )
+                return
+            }
         }
 
         if (inWarmup) {
@@ -602,14 +748,42 @@ internal class FszMusicDirector {
         if (urgentAbyss) {
             transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
         } else if (breatherDone) {
-            when {
-                confirmAbyss >= 0.70 -> transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
-                confirmUnderwater >= 0.72 -> transitionTo(FszScene.UNDERWATER_DIVE, isDropRelease = false)
-                confirmHollow >= 0.68 -> transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false)
-                confirmWhisper >= 0.72 -> transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false)
-                confirmBand >= 0.80 -> transitionTo(FszScene.BAND_SURROUND, isDropRelease = false)
-                confirmGravity >= 0.65 -> transitionTo(FszScene.BEAT_GRAVITY, isDropRelease = false)
-                confirmStudio >= 0.75 -> transitionTo(FszScene.STUDIO_MONITORS, isDropRelease = false)
+            val triggered = when {
+                confirmAbyss >= 0.70 -> { transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false); true }
+                confirmUnderwater >= 0.72 -> { transitionTo(FszScene.UNDERWATER_DIVE, isDropRelease = false); true }
+                confirmHollow >= 0.68 -> { transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false); true }
+                confirmWhisper >= 0.72 -> { transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false); true }
+                confirmBand >= 0.80 -> { transitionTo(FszScene.BAND_SURROUND, isDropRelease = false); true }
+                confirmGravity >= 0.65 -> { transitionTo(FszScene.BEAT_GRAVITY, isDropRelease = false); true }
+                confirmStudio >= 0.75 -> { transitionTo(FszScene.STUDIO_MONITORS, isDropRelease = false); true }
+                else -> false
+            }
+
+            // Live reactive anti-boredom guard (even if a track could not be pre-scanned):
+            // if continuous music stays flat in CORE_6D for >12.5s (e.g., flat wall-to-wall ballad),
+            // rotate artfully among contextually safe scenes instead of staying frozen!
+            if (!triggered && sceneElapsedSeconds >= 12.5 && !isHeavySubMoment && total > 0.015) {
+                val safePalette = ArrayList<FszScene>(4)
+                if (!isFastRapOrPercussive && vocalDominance >= 0.22 && vocalSustain >= 0.50 && cdHollow <= 0.0) {
+                    safePalette.add(FszScene.HOLLOW_TWIN)
+                }
+                if (vocalDominance >= 0.18 && cdBand <= 0.0) {
+                    safePalette.add(FszScene.BAND_SURROUND)
+                }
+                if (vocalDominance >= 0.20 && kickRateHz < 1.8 && relEnergy <= 1.05 && cdWhisper <= 0.0) {
+                    safePalette.add(FszScene.WHISPER_RUSH)
+                }
+                if (midDominance < 0.64 && kickRateHz < 2.0 && cdStudio <= 0.0) {
+                    safePalette.add(FszScene.STUDIO_MONITORS)
+                }
+                if (kickRateHz >= 1.25 && cdGravity <= 0.0) {
+                    safePalette.add(FszScene.BEAT_GRAVITY)
+                }
+                if (safePalette.isNotEmpty()) {
+                    val pick = safePalette[lastAutoFallbackIdx % safePalette.size]
+                    lastAutoFallbackIdx++
+                    transitionTo(pick, isDropRelease = false)
+                }
             }
         }
 
@@ -656,7 +830,11 @@ internal class FszMusicDirector {
         rapAbortSec = max(0.0, rapAbortSec - decay)
     }
 
-    private fun updateSmoothWeights(dt: Double, isManualLock: Boolean) {
+    private fun updateSmoothWeights(
+        dt: Double,
+        isManualLock: Boolean,
+        plannedAbyssFrac: Double = -1.0,
+    ) {
         val tCore = if (activeScene == FszScene.CORE_6D) 1.0 else 0.0
         val tWhisper = if (activeScene == FszScene.WHISPER_RUSH) 1.0 else 0.0
         val tHollow = if (activeScene == FszScene.HOLLOW_TWIN) 1.0 else 0.0
@@ -700,7 +878,11 @@ internal class FszMusicDirector {
             if (isManualLock) {
                 1.0
             } else {
-                val frac = (sceneElapsedSeconds / ABYSS_MAX_SEC).coerceIn(0.0, 1.0)
+                val frac = if (plannedAbyssFrac >= 0.0) {
+                    plannedAbyssFrac.coerceIn(0.0, 1.0)
+                } else {
+                    (sceneElapsedSeconds / ABYSS_MAX_SEC).coerceIn(0.0, 1.0)
+                }
                 min(1.0, sin(PI * frac) * 1.35).coerceIn(0.0, 1.0)
             }
         } else {

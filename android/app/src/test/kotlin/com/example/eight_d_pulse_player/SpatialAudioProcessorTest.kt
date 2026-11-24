@@ -1424,4 +1424,190 @@ class SpatialAudioProcessorTest {
             }
         }
     }
+
+    @Test
+    fun fszProducerPlannerChoreographsAllArchetypesWithTenSecondLookaheadAndSeekSync() {
+        val binDur = 0.5f
+
+        fun makeMap(
+            durationSec: Int,
+            fill: (t: Float) -> FloatArray, // [mid, side, sub, vocal, high, kickFlux, vocOnset, vocSustain]
+        ): FszSongFeatureMap {
+            val n = (durationSec / binDur).toInt()
+            val energy = FloatArray(n)
+            val mid = FloatArray(n)
+            val side = FloatArray(n)
+            val sub = FloatArray(n)
+            val vocal = FloatArray(n)
+            val high = FloatArray(n)
+            val kick = FloatArray(n)
+            val onset = FloatArray(n)
+            val sustain = FloatArray(n)
+            for (i in 0 until n) {
+                val v = fill(i * binDur)
+                mid[i] = v[0]; side[i] = v[1]
+                energy[i] = sqrt(v[0] * v[0] + v[1] * v[1])
+                sub[i] = v[2]; vocal[i] = v[3]; high[i] = v[4]
+                kick[i] = v[5]; onset[i] = v[6]; sustain[i] = v[7]
+            }
+            return FszSongFeatureMap(binDur, durationSec.toFloat(), energy, mid, side, sub, vocal, high, kick, onset, sustain)
+        }
+
+        fun sceneDurations(board: FszSongStoryboard): Map<FszScene, Float> {
+            val acc = HashMap<FszScene, Float>()
+            for (c in board.cues) {
+                acc[c.scene] = (acc[c.scene] ?: 0f) + (c.endSec - c.startSec)
+            }
+            return acc
+        }
+
+        fun maxConsecutiveCoreSec(board: FszSongStoryboard): Float {
+            var worst = 0f
+            var cur = 0f
+            for (c in board.cues) {
+                if (c.scene == FszScene.CORE_6D) {
+                    cur += (c.endSec - c.startSec)
+                    if (cur > worst) worst = cur
+                } else {
+                    cur = 0f
+                }
+            }
+            return worst
+        }
+
+        // 1. CONTINUOUS-VOCAL BALLAD ("ca sĩ hát nguyên bài" — narrow ~4 dB dynamics, wall-to-wall singing 95% of track!):
+        //    MUST NEVER stall in CORE_6D! Must paint rich, varied narrative arc (>=3 distinct effects,
+        //    Hát bè on Chorus peaks, Sát tai / Ngồi giữa ban nhạc on Verses, 0s Beat Gravity on drumless ballad!).
+        run {
+            val balladMap = makeMap(180) { t ->
+                when {
+                    t < 6f -> floatArrayOf(0.11f, 0.08f, 0.02f, 0.02f, 0.03f, 0.0f, 0.2f, 0.70f) // Piano intro
+                    t < 42f -> floatArrayOf(0.16f, 0.06f, 0.03f, 0.11f, 0.03f, 0.2f, 1.2f, 0.72f) // Verse 1 (intimate vocal)
+                    t < 52f -> floatArrayOf(0.19f, 0.09f, 0.04f, 0.13f, 0.04f, 0.4f, 1.3f, 0.75f) // Pre-chorus lift
+                    t < 82f -> floatArrayOf(0.24f, 0.11f, 0.05f, 0.17f, 0.05f, 0.5f, 1.4f, 0.80f) // Chorus 1 (soaring vocal)
+                    t < 118f -> floatArrayOf(0.17f, 0.10f, 0.03f, 0.12f, 0.04f, 0.3f, 1.3f, 0.74f) // Verse 2 (wider acoustic)
+                    t < 134f -> floatArrayOf(0.13f, 0.07f, 0.02f, 0.09f, 0.02f, 0.1f, 1.0f, 0.78f) // Tender Bridge
+                    t < 166f -> floatArrayOf(0.25f, 0.12f, 0.05f, 0.18f, 0.05f, 0.6f, 1.4f, 0.82f) // Final Climax Chorus
+                    else -> floatArrayOf(0.12f, 0.06f, 0.02f, 0.08f, 0.02f, 0.0f, 0.8f, 0.76f) // Soft vocal outro
+                }
+            }
+            val board = FszProducerPlanner.buildStoryboard("ballad_1", balladMap)
+            val durs = sceneDurations(board)
+            val nonCoreSec = durs.filterKeys { it != FszScene.CORE_6D }.values.sum()
+            val nonCoreRatio = nonCoreSec / board.totalDurationSec
+            val distinctEffects = durs.filter { it.key != FszScene.CORE_6D && it.value >= 3.0f }.keys
+            val maxCore = maxConsecutiveCoreSec(board)
+            println("FSZ_PRODUCER_AUDIT ballad archetype=${board.archetype.wireName} cues=${board.cues.size} nonCore=${"%.1f".format(nonCoreRatio * 100)}% maxCore=${"%.1f".format(maxCore)}s effects=${distinctEffects.map { it.wireName }} hollow=${"%.1f".format(durs[FszScene.HOLLOW_TWIN] ?: 0f)}s gravity=${"%.1f".format(durs[FszScene.BEAT_GRAVITY] ?: 0f)}s")
+            assertEquals("Continuous-vocal ballad must classify as CONTINUOUS_VOCAL_BALLAD", FszTrackArchetype.CONTINUOUS_VOCAL_BALLAD, board.archetype)
+            assertTrue("Ballad must stay actively choreographed (nonCore >= 45%, got $nonCoreRatio)", nonCoreRatio >= 0.45f)
+            assertTrue("Ballad must NEVER stall > 13s in CORE_6D (maxCore=$maxCore)", maxCore <= 13.0f)
+            assertTrue("Ballad must showcase >= 3 distinct effects (got $distinctEffects)", distinctEffects.size >= 3)
+            assertTrue("Ballad must feature Hát bè on sustained lyrical choruses", (durs[FszScene.HOLLOW_TWIN] ?: 0f) >= 8.0f)
+            assertEquals("Drumless ballad must NOT trigger BEAT_GRAVITY", 0.0f, durs[FszScene.BEAT_GRAVITY] ?: 0f, 0.01f)
+        }
+
+        // 2. EDM / BASS DROP TRACK (Drop 1 @ 45s, Drop 2 @ 105s):
+        //    Must detect BOTH Drops accurately, set up Pre-Drop Underwater/Abyss tension BEFORE Beat 1,
+        //    snap wide open to CORE_6D Drop Impact right at Drop, and ride BEAT_GRAVITY on the drop groove!
+        run {
+            val edmMap = makeMap(150) { t ->
+                when {
+                    t < 15f -> floatArrayOf(0.14f, 0.10f, 0.04f, 0.02f, 0.04f, 1.0f, 0.2f, 0.50f) // Intro groove
+                    t < 35f -> floatArrayOf(0.16f, 0.09f, 0.05f, 0.09f, 0.04f, 1.3f, 1.4f, 0.68f) // Vocal verse
+                    t < 45f -> floatArrayOf(0.14f, 0.10f, 0.06f, 0.04f, 0.03f, 0.8f, 0.5f, 0.55f) // Pre-Drop 1 valley/build!
+                    t < 75f -> floatArrayOf(0.32f, 0.22f, 0.16f, 0.05f, 0.11f, 2.2f, 0.5f, 0.50f) // HUGE DROP 1!
+                    t < 95f -> floatArrayOf(0.12f, 0.09f, 0.03f, 0.08f, 0.02f, 0.3f, 1.1f, 0.72f) // Quiet melodic breakdown
+                    t < 105f -> floatArrayOf(0.15f, 0.10f, 0.06f, 0.04f, 0.03f, 0.9f, 0.6f, 0.55f) // Pre-Drop 2 build!
+                    t < 135f -> floatArrayOf(0.34f, 0.23f, 0.17f, 0.05f, 0.12f, 2.3f, 0.5f, 0.50f) // HUGE DROP 2!
+                    else -> floatArrayOf(0.11f, 0.08f, 0.03f, 0.02f, 0.03f, 0.4f, 0.2f, 0.50f) // Outro
+                }
+            }
+            val board = FszProducerPlanner.buildStoryboard("edm_1", edmMap)
+            val durs = sceneDurations(board)
+            val drop1At45 = board.dropTimesSec.any { abs(it - 45f) <= 0.5f }
+            val drop2At105 = board.dropTimesSec.any { abs(it - 105f) <= 0.5f }
+            val cueAtDrop1 = board.cues[board.cueIndexAt(45.5f)]
+            val cueBeforeDrop1 = board.cues[board.cueIndexAt(42.0f)]
+            val hasPreDropSetup = board.cues.any { it.isPreDropSetup && (it.scene == FszScene.UNDERWATER_DIVE || it.scene == FszScene.ABYSS_VACUUM) }
+            println("FSZ_PRODUCER_AUDIT edm archetype=${board.archetype.wireName} drops=${board.dropTimesSec.toList()} beforeDrop1=${cueBeforeDrop1.scene.wireName} atDrop1=${cueAtDrop1.scene.wireName}(impact=${cueAtDrop1.isDropImpact}) gravity=${"%.1f".format(durs[FszScene.BEAT_GRAVITY] ?: 0f)}s")
+            assertEquals("EDM track must classify as EDM_BASS_DROP", FszTrackArchetype.EDM_BASS_DROP, board.archetype)
+            assertTrue("EDM Producer must pinpoint BOTH Drops within +/-0.5s (45.0s & 105.0s, got=${board.dropTimesSec.toList()})", drop1At45 && drop2At105)
+            assertTrue("EDM Producer must craft a Pre-Drop tension setup (Underwater/Abyss) before Drop", hasPreDropSetup)
+            assertEquals("EDM Drop 1 at 45.5s must explode wide open on CORE_6D impact", FszScene.CORE_6D, cueAtDrop1.scene)
+            assertTrue("EDM Drops must feature BEAT_GRAVITY groove riding", (durs[FszScene.BEAT_GRAVITY] ?: 0f) >= 12.0f)
+        }
+
+        // 3. FAST-FLOW RAP / HIP-HOP TRACK:
+        //    MUST classify as RAP_HIPHOP and allocate EXACTLY 0.0s of HOLLOW_TWIN across the entire song!
+        run {
+            val rapMap = makeMap(160) { t ->
+                when {
+                    t < 10f -> floatArrayOf(0.15f, 0.10f, 0.06f, 0.02f, 0.04f, 1.4f, 0.3f, 0.50f)
+                    t < 75f -> floatArrayOf(0.22f, 0.12f, 0.09f, 0.13f, 0.06f, 1.7f, 4.4f, 0.32f) // Rapid-fire rap verse 1
+                    t < 95f -> floatArrayOf(0.18f, 0.11f, 0.07f, 0.10f, 0.05f, 1.5f, 3.8f, 0.36f) // Rap hook
+                    else -> floatArrayOf(0.23f, 0.12f, 0.09f, 0.14f, 0.06f, 1.8f, 4.6f, 0.30f) // Rapid-fire rap verse 2
+                }
+            }
+            val board = FszProducerPlanner.buildStoryboard("rap_1", rapMap)
+            val durs = sceneDurations(board)
+            val hollowSec = durs[FszScene.HOLLOW_TWIN] ?: 0f
+            val nonCoreSec = durs.filterKeys { it != FszScene.CORE_6D }.values.sum()
+            println("FSZ_PRODUCER_AUDIT rap archetype=${board.archetype.wireName} hollow=${"%.1f".format(hollowSec)}s nonCore=${"%.1f".format(nonCoreSec)}s effects=${durs.filter { it.key != FszScene.CORE_6D && it.value > 0f }.keys.map { it.wireName }}")
+            assertEquals("Rap track must classify as RAP_HIPHOP", FszTrackArchetype.RAP_HIPHOP, board.archetype)
+            assertEquals("Rap track must STRICTLY allocate 0.0s of Hát bè (HOLLOW_TWIN)", 0.0f, hollowSec, 0.001f)
+            assertTrue("Rap track must still actively choreograph Beat Gravity / Band / etc.", nonCoreSec >= 60.0f)
+        }
+
+        // 4. FULL-BAND POP/ROCK WITH WIDE GUITAR SOLO + LIVE DIRECTOR INTEGRATION, 10s LOOKAHEAD & INSTANT SEEK:
+        run {
+            val bandMap = makeMap(165) { t ->
+                when {
+                    t < 10f -> floatArrayOf(0.13f, 0.11f, 0.03f, 0.02f, 0.04f, 0.8f, 0.2f, 0.55f) // Intro
+                    t < 38f -> floatArrayOf(0.18f, 0.14f, 0.05f, 0.10f, 0.05f, 1.2f, 1.6f, 0.66f) // Band Verse 1
+                    t < 68f -> floatArrayOf(0.26f, 0.16f, 0.07f, 0.16f, 0.07f, 1.5f, 1.4f, 0.78f) // Soaring Chorus 1
+                    t < 82f -> floatArrayOf(0.18f, 0.14f, 0.05f, 0.10f, 0.05f, 1.2f, 1.5f, 0.65f) // Verse 2
+                    t < 102f -> floatArrayOf(0.16f, 0.19f, 0.04f, 0.02f, 0.07f, 1.0f, 0.3f, 0.55f) // WIDE GUITAR SOLO!
+                    t < 118f -> floatArrayOf(0.10f, 0.08f, 0.02f, 0.05f, 0.02f, 0.2f, 0.9f, 0.72f) // Quiet Bridge
+                    t < 150f -> floatArrayOf(0.28f, 0.17f, 0.08f, 0.17f, 0.07f, 1.6f, 1.4f, 0.80f) // Final Chorus
+                    else -> floatArrayOf(0.11f, 0.09f, 0.02f, 0.02f, 0.03f, 0.2f, 0.2f, 0.55f) // Outro
+                }
+            }
+            val board = FszProducerPlanner.buildStoryboard("rock_1", bandMap)
+            val durs = sceneDurations(board)
+            val soloCues = board.cues.filter { it.endSec > 84f && it.startSec < 100f }.map { it.scene }
+            println("FSZ_PRODUCER_AUDIT fullBand archetype=${board.archetype.wireName} soloCues=${soloCues.map { it.wireName }} studio=${"%.1f".format(durs[FszScene.STUDIO_MONITORS] ?: 0f)}s hollow=${"%.1f".format(durs[FszScene.HOLLOW_TWIN] ?: 0f)}s")
+            assertEquals("Full-band pop/rock track must classify as FULL_BAND_POP_ROCK", FszTrackArchetype.FULL_BAND_POP_ROCK, board.archetype)
+            assertTrue("Wide Guitar Solo (84..100s) must showcase STUDIO_MONITORS (got $soloCues)", soloCues.contains(FszScene.STUDIO_MONITORS))
+            assertTrue("Soaring Choruses must showcase HOLLOW_TWIN", (durs[FszScene.HOLLOW_TWIN] ?: 0f) >= 8.0f)
+
+            // Live FszMusicDirector integration: attach storyboard, verify 10s lookahead telemetry, instant seek, and manual lock override!
+            val dir = FszMusicDirector()
+            dir.attachStoryboard(board)
+            val dt = 256.0 / 48000.0
+            // Seek directly into the first non-CORE cue and verify immediate activation & UI snapshot!
+            val firstStunt = board.cues.first { it.scene != FszScene.CORE_6D }
+            dir.setTrackPositionSeconds((firstStunt.startSec + 0.5f).toDouble())
+            for (step in 0 until (2.5 / dt).toInt()) {
+                dir.analyzeBlock(0.20f, 0.14f, 0.05f, 0.12f, 0.05f, dt)
+            }
+            assertEquals("Director must follow attached storyboard cue after instant seek", firstStunt.scene, dir.activeScene)
+            val snap = dir.snapshotForUi()
+            assertEquals(true, snap["storyboardReady"])
+            assertEquals("fullBand", snap["archetype"])
+            assertTrue("UI snapshot must expose cueCount > 5", (snap["cueCount"] as Int) > 5)
+
+            // Verify 10-second forward lookahead right before a cue transition!
+            val nextChange = board.cues.first { it.startSec > firstStunt.endSec - 0.1f && it.scene != firstStunt.scene }
+            dir.setTrackPositionSeconds((nextChange.startSec - 4.0f).toDouble())
+            dir.analyzeBlock(0.20f, 0.14f, 0.05f, 0.12f, 0.05f, dt)
+            assertEquals("10s Lookahead must report exact upcoming nextScene", nextChange.scene, dir.nextPlannedScene)
+            assertTrue("10s Lookahead countdown must be ~4s (got=${dir.nextCueInSec})", dir.nextCueInSec in 3.5..4.5)
+
+            // Verify manual audition lock ALWAYS overrides storyboard immediately!
+            dir.lockedScene = FszScene.UNDERWATER_DIVE
+            dir.analyzeBlock(0.20f, 0.14f, 0.05f, 0.12f, 0.05f, dt)
+            assertEquals("Manual audition lock must override storyboard immediately", FszScene.UNDERWATER_DIVE, dir.activeScene)
+            dir.lockedScene = null
+        }
+    }
 }

@@ -501,9 +501,40 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     fun currentConfig(): SpatialConfigSnapshot = pendingConfig
 
+    @Volatile
+    private var currentFszTrackId: String? = null
+
     fun setFszLockedScene(scene: FszScene?) {
         fszDirector.lockedScene = scene
     }
+
+    fun setFszTrackContext(trackId: String?, initialPositionMs: Long) {
+        val changed = trackId != currentFszTrackId
+        currentFszTrackId = trackId
+        if (changed) {
+            fszDirector.reset(clearLock = false, clearStoryboard = true)
+        }
+        fszDirector.setTrackPositionSeconds(initialPositionMs.coerceAtLeast(0L) / 1000.0)
+    }
+
+    fun setFszSeekPositionMs(positionMs: Long) {
+        fszDirector.setTrackPositionSeconds(positionMs.coerceAtLeast(0L) / 1000.0)
+    }
+
+    fun setFszScanning(trackId: String, scanning: Boolean) {
+        if (currentFszTrackId == trackId) {
+            fszDirector.setScanningStoryboard(scanning)
+        }
+    }
+
+    internal fun setFszStoryboard(trackId: String, storyboard: FszSongStoryboard?) {
+        if (currentFszTrackId == trackId) {
+            fszDirector.attachStoryboard(storyboard)
+        }
+    }
+
+    fun hasFszStoryboardFor(trackId: String): Boolean =
+        currentFszTrackId == trackId && fszDirector.storyboard?.trackId == trackId
 
     fun readFszTelemetryMap(): Map<String, Any?> = fszDirector.snapshotForUi()
 
@@ -597,7 +628,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
         clearDspDelayLines()
-        fszDirector.reset()
+        // Keep the full-song Producer storyboard & trackPositionSec intact across seeks!
+        fszDirector.reset(clearLock = false, clearStoryboard = false)
         dspStateCleared = true
         if (phaseResetRequested) {
             phaseRad = 0.0
@@ -608,7 +640,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         clearDspDelayLines()
-        fszDirector.reset()
+        currentFszTrackId = null
+        fszDirector.reset(clearLock = false, clearStoryboard = true)
         if (nativeHandle != 0L) {
             NativeSpatialDsp.nativeDestroy(nativeHandle)
             nativeHandle = 0L

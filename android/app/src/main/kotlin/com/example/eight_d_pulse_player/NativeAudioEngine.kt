@@ -147,10 +147,48 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                         "lockedScene" to snap["lockedScene"],
                         "weights" to snap["weights"],
                         "beatPulse" to snap["beatPulse"],
+                        "storyboardReady" to snap["storyboardReady"],
+                        "scanning" to snap["scanning"],
+                        "archetype" to snap["archetype"],
+                        "section" to snap["section"],
+                        "nextScene" to snap["nextScene"],
+                        "nextCueInSec" to snap["nextCueInSec"],
+                        "nextDropInSec" to snap["nextDropInSec"],
+                        "cueCount" to snap["cueCount"],
                     ),
                 )
             }
             mainHandler.postDelayed(this, 120L)
+        }
+    }
+
+    private fun isFszMode(config: SpatialConfigSnapshot): Boolean =
+        config.eightDEnabled && !config.liveSpaceEnabled && config.spatialPattern == SpatialPatternKind.FSZ
+
+    private fun syncFszProducerForDeck(
+        deck: AudioDeck,
+        mediaId: String?,
+        path: String?,
+        positionMs: Long,
+        config: SpatialConfigSnapshot,
+    ) {
+        deck.processor.setFszTrackContext(mediaId, positionMs)
+        if (mediaId == null || path.isNullOrBlank() || !isFszMode(config)) {
+            if (deck === activeDeck) {
+                FszTrackAnalyzer.cancelActiveScan()
+            }
+            return
+        }
+        if (deck.processor.hasFszStoryboardFor(mediaId)) return
+
+        val cached = FszTrackAnalyzer.getCachedStoryboard(mediaId, path)
+        if (cached != null) {
+            deck.processor.setFszStoryboard(mediaId, cached)
+            return
+        }
+        deck.processor.setFszScanning(mediaId, true)
+        FszTrackAnalyzer.analyzeActiveTrack(mediaId, path) { board ->
+            deck.processor.setFszStoryboard(mediaId, board)
         }
     }
 
@@ -476,6 +514,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     }
 
     private fun releaseAllDecks() {
+        FszTrackAnalyzer.cancelActiveScan()
         cancelStartWatchdog()
         cancelVolumeFade()
         mainHandler.removeCallbacks(crossfadeTickRunnable)
@@ -717,6 +756,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             p.getMediaItemAt(nextIdx).localConfiguration?.uri == uri
 
         deck.processor.resetPhase()
+        syncFszProducerForDeck(deck, mediaId, path, initialPositionMs, config)
         applySpatialAndSpeedFor(deck, config)
         p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.volume = volume
@@ -810,6 +850,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
     }
 
     private fun handleStop(result: MethodChannel.Result) {
+        FszTrackAnalyzer.cancelActiveScan()
         cancelStartWatchdog()
         cancelVolumeFade()
         cancelCrossfadeInternal(restoreActiveVolume = false)
@@ -841,6 +882,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         val deck = activeDeck
         val p = deck?.player
         if (deck != null && p != null && p.mediaItemCount > 0) {
+            deck.processor.setFszSeekPositionMs(positionMs)
             p.seekTo(positionMs)
             if (p.playWhenReady && !p.isPlaying) {
                 armStartWatchdog(deck, activeMediaId, positionMs)
@@ -899,6 +941,16 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                 applyOffloadPreference(deck, enable = false, smoothFade = deck.player.isPlaying)
             }
             applySpatialAndSpeedFor(deck, config)
+            val curId = activeMediaId
+            val curPath = activeTrackPath
+            if (curId != null && !curPath.isNullOrBlank() && isFszMode(config)) {
+                val curPosMs = deck.player.currentPosition.coerceAtLeast(0L)
+                if (!deck.processor.hasFszStoryboardFor(curId)) {
+                    syncFszProducerForDeck(deck, curId, curPath, curPosMs, config)
+                } else {
+                    deck.processor.setFszSeekPositionMs(curPosMs)
+                }
+            }
         }
         result.success(playbackSnapshot(deck?.player))
     }
@@ -946,6 +998,9 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         val nextConfig = SpatialConfigSnapshot.fromChannelMap(trackMap["spatialConfig"] as? Map<*, *>)
         val nextHasSegments = trackMap["hasSegments"] as? Boolean ?: false
         rememberTrackConfig(nextMediaId, nextConfig, nextHasSegments)
+        if (isFszMode(nextConfig)) {
+            FszTrackAnalyzer.prefetchNextTrack(nextMediaId, path)
+        }
 
         if (p.mediaItemCount > nextIdx + 1) {
             p.removeMediaItems(nextIdx + 1, p.mediaItemCount)
@@ -1023,6 +1078,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         // never contends with Hardware Offload.
         applyOffloadPreference(incoming, enable = false, smoothFade = false)
         incoming.processor.resetPhase()
+        syncFszProducerForDeck(incoming, nextMediaId, path, 0L, nextConfig)
         applySpatialAndSpeedFor(incoming, nextConfig)
         incoming.player.repeatMode = Player.REPEAT_MODE_OFF
         incoming.player.volume = 0f
@@ -1327,9 +1383,11 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
                     // Apply preloaded song's 8D/LiveSpace DSP and Sonic speed/pitch synchronously (0ms).
                     deck.processor.resetPhase()
+                    val nextTrackPath = mediaItem.localConfiguration?.uri?.path
+                    syncFszProducerForDeck(deck, mediaId, nextTrackPath, 0L, config)
                     applySpatialAndSpeedFor(deck, config)
                     activeMediaId = mediaId
-                    activeTrackPath = mediaItem.localConfiguration?.uri?.path
+                    activeTrackPath = nextTrackPath
 
                     val currentIdx = p.currentMediaItemIndex
                     if (currentIdx > 0) {
@@ -1356,6 +1414,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     }
                 }
                 Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> {
+                    deck.processor.setFszSeekPositionMs(0L)
                     emitEvent(
                         mapOf(
                             "type" to "trackLooped",

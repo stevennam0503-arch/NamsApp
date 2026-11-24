@@ -1997,7 +1997,7 @@ class _EightDTuningSheetState extends State<_EightDTuningSheet> {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              'Giữ đè fsz hoặc chạm đây để soi & nghe thử 6 chiêu Đạo diễn',
+                              'Giữ đè fsz hoặc chạm đây để soi & nghe thử 7 chiêu Đạo diễn',
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
@@ -2507,7 +2507,7 @@ const List<_FszEffectDescriptor> _fszEffectsCatalog = [
   _FszEffectDescriptor(
     id: 'hollowTwin',
     title: 'Song ca',
-    subtitle: 'Tắt xoay 8D · 2 ca sĩ Trái & Phải',
+    subtitle: 'Tắt xoay · Trái hát chính, Phải bè trầm ấm',
     icon: Icons.people_alt_rounded,
     color: Color(0xFF7CE8FF),
   ),
@@ -2517,6 +2517,13 @@ const List<_FszEffectDescriptor> _fszEffectsCatalog = [
     subtitle: 'Rút bass vào hang sâu rồi bung mạnh',
     icon: Icons.cyclone_rounded,
     color: Color(0xFF8C9EFF),
+  ),
+  _FszEffectDescriptor(
+    id: 'underwater',
+    title: 'Dưới nước',
+    subtitle: 'Lặn sâu 580Hz ấm áp, ngoi lên khi Drop',
+    icon: Icons.water_rounded,
+    color: Color(0xFF26C6DA),
   ),
   _FszEffectDescriptor(
     id: 'beatGravity',
@@ -2638,7 +2645,7 @@ class _FszDirectorDeckSheetState extends State<_FszDirectorDeckSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Đạo diễn fsz · 6 Hiệu ứng',
+                          'Đạo diễn fsz · 7 Hiệu ứng',
                           style:
                               Theme.of(context).textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.w700,

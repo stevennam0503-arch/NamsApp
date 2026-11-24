@@ -449,18 +449,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             erTapR[i] = (ER_MS_R[i] * 0.001 * sr).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
         }
 
-        // `fsz` 6-effect fallback coefficients matching spatial_dsp.cpp 1:1.
+        // `fsz` 7-effect fallback coefficients matching spatial_dsp.cpp 1:1.
         gvHpAlpha = (1.0 - exp(-TWO_PI * 220.0 / sr)).toFloat()
         gvBpAlpha = (1.0 - exp(-TWO_PI * 5600.0 / sr)).toFloat()
         ghostDelayA = (0.0055 * sr).toFloat()
-        ghostBaseB = (0.0260 * sr).toFloat()
-        ghostGrainWin = max(128.0, 0.0360 * sr).toFloat()
-        ghostPitchInc = 0.0092845f / ghostGrainWin
-        gWarmAlpha = (1.0 - exp(-TWO_PI * 340.0 / sr)).toFloat()
-        gBrightHpAlpha = (1.0 - exp(-TWO_PI * 360.0 / sr)).toFloat()
-        gDarkAlphaL = (1.0 - exp(-TWO_PI * 4600.0 / sr)).toFloat()
-        gDarkAlphaR = (1.0 - exp(-TWO_PI * 7800.0 / sr)).toFloat()
-        gContraAlpha = (1.0 - exp(-TWO_PI * 1600.0 / sr)).toFloat()
+        ghostBaseB = (0.0240 * sr).toFloat()
+        ghostGrainWin = max(256.0, 0.0480 * sr).toFloat()
+        ghostPitchInc = 0.5f / ghostGrainWin
+        gWarmAlpha = (1.0 - exp(-TWO_PI * 1800.0 / sr)).toFloat()
+        gBrightHpAlpha = (1.0 - exp(-TWO_PI * 110.0 / sr)).toFloat()
+        gDarkAlphaL = (1.0 - exp(-TWO_PI * 2600.0 / sr)).toFloat()
+        gDarkAlphaR = (1.0 - exp(-TWO_PI * 2300.0 / sr)).toFloat()
+        gContraAlpha = (1.0 - exp(-TWO_PI * 1500.0 / sr)).toFloat()
         abyssHpAlpha = (1.0 - exp(-TWO_PI * 195.0 / sr)).toFloat()
         bandVocShelfAlpha = (1.0 - exp(-TWO_PI * 2800.0 / sr)).toFloat()
         xtcTap = (0.00027 * sr).roundToInt().coerceIn(1, XTC_BUF_SIZE - 2)
@@ -1021,7 +1021,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                     var mainL = dirInL
                     var mainR = dirInR
 
-                    // Song ca (HOLLOW_TWIN): 96% hollowed center -> Left warm @ 5.5ms vs Right bright +16c @ 44ms!
+                    // Song ca (HOLLOW_TWIN): bright foreground Lead (Left, 0 dB) vs softer octave-down baritone Partner (Right, -4.8 dB)!
                     var ghostOutL = 0f
                     var ghostOutR = 0f
                     if (ghostMix > 1e-4f) {
@@ -1031,10 +1031,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
                         val rawA = readGhostFractionalDelay(ghostBuf, lGhostW, ghostDelayA)
                         lgWarmLp += gWarmAlpha * (rawA - lgWarmLp)
-                        lgDarkLpL += gDarkAlphaL * (rawA - lgDarkLpL)
-                        val warmA = lgDarkLpL + lgWarmLp * 0.28f
-                        val apA = 0.55f * warmA + lgApZ1L
-                        lgApZ1L = warmA - 0.55f * apA
+                        val leadA = rawA + (rawA - lgWarmLp) * 0.30f
+                        val apA = 0.50f * leadA + lgApZ1L
+                        lgApZ1L = leadA - 0.50f * apA
 
                         lPitchPhase += ghostPitchInc
                         if (lPitchPhase >= 1.0f) lPitchPhase -= 1.0f
@@ -1043,23 +1042,27 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                         if (phB >= 1.0f) phB -= 1.0f
                         val wA = 0.5f * (1.0f - cos(TWO_PI * phA.toDouble()).toFloat())
                         val wB = 1.0f - wA
-                        val dA = ghostBaseB + (1.0f - phA) * ghostGrainWin
-                        val dB = ghostBaseB + (1.0f - phB) * ghostGrainWin
-                        val pitchedB =
+                        val dA = ghostBaseB + phA * ghostGrainWin
+                        val dB = ghostBaseB + phB * ghostGrainWin
+                        val octDownB =
                             wA * readGhostFractionalDelay(ghostBuf, lGhostW, dA) +
                                 wB * readGhostFractionalDelay(ghostBuf, lGhostW, dB)
 
-                        lgBrightHpLp += gBrightHpAlpha * (pitchedB - lgBrightHpLp)
-                        lgDarkLpR += gDarkAlphaR * (pitchedB - lgDarkLpR)
-                        val brightB = lgDarkLpR - lgBrightHpLp * 0.26f + (pitchedB - lgDarkLpR) * 0.25f
-                        val apB = -0.55f * brightB + lgApZ1R
-                        lgApZ1R = brightB + 0.55f * apB
+                        lgBrightHpLp += gBrightHpAlpha * (octDownB - lgBrightHpLp)
+                        val cleanOctB = octDownB - lgBrightHpLp
+                        lgDarkLpR += gDarkAlphaR * (cleanOctB - lgDarkLpR)
+                        val rawB48 = readGhostFractionalDelay(ghostBuf, lGhostW, ghostBaseB + 0.5f * ghostGrainWin)
+                        lgDarkLpL += gDarkAlphaL * (rawB48 - lgDarkLpL)
+                        val airBreathB = rawB48 - lgDarkLpL
+                        val partnerB = lgDarkLpR * 1.15f + airBreathB * 0.22f
+                        val apB = -0.55f * partnerB + lgApZ1R
+                        lgApZ1R = partnerB + 0.55f * apB
 
                         lgContraLpL += gContraAlpha * (apA - lgContraLpL)
                         lgContraLpR += gContraAlpha * (apB - lgContraLpR)
 
-                        ghostOutL = (apA * 0.94f + lgContraLpR * 0.14f) * ghostMix * gain
-                        ghostOutR = (apB * 1.12f + lgContraLpL * 0.14f) * ghostMix * gain
+                        ghostOutL = (apA * 1.06f + lgContraLpR * 0.12f) * ghostMix * gain
+                        ghostOutR = (apB * 0.76f + lgContraLpL * 0.11f) * ghostMix * gain
                     }
                     lGhostW = (lGhostW + 1) and GHOST_MASK
 
@@ -1182,8 +1185,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
                     directL = sumL
                     directR = sumR
-                    revFeedL = pinL + ghostOutL * 0.35f + bandVocOut * 0.18f
-                    revFeedR = pinR + ghostOutR * 0.35f + bandVocOut * 0.18f
+                    revFeedL = pinL + ghostOutL * 0.20f + bandVocOut * 0.18f
+                    revFeedR = pinR + ghostOutR * 0.72f + bandVocOut * 0.18f
                 } else if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) {
                     lbassLpL += lbassAlpha * (inL - lbassLpL)
                     lbassLpR += lbassAlpha * (inR - lbassLpR)
@@ -1691,15 +1694,16 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     }
 
     /**
-     * `fsz` — 6-Effect Curated Music-Reactive Spatial Director + Manual Audition Deck.
+     * `fsz` — 7-Effect Curated Music-Reactive Spatial Director + Manual Audition Deck.
      *
      * Every rotating scene strictly obeys 1.0x of the user's outer `orbitSpeedSeconds` slider!
      *   1. WHISPER_RUSH    ("Sát tai")                 : Hyper-close bone-dry ASMR ear-hugging sweep
-     *   2. HOLLOW_TWIN     ("Song ca")                 : Frozen 8D + 96% hollowed center -> 2 real singers L vs R
+     *   2. HOLLOW_TWIN     ("Song ca")                 : Frozen 8D + bright foreground Lead L vs softer -12st baritone Partner R
      *   3. ABYSS_VACUUM    ("Hố đen hút xa")           : 195 Hz suction + 2.1 kHz collapse into cathedral reverb
-     *   4. BEAT_GRAVITY    ("Nhịp đập theo bass")      : Overhead 9.2 kHz dome + chest sub pulsing on kicks
-     *   5. BAND_SURROUND   ("Ngồi giữa ban nhạc")      : Stationary front-center vocal + 360° orbiting band
-     *   6. STUDIO_MONITORS ("Loa phòng thu trước mặt") : Frozen 8D + 0.27 ms Binaural Crossfeed + 6-tap studio room
+     *   4. UNDERWATER_DIVE ("Dưới nước")               : Live Space resonant 520 Hz (Q=1.12) liquid dive orbiting at 1.0x
+     *   5. BEAT_GRAVITY    ("Nhịp đập theo bass")      : Overhead 9.2 kHz dome + chest sub pulsing on kicks
+     *   6. BAND_SURROUND   ("Ngồi giữa ban nhạc")      : Stationary front-center vocal + 360° orbiting band
+     *   7. STUDIO_MONITORS ("Loa phòng thu trước mặt") : Frozen 8D + 0.27 ms Binaural Crossfeed + 6-tap studio room
      */
     private fun evaluateFszTargets(cfg: SpatialConfigSnapshot) {
         val profile = cfg.outputProfile
@@ -1709,6 +1713,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val wWhisper = fszDirector.wWhisper
         val wHollow = fszDirector.wHollowTwin
         val wAbyss = fszDirector.wAbyss
+        val wUnderwater = fszDirector.wUnderwater
         val wGravity = fszDirector.wBeatGravity
         val wBand = fszDirector.wBandSurround
         val wStudio = fszDirector.wStudioMonitors
@@ -1767,12 +1772,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         // Scene pan width:
         // - Stationary stages ("Song ca" & "Loa phòng thu trước mặt") freeze pan at 0.0!
-        // - Rotating scenes ("Nền", "Sát tai", "Hố đen", "Nhịp đập bass", "Ngồi giữa ban nhạc") obey outer cycle!
+        // - Rotating scenes ("Nền", "Sát tai", "Hố đen", "Dưới nước", "Nhịp đập bass", "Ngồi giữa ban nhạc") obey outer cycle!
         val sceneWidthScale =
             1.0 * wCore +
                 1.0 * wWhisper +
                 0.0 * wHollow +
                 (1.0 - 0.45 * abyssDepth) * wAbyss +
+                0.80 * wUnderwater +
                 (0.78 + 0.22 * pulse) * wGravity +
                 1.0 * wBand +
                 0.0 * wStudio
@@ -1780,12 +1786,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val normalizedPan = (bias + effPanWidth * x).coerceIn(-1.0, 1.0)
         val absAz = abs(normalizedPan)
 
-        // 1. Ear-Comfort Isolation ("Sát tai" pushes to -34 dB hyper-close near-ear isolation!).
+        // 1. Ear-Comfort Isolation ("Sát tai" pushes to -34 dB; "Dưới nước" uses fluid 0.22 water conduction!).
         val baseOppFloor =
             0.048 * wCore +
                 0.020 * wWhisper +
                 0.50 * wHollow +
                 0.26 * wAbyss +
+                0.22 * wUnderwater +
                 0.16 * wGravity +
                 0.060 * wBand +
                 0.50 * wStudio
@@ -1796,11 +1803,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         val (panLeft, panRight) = constantPowerPair(normalizedPan, oppositeFloor)
 
-        // 2. Stage Width (dramatically distinct per scene!):
-        //    - "Sát tai": pinpoint 0.08 focus right inside the ear canal!
-        //    - "Ngồi giữa ban nhạc": 1.48x lush stereo band orbiting 360° around stationary lead vocal!
-        //    - "Hố đen hút xa": collapses to tiny far point (0.28) — 100% preserved!
-        //    - "Nhịp đập theo bass": explodes wide (0.58 -> 1.55) on every kick drum hit!
+        // 2. Stage Width (dramatically distinct per scene!).
         val coreSideScale = (0.22 + 1.03 * frontW + 0.65 * upW + 0.45 * backW + 0.40 * downW)
             .coerceIn(0.22, 1.25)
         val sideScale = (
@@ -1808,12 +1811,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 (0.08 + 0.24 * frontW * (1.0 - absAz)) * wWhisper +
                 1.18 * wHollow +
                 (1.0 - 0.72 * abyssDepth) * wAbyss +
+                0.90 * wUnderwater +
                 (0.58 + 0.97 * pulse) * wGravity +
                 1.48 * wBand +
                 1.18 * wStudio
             ).coerceIn(0.08, 1.65)
 
-        // 3. Adaptive Woodworth ITD (0.95 ms near-field ear grazing for "Sát tai"; 0 ms on stationary stages).
+        // 3. Adaptive Woodworth ITD (0.95 ms near-field for "Sát tai"; gentler 0.45 ms underwater).
         val maxItdSec = if (isSpeakerOrCar) {
             0.0
         } else {
@@ -1821,6 +1825,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 0.00095 * wWhisper +
                 0.0 * wHollow +
                 0.00035 * wAbyss +
+                0.00045 * wUnderwater +
                 0.00062 * wGravity +
                 0.00078 * wBand +
                 0.0 * wStudio
@@ -1831,7 +1836,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val itdLeft = if (normalizedPan > 0.0) itdSamples else 0f
         val itdRight = if (normalizedPan < 0.0) itdSamples else 0f
 
-        // 4. Skull Diffraction + Preserved ABYSS_VACUUM 2.1 kHz Suction Collapse!
+        // 4. Skull Diffraction + Preserved ABYSS 2.1 kHz Collapse + Live Space UNDERWATER 520 Hz Liquid Dive!
         val leftShadow = normalizedPan.coerceIn(0.0, 1.0)
         val rightShadow = (-normalizedPan).coerceIn(0.0, 1.0)
         val farSkullHz = when {
@@ -1840,17 +1845,20 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         }
         val baseCenterCut = (16000.0 * (frontW + upW) + 3800.0 * backW + 5400.0 * downW + 16000.0 * absAz) /
             (frontW + upW + backW + downW + absAz).coerceAtLeast(1e-6)
-        val centerCutoffHz = baseCenterCut * (1.0 - 0.88 * abyssDepth) + 2100.0 * (0.88 * abyssDepth)
-        val cutoffL = (centerCutoffHz * (1.0 - leftShadow) + farSkullHz * leftShadow)
-            .coerceIn(900.0, 16000.0)
-        val cutoffR = (centerCutoffHz * (1.0 - rightShadow) + farSkullHz * rightShadow)
-            .coerceIn(900.0, 16000.0)
+        val abyssCut = baseCenterCut * (1.0 - 0.88 * abyssDepth) + 2100.0 * (0.88 * abyssDepth)
+        // Smooth log-frequency glide straight down to 580 Hz (Live Space Underwater resonant liquid dive!).
+        val centerCutoffHz = exp(ln(abyssCut.coerceAtLeast(380.0)) * (1.0 - wUnderwater) + ln(580.0) * wUnderwater)
+        val effFarSkullHz = exp(ln(farSkullHz.coerceAtLeast(380.0)) * (1.0 - wUnderwater) + ln(530.0) * wUnderwater)
+        val cutoffL = (centerCutoffHz * (1.0 - leftShadow) + effFarSkullHz * leftShadow)
+            .coerceIn(380.0, 16000.0)
+        val cutoffR = (centerCutoffHz * (1.0 - rightShadow) + effFarSkullHz * rightShadow)
+            .coerceIn(380.0, 16000.0)
 
         val baseCenterBq = (0.85 * backW + 0.68 * downW).coerceIn(0.0, 0.88)
-        val centerBqWet = max(baseCenterBq * (1.0 - abyssDepth), 0.88 * abyssDepth)
+        val centerBqWet = max(max(baseCenterBq * (1.0 - abyssDepth), 0.88 * abyssDepth), 0.98 * wUnderwater)
         val sideBqPeak = 0.86 * (1.0 - wWhisper) + 0.96 * wWhisper
-        val bqWetL = max(centerBqWet, sideBqPeak * leftShadow).coerceIn(0.0, 0.96)
-        val bqWetR = max(centerBqWet, sideBqPeak * rightShadow).coerceIn(0.0, 0.96)
+        val bqWetL = max(centerBqWet, sideBqPeak * leftShadow).coerceIn(0.0, 0.98)
+        val bqWetR = max(centerBqWet, sideBqPeak * rightShadow).coerceIn(0.0, 0.98)
 
         // 5. Dual-Stage KEMAR Pinna HRTF (each scene has a distinct spectral fingerprint!).
         val centerPresence = (1.0 - 0.65 * absAz).coerceIn(0.25, 1.0)
@@ -1865,11 +1873,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val coreP2Q = 1.2 * frontW + 1.4 * backW + 1.6 * upW + 1.8 * downW
         val coreP2Gain = (1.5 * frontW - 4.5 * backW + 6.5 * upW - 7.5 * downW) * pinnaScale
 
-        val pNorm = (corePinnaWeight + wWhisper + abyssDepth + wGravity + wStudio + wHollow).coerceAtLeast(1e-6)
+        val pNorm = (corePinnaWeight + wWhisper + abyssDepth + wUnderwater + wGravity + wStudio + wHollow)
+            .coerceAtLeast(1e-6)
         val p1LogFreq = (
             coreP1Log * corePinnaWeight +
                 ln(185.0) * wWhisper +
                 ln(1100.0) * abyssDepth +
+                ln(320.0) * wUnderwater +
                 ln(5000.0) * wGravity +
                 ln(3050.0) * wStudio +
                 ln(3000.0) * wHollow
@@ -1878,6 +1888,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreP1Q * corePinnaWeight +
                 0.85 * wWhisper +
                 0.90 * abyssDepth +
+                0.95 * wUnderwater +
                 1.80 * wGravity +
                 1.05 * wStudio +
                 1.10 * wHollow
@@ -1886,6 +1897,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreP1Gain * corePinnaWeight +
                 (3.8 * expressiveness) * wWhisper +
                 (-3.0 * expressiveness) * abyssDepth +
+                (1.8 * expressiveness) * wUnderwater +
                 (-4.5 * expressiveness) * wGravity +
                 (2.8 * expressiveness) * wStudio +
                 0.0 * wHollow
@@ -1895,6 +1907,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreP2Log * corePinnaWeight +
                 ln(5800.0) * wWhisper +
                 ln(6500.0) * abyssDepth +
+                ln(4500.0) * wUnderwater +
                 ln(9200.0) * wGravity +
                 ln(7800.0) * wStudio +
                 ln(8500.0) * wHollow
@@ -1903,6 +1916,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreP2Q * corePinnaWeight +
                 1.25 * wWhisper +
                 1.20 * abyssDepth +
+                1.20 * wUnderwater +
                 1.50 * wGravity +
                 1.45 * wStudio +
                 1.30 * wHollow
@@ -1911,6 +1925,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreP2Gain * corePinnaWeight +
                 (3.4 * expressiveness) * wWhisper +
                 (-2.8 * expressiveness) * abyssDepth +
+                0.0 * wUnderwater +
                 ((4.2 + 2.0 * pulse) * expressiveness) * wGravity +
                 (-4.2 * expressiveness) * wStudio +
                 0.0 * wHollow
@@ -1919,7 +1934,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         // 6. Adaptive Space:
         //    - "Sát tai": 0.0 ER & 0.0 Reverb (100% bone-dry condenser mic right on your ear!)
         //    - "Hố đen hút xa": 100% preserved velvety 0.95 cathedral cavern
-        //    - "Loa phòng thu trước mặt": rich 0.34 6-tap studio room ER + crisp 0.11 room tail!
+        //    - "Dưới nước": authentic Live Space liquid tank (reverbWet=0.16, roomSize=0.52, damp=0.85)
+        //    - "Loa phòng thu trước mặt": rich 0.46 6-tap studio room ER + crisp 0.11 room tail!
         val coreEr = (0.030 * frontW + 0.025 * absAz + 0.10 * backW + 0.09 * upW + 0.085 * downW).coerceIn(0.0, 0.12)
         val erWet = if (isSpeakerOrCar) {
             0.0
@@ -1929,6 +1945,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                     0.0 * wWhisper +
                     0.08 * wHollow +
                     (0.05 + 0.12 * abyssDepth) * wAbyss +
+                    0.04 * wUnderwater +
                     (0.04 + 0.17 * pulse) * wGravity +
                     0.46 * wStudio
                 ).coerceIn(0.0, 0.48)
@@ -1937,32 +1954,40 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val reverbWet = (
             coreRev * (wCore + 0.85 * wBand) +
                 0.0 * wWhisper +
-                0.09 * wHollow +
+                0.11 * wHollow +
                 (0.20 + 0.28 * abyssDepth * expressiveness) * wAbyss +
+                0.16 * wUnderwater +
                 (0.03 + 0.11 * pulse) * wGravity +
                 0.11 * wStudio
             ).coerceIn(0.0, 0.49)
         val roomSize = (
             (0.58 + 0.14 * backW + 0.08 * upW) * (wCore + wWhisper + wGravity + wBand) +
-                0.62 * wHollow +
+                0.66 * wHollow +
                 0.95 * wAbyss +
+                0.52 * wUnderwater +
                 0.50 * wStudio
             ).coerceIn(0.45, 0.96)
         val damp = (
             (0.55 + 0.18 * backW + 0.15 * downW) * (wCore + wWhisper + wGravity + wBand) +
-                0.50 * wHollow +
+                0.48 * wHollow +
                 0.46 * wAbyss +
+                0.85 * wUnderwater +
                 0.54 * wStudio
-            ).coerceIn(0.20, 0.80)
-        val width = (0.90 * (1.0 - wAbyss - wStudio) + 1.0 * (wAbyss + wStudio)).coerceIn(0.85, 1.0)
+            ).coerceIn(0.20, 0.90)
+        val width = (
+            0.90 * (1.0 - wAbyss - wStudio - wUnderwater) +
+                1.0 * (wAbyss + wStudio) +
+                0.82 * wUnderwater
+            ).coerceIn(0.75, 1.0)
 
-        // 7. Dynamics & Headroom Staging (tight loudness parity + intimate near-ear surge for "Sát tai"!).
+        // 7. Dynamics & Headroom Staging (tight loudness parity across all 7 effects!).
         val warmthGain = 10.0.pow(cfg.warmthDb / 20.0).coerceIn(0.7, 1.4)
         val headroomGain = 10.0.pow(-1.8 / 20.0)
         val coreProxDb = 2.2 * absAz + 1.1 * frontW - 3.4 * backW - 0.6 * upW - 0.4 * downW
         val dampCoreProx = (1.0 - 0.80 * abyssDepth) *
             (1.0 - 0.95 * wWhisper) *
             (1.0 - 0.95 * wHollow) *
+            (1.0 - 0.95 * wUnderwater) *
             (1.0 - 0.95 * wStudio) *
             (1.0 - 0.85 * wGravity) *
             (1.0 - 0.35 * wBand)
@@ -1970,18 +1995,20 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             coreProxDb * dampCoreProx +
                 (-0.6 + 1.5 * absAz) * wWhisper * expressiveness -
                 3.4 * abyssDepth +
+                4.6 * wUnderwater +
                 (-0.4 + 1.5 * pulse) * wGravity -
                 0.6 * wBand +
                 2.8 * wStudio
-        val bodyVoiceGain = (warmthGain * headroomGain * 10.0.pow(sceneBodyDb / 20.0)).coerceIn(0.1, 1.16)
+        val bodyVoiceGain = (warmthGain * headroomGain * 10.0.pow(sceneBodyDb / 20.0)).coerceIn(0.1, 1.38)
 
         val bassElevDb =
             (-3.0 * upW + 2.4 * downW - 1.0 * backW) * dampCoreProx -
                 3.2 * abyssDepth +
+                3.4 * wUnderwater +
                 (2.2 + 1.8 * pulse) * wGravity +
                 1.2 * dropPunch * wCore +
                 2.0 * wStudio
-        val bassVoiceGain = (warmthGain * headroomGain * 10.0.pow(bassElevDb / 20.0)).coerceIn(0.1, 1.28)
+        val bassVoiceGain = (warmthGain * headroomGain * 10.0.pow(bassElevDb / 20.0)).coerceIn(0.1, 1.38)
 
         // 8. Dedicated C++17 Stunt Engine Mixes.
         val carSafe = if (isSpeakerOrCar) 0.45 else 1.0
@@ -1997,7 +2024,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         tgtBassGain = bassVoiceGain.toFloat()
         tgtCutoffHzL = cutoffL
         tgtCutoffHzR = cutoffR
-        tgtResonance = 0.72
+        tgtResonance = 0.72 * (1.0 - wUnderwater) + 1.12 * wUnderwater
         tgtBiquadWetL = bqWetL.toFloat()
         tgtBiquadWetR = bqWetR.toFloat()
         tgtReverbWet = reverbWet.toFloat()

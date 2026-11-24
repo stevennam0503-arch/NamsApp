@@ -9,11 +9,11 @@ import kotlin.math.sqrt
 
 /**
  * Spatial choreography scenes orchestrated by the `fsz` Music-Reactive Director.
- * Contains 1 home base (`CORE_6D`) + 6 curated, unmistakable psychoacoustic effects.
+ * Contains 1 home base (`CORE_6D`) + 7 curated, unmistakable psychoacoustic effects.
  *
  * Orbit speed rule:
- * - Every rotating scene (`CORE_6D`, `WHISPER_RUSH`, `ABYSS_VACUUM`, `BEAT_GRAVITY`, `BAND_SURROUND`)
- *   strictly obeys 1.0x of the user's outer `orbitSpeedSeconds` slider!
+ * - Every rotating scene (`CORE_6D`, `WHISPER_RUSH`, `ABYSS_VACUUM`, `UNDERWATER_DIVE`,
+ *   `BEAT_GRAVITY`, `BAND_SURROUND`) strictly obeys 1.0x of the user's outer `orbitSpeedSeconds` slider!
  * - Stationary stage scenes (`HOLLOW_TWIN`, `STUDIO_MONITORS`) freeze 8D rotation (`0.0x`).
  */
 enum class FszScene(val wireName: String) {
@@ -23,11 +23,14 @@ enum class FszScene(val wireName: String) {
     /** "Sát tai": Hyper-close bone-dry ASMR micro-on-ear sweep (1.0x outer cycle). */
     WHISPER_RUSH("whisper"),
 
-    /** "Song ca": Frozen 8D + 96% hollowed center split into 2 distinct Left/Right singers. */
+    /** "Song ca": Frozen 8D + bright foreground Lead (Left) vs softer octave-down baritone Duet Partner (Right). */
     HOLLOW_TWIN("hollowTwin"),
 
     /** "Hố đen hút xa": Black-hole 195 Hz suction into infinite dark reverb (1.0x outer cycle). */
     ABYSS_VACUUM("abyss"),
+
+    /** "Dưới nước": Live Space resonant 520 Hz underwater dive orbiting gently at 1.0x, surfacing on Drop! */
+    UNDERWATER_DIVE("underwater"),
 
     /** "Nhịp đập theo bass": Overhead air dome + chest sub-bass pulsing on kicks (1.0x outer cycle). */
     BEAT_GRAVITY("beatGravity"),
@@ -44,6 +47,7 @@ enum class FszScene(val wireName: String) {
             "whisper" -> WHISPER_RUSH
             "hollowTwin" -> HOLLOW_TWIN
             "abyss" -> ABYSS_VACUUM
+            "underwater" -> UNDERWATER_DIVE
             "beatGravity" -> BEAT_GRAVITY
             "bandSurround" -> BAND_SURROUND
             "studioMonitors" -> STUDIO_MONITORS
@@ -80,6 +84,8 @@ internal class FszMusicDirector {
         private const val HOLLOW_MAX_SEC = 7.8
         private const val ABYSS_MIN_SEC = 3.8
         private const val ABYSS_MAX_SEC = 7.8
+        private const val UNDERWATER_MIN_SEC = 4.0
+        private const val UNDERWATER_MAX_SEC = 7.8
         private const val GRAVITY_MIN_SEC = 4.5
         private const val GRAVITY_MAX_SEC = 8.2
         private const val BAND_MIN_SEC = 4.8
@@ -103,6 +109,7 @@ internal class FszMusicDirector {
     @Volatile var wWhisper: Double = 0.0; private set
     @Volatile var wHollowTwin: Double = 0.0; private set
     @Volatile var wAbyss: Double = 0.0; private set
+    @Volatile var wUnderwater: Double = 0.0; private set
     @Volatile var wBeatGravity: Double = 0.0; private set
     @Volatile var wBandSurround: Double = 0.0; private set
     @Volatile var wStudioMonitors: Double = 0.0; private set
@@ -164,6 +171,7 @@ internal class FszMusicDirector {
     private var confirmWhisper: Double = 0.0
     private var confirmHollow: Double = 0.0
     private var confirmAbyss: Double = 0.0
+    private var confirmUnderwater: Double = 0.0
     private var confirmGravity: Double = 0.0
     private var confirmBand: Double = 0.0
     private var confirmStudio: Double = 0.0
@@ -172,6 +180,7 @@ internal class FszMusicDirector {
     private var cdWhisper: Double = 0.0
     private var cdHollow: Double = 0.0
     private var cdAbyss: Double = 0.0
+    private var cdUnderwater: Double = 0.0
     private var cdGravity: Double = 0.0
     private var cdBand: Double = 0.0
     private var cdStudio: Double = 0.0
@@ -186,6 +195,7 @@ internal class FszMusicDirector {
         wWhisper = if (initial == FszScene.WHISPER_RUSH) 1.0 else 0.0
         wHollowTwin = if (initial == FszScene.HOLLOW_TWIN) 1.0 else 0.0
         wAbyss = if (initial == FszScene.ABYSS_VACUUM) 1.0 else 0.0
+        wUnderwater = if (initial == FszScene.UNDERWATER_DIVE) 1.0 else 0.0
         wBeatGravity = if (initial == FszScene.BEAT_GRAVITY) 1.0 else 0.0
         wBandSurround = if (initial == FszScene.BAND_SURROUND) 1.0 else 0.0
         wStudioMonitors = if (initial == FszScene.STUDIO_MONITORS) 1.0 else 0.0
@@ -233,6 +243,7 @@ internal class FszMusicDirector {
         confirmWhisper = 0.0
         confirmHollow = 0.0
         confirmAbyss = 0.0
+        confirmUnderwater = 0.0
         confirmGravity = 0.0
         confirmBand = 0.0
         confirmStudio = 0.0
@@ -241,6 +252,7 @@ internal class FszMusicDirector {
         cdWhisper = 0.0
         cdHollow = 0.0
         cdAbyss = 0.0
+        cdUnderwater = 0.0
         cdGravity = 0.0
         cdBand = 0.0
         cdStudio = 0.0
@@ -257,6 +269,7 @@ internal class FszMusicDirector {
             FszScene.WHISPER_RUSH.wireName to wWhisper,
             FszScene.HOLLOW_TWIN.wireName to wHollowTwin,
             FszScene.ABYSS_VACUUM.wireName to wAbyss,
+            FszScene.UNDERWATER_DIVE.wireName to wUnderwater,
             FszScene.BEAT_GRAVITY.wireName to wBeatGravity,
             FszScene.BAND_SURROUND.wireName to wBandSurround,
             FszScene.STUDIO_MONITORS.wireName to wStudioMonitors,
@@ -288,6 +301,7 @@ internal class FszMusicDirector {
         cdWhisper = max(0.0, cdWhisper - dt)
         cdHollow = max(0.0, cdHollow - dt)
         cdAbyss = max(0.0, cdAbyss - dt)
+        cdUnderwater = max(0.0, cdUnderwater - dt)
         cdGravity = max(0.0, cdGravity - dt)
         cdBand = max(0.0, cdBand - dt)
         cdStudio = max(0.0, cdStudio - dt)
@@ -460,6 +474,13 @@ internal class FszMusicDirector {
                         transitionTo(FszScene.CORE_6D, isDropRelease = musicReturned)
                     }
                 }
+                FszScene.UNDERWATER_DIVE -> {
+                    val pastMin = sceneElapsedSeconds >= UNDERWATER_MIN_SEC
+                    val surfaced = fastRelEnergy > 1.12 || kickRateHz > 2.2
+                    if (sceneElapsedSeconds >= UNDERWATER_MAX_SEC || (pastMin && surfaced)) {
+                        transitionTo(FszScene.CORE_6D, isDropRelease = surfaced)
+                    }
+                }
                 FszScene.WHISPER_RUSH -> {
                     val pastMin = sceneElapsedSeconds >= WHISPER_MIN_SEC
                     val surged = fastRelEnergy > 1.18 || kickRateHz > 2.4 || vocalDominance < 0.14
@@ -510,14 +531,26 @@ internal class FszMusicDirector {
             return
         }
 
-        // 6. Currently in CORE_6D: accumulate confirmation hysteresis across all 6 signature scenes.
+        // 6. Currently in CORE_6D: accumulate confirmation hysteresis across all 7 signature scenes.
         val steadyRelax = if (sceneElapsedSeconds > 12.0) 0.85 else 1.0
+        val highRatio = medHigh / medFloor
 
         val abyssCond = !isHeavySubMoment &&
             kickRateHz < 1.30 &&
             total > 0.006 &&
-            ((relEnergy < (0.70 / steadyRelax).coerceAtMost(0.78) && vocalDominance < 0.24) || relEnergy < 0.42)
+            ((relEnergy < (0.70 / steadyRelax).coerceAtMost(0.78) && vocalDominance < 0.24 && subRatio < 0.26) || relEnergy < 0.42)
         confirmAbyss = updateConfirm(confirmAbyss, abyssCond && cdAbyss <= 0.0, dt)
+
+        // UNDERWATER_DIVE ("Dưới nước"): dreamy warm bassy bridge / pre-drop with calmer highs,
+        // surfacing dramatically on Drop!
+        val underwaterCond = !isHeavySubMoment &&
+            total > 0.012 &&
+            subRatio >= 0.24 * steadyRelax &&
+            highRatio < (0.18 / steadyRelax).coerceAtMost(0.22) &&
+            vocalDominance < 0.28 &&
+            kickRateHz < 1.85 &&
+            relEnergy in 0.50..(0.96 / steadyRelax).coerceAtMost(1.02)
+        confirmUnderwater = updateConfirm(confirmUnderwater, underwaterCond && cdUnderwater <= 0.0, dt)
 
         val gravityCond = fastRelEnergy >= 0.96 * steadyRelax &&
             (kickRateHz >= 1.45 * steadyRelax || (subRatio >= 0.28 && rhythmicMotion >= 1.35 * steadyRelax))
@@ -550,10 +583,11 @@ internal class FszMusicDirector {
         confirmWhisper = updateConfirm(confirmWhisper, whisperCond && cdWhisper <= 0.0, dt)
 
         // STUDIO_MONITORS ("Loa phòng thu trước mặt"): genuinely wide spacious instrumental / acoustic passage
-        // (midDominance < 0.54 so normal stereo pop stays in CORE_6D and quiet breakdowns cleanly trigger ABYSS!).
+        // (midDominance < 0.54 and subRatio < 0.26 so quiet breakdowns go to ABYSS and warm bass bridges go to UNDERWATER).
         val studioCond = !isHeavySubMoment &&
             midDominance < (0.54 / steadyRelax).coerceAtMost(0.57) &&
             vocalDominance < 0.24 &&
+            subRatio < 0.26 &&
             kickRateHz < 2.0 &&
             relEnergy in 0.68..1.22
         confirmStudio = updateConfirm(confirmStudio, studioCond && cdStudio <= 0.0, dt)
@@ -570,6 +604,7 @@ internal class FszMusicDirector {
         } else if (breatherDone) {
             when {
                 confirmAbyss >= 0.70 -> transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
+                confirmUnderwater >= 0.72 -> transitionTo(FszScene.UNDERWATER_DIVE, isDropRelease = false)
                 confirmHollow >= 0.68 -> transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false)
                 confirmWhisper >= 0.72 -> transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false)
                 confirmBand >= 0.80 -> transitionTo(FszScene.BAND_SURROUND, isDropRelease = false)
@@ -591,6 +626,7 @@ internal class FszMusicDirector {
             FszScene.WHISPER_RUSH -> cdWhisper = STUNT_COOLDOWN_SEC
             FszScene.HOLLOW_TWIN -> cdHollow = STUNT_COOLDOWN_SEC
             FszScene.ABYSS_VACUUM -> cdAbyss = STUNT_COOLDOWN_SEC
+            FszScene.UNDERWATER_DIVE -> cdUnderwater = STUNT_COOLDOWN_SEC
             FszScene.BEAT_GRAVITY -> cdGravity = STUNT_COOLDOWN_SEC
             FszScene.BAND_SURROUND -> cdBand = STUNT_COOLDOWN_SEC
             FszScene.STUDIO_MONITORS -> cdStudio = STUNT_COOLDOWN_SEC
@@ -604,7 +640,7 @@ internal class FszMusicDirector {
         }
         if (next != FszScene.CORE_6D) {
             confirmWhisper = 0.0; confirmHollow = 0.0; confirmAbyss = 0.0
-            confirmGravity = 0.0; confirmBand = 0.0; confirmStudio = 0.0
+            confirmUnderwater = 0.0; confirmGravity = 0.0; confirmBand = 0.0; confirmStudio = 0.0
         }
     }
 
@@ -613,6 +649,7 @@ internal class FszMusicDirector {
         confirmWhisper = max(0.0, confirmWhisper - decay)
         confirmHollow = max(0.0, confirmHollow - decay)
         confirmAbyss = max(0.0, confirmAbyss - decay)
+        confirmUnderwater = max(0.0, confirmUnderwater - decay)
         confirmGravity = max(0.0, confirmGravity - decay)
         confirmBand = max(0.0, confirmBand - decay)
         confirmStudio = max(0.0, confirmStudio - decay)
@@ -624,6 +661,7 @@ internal class FszMusicDirector {
         val tWhisper = if (activeScene == FszScene.WHISPER_RUSH) 1.0 else 0.0
         val tHollow = if (activeScene == FszScene.HOLLOW_TWIN) 1.0 else 0.0
         val tAbyss = if (activeScene == FszScene.ABYSS_VACUUM) 1.0 else 0.0
+        val tUnderwater = if (activeScene == FszScene.UNDERWATER_DIVE) 1.0 else 0.0
         val tGravity = if (activeScene == FszScene.BEAT_GRAVITY) 1.0 else 0.0
         val tBand = if (activeScene == FszScene.BAND_SURROUND) 1.0 else 0.0
         val tStudio = if (activeScene == FszScene.STUDIO_MONITORS) 1.0 else 0.0
@@ -633,6 +671,7 @@ internal class FszMusicDirector {
             dropReleaseRemaining > 0.0 && activeScene == FszScene.CORE_6D -> 0.30
             activeScene == FszScene.CORE_6D -> 0.78
             activeScene == FszScene.ABYSS_VACUUM -> 1.10
+            activeScene == FszScene.UNDERWATER_DIVE -> 0.65
             else -> 1.02
         }
         val a = alpha(dt, tau)
@@ -640,19 +679,20 @@ internal class FszMusicDirector {
         var wh = wWhisper + a * (tWhisper - wWhisper)
         var ho = wHollowTwin + a * (tHollow - wHollowTwin)
         var ab = wAbyss + a * (tAbyss - wAbyss)
+        var uw = wUnderwater + a * (tUnderwater - wUnderwater)
         var gr = wBeatGravity + a * (tGravity - wBeatGravity)
         var ba = wBandSurround + a * (tBand - wBandSurround)
         var st = wStudioMonitors + a * (tStudio - wStudioMonitors)
 
-        val sum = c + wh + ho + ab + gr + ba + st
+        val sum = c + wh + ho + ab + uw + gr + ba + st
         if (sum > 1e-6) {
             val inv = 1.0 / sum
-            c *= inv; wh *= inv; ho *= inv; ab *= inv
+            c *= inv; wh *= inv; ho *= inv; ab *= inv; uw *= inv
             gr *= inv; ba *= inv; st *= inv
         } else {
-            c = 1.0; wh = 0.0; ho = 0.0; ab = 0.0; gr = 0.0; ba = 0.0; st = 0.0
+            c = 1.0; wh = 0.0; ho = 0.0; ab = 0.0; uw = 0.0; gr = 0.0; ba = 0.0; st = 0.0
         }
-        wCore = c; wWhisper = wh; wHollowTwin = ho; wAbyss = ab
+        wCore = c; wWhisper = wh; wHollowTwin = ho; wAbyss = ab; wUnderwater = uw
         wBeatGravity = gr; wBandSurround = ba; wStudioMonitors = st
 
         // Inside ABYSS_VACUUM: stays deeply pulled-in during manual audition, breathes gracefully in Auto!

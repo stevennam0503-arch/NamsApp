@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -792,7 +793,7 @@ class SpatialAudioProcessorTest {
         // 6b. Wide stereo instrumental passage -> triggers STUDIO_MONITORS AND freezes 8D spin!
         director.reset()
         feedBlocks(5.5, mid = 0.20f, side = 0.10f, sub = 0.06f, vocal = 0.03f, high = 0.04f)
-        feedBlocks(3.5, mid = 0.14f, side = 0.15f, sub = 0.05f, vocal = 0.02f, high = 0.04f)
+        feedBlocks(3.5, mid = 0.14f, side = 0.15f, sub = 0.04f, vocal = 0.02f, high = 0.05f)
         assertEquals(
             "Wide spacious stereo instrumental passage must trigger STUDIO_MONITORS",
             FszScene.STUDIO_MONITORS,
@@ -801,6 +802,28 @@ class SpatialAudioProcessorTest {
         assertTrue(
             "STUDIO_MONITORS must freeze 8D spin cleanly (speedMultiplier=${director.speedMultiplier})",
             director.speedMultiplier < 0.05,
+        )
+
+        // 6b2. Warm bassy mellow bridge -> triggers UNDERWATER_DIVE at 1.0x outer cycle & surfaces on Drop!
+        director.reset()
+        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.06f)
+        feedBlocks(3.2, mid = 0.14f, side = 0.10f, sub = 0.06f, vocal = 0.02f, high = 0.015f)
+        assertEquals(
+            "Warm bassy mellow bridge with calmer highs must trigger UNDERWATER_DIVE",
+            FszScene.UNDERWATER_DIVE,
+            director.activeScene,
+        )
+        assertEquals(
+            "UNDERWATER_DIVE must strictly obey 1.0x outer orbit cycle",
+            1.0,
+            director.speedMultiplier,
+            0.01,
+        )
+        feedBlocks(0.4, mid = 0.36f, side = 0.24f, sub = 0.24f, vocal = 0.08f, high = 0.12f)
+        assertEquals(
+            "Drop surge must immediately surface out of UNDERWATER_DIVE back to CORE_6D",
+            FszScene.CORE_6D,
+            director.activeScene,
         )
 
         // 6c. Clear lead vocal surrounded by rich stereo band -> triggers BAND_SURROUND at 1.0x outer cycle!
@@ -972,12 +995,12 @@ class SpatialAudioProcessorTest {
             assertTrue("Sát tai must stay bone-dry (tail=${max(tL, tR)})", max(tL, tR) < 0.002)
         }
 
-        // 2. "Song ca" (HOLLOW_TWIN): pure mono vocal impulse burst MUST split into TWO clearly time-separated
-        //    singers: Singer A arrives Left (~5.5 ms) BEFORE Singer B arrives Right (~44 ms, past 35 ms Haas)!
+        // 2. "Song ca" (HOLLOW_TWIN): bright foreground Lead (Left, ~5.5 ms) vs softer octave-down baritone
+        //    Duet Partner (Right, ~48 ms past 35 ms Haas, -12 semitones / 0.5x pitch, ~-4.5 dB quieter)!
         run {
             val p = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
             p.setPhaseForTest(PI * 0.5) // frozen 8D even at phase=pi/2!
-            // 18 ms vocal burst of 1 kHz followed by 100 ms silence -> measure Left early vs Right late window!
+            // 18 ms vocal burst of 1 kHz followed by 120 ms silence -> measure Left Lead vs Right Partner!
             val totalFrames = (0.14 * sr).toInt()
             val buf = ByteBuffer.allocateDirect(totalFrames * 2 * 4).order(ByteOrder.nativeOrder())
             val burstFrames = (0.018 * sr).toInt()
@@ -999,10 +1022,50 @@ class SpatialAudioProcessorTest {
                 return sqrt(lSq / n) to sqrt(rSq / n)
             }
             val (earlyL, earlyR) = winRms(6, 24)
-            val (lateL, lateR) = winRms(34, 68)
-            println("FSZ_AUDIT songCa early(6..24ms)=(L=${"%.4f".format(earlyL)},R=${"%.4f".format(earlyR)}) late(34..68ms)=(L=${"%.4f".format(lateL)},R=${"%.4f".format(lateR)})")
-            assertTrue("Song ca Singer A must appear strongly LEFT in early window (L=$earlyL, R=$earlyR)", earlyL > earlyR * 2.5 && earlyL > 0.05)
-            assertTrue("Song ca Singer B must appear strongly RIGHT past 35ms Haas boundary (L=$lateL, R=$lateR)", lateR > lateL * 2.0 && lateR > 0.04)
+            val (lateL, lateR) = winRms(34, 74)
+            println("FSZ_AUDIT songCa early(6..24ms)=(L=${"%.4f".format(earlyL)},R=${"%.4f".format(earlyR)}) late(34..74ms)=(L=${"%.4f".format(lateL)},R=${"%.4f".format(lateR)}) lead/partner=${"%.2f".format(earlyL / max(1e-9, lateR))}")
+            assertTrue("Song ca Lead Singer A must appear strongly LEFT in early window (L=$earlyL, R=$earlyR)", earlyL > earlyR * 2.5 && earlyL > 0.05)
+            assertTrue("Song ca Partner Singer B must appear strongly RIGHT past 35ms Haas boundary (L=$lateL, R=$lateR)", lateR > lateL * 1.8 && lateR > 0.03)
+            assertTrue("Song ca Lead (Left) must sit clearly louder than Backing Partner (Right) (earlyL=$earlyL, lateR=$lateR)", earlyL > lateR * 1.30)
+
+            // Verify TRUE -12 semitones octave-down pitch on Right Partner (1000 Hz centered input -> strong 500 Hz on Right)!
+            val pPitch = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+            pPitch.queueInput(makeSineFloat(24000, sr, freqHz = 1000.0, amplitude = 0.4f))
+            val pOut = readFloatStereo(pPitch.output)
+            fun dftMagRight(freqHz: Double): Double {
+                var re = 0.0; var im = 0.0
+                val startF = 10000; val endF = 22000
+                for (f in startF until endF) {
+                    val sample = pOut[f * 2 + 1].toDouble()
+                    val ang = 2.0 * PI * freqHz * f / sr
+                    re += sample * cos(ang)
+                    im -= sample * sin(ang)
+                }
+                return sqrt(re * re + im * im) / (endF - startF)
+            }
+            val right500 = dftMagRight(500.0)
+            val right1000 = dftMagRight(1000.0)
+            println("FSZ_AUDIT songCa rightPitch 500Hz=${"%.4f".format(right500)} vs 1000Hz=${"%.4f".format(right1000)} ratio=${"%.2f".format(right500 / max(1e-9, right1000))}")
+            assertTrue("Song ca Right Partner must sing a full octave lower (500 Hz > 1000 Hz: $right500 vs $right1000)", right500 > right1000 * 1.5 && right500 > 0.02)
+        }
+
+        // 2b. "Dưới nước" (UNDERWATER_DIVE): authentic Live Space resonant 520 Hz liquid dive!
+        //     Preserves warm 320 Hz while heavily attenuating 3200 Hz treble (> 12 dB)!
+        run {
+            val pLow = makeProcessorLockedTo(FszScene.UNDERWATER_DIVE, orbitSec = 60)
+            pLow.setPhaseForTest(0.0); pLow.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            pLow.queueInput(makeSineFloat(16000, sr, freqHz = 320.0, amplitude = 0.4f))
+            val (l320, r320) = measureStereoRms(readFloatStereo(pLow.output), skipFrames = 4000)
+            val rms320 = 0.5 * (l320 + r320)
+
+            val pHi = makeProcessorLockedTo(FszScene.UNDERWATER_DIVE, orbitSec = 60)
+            pHi.setPhaseForTest(0.0); pHi.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            pHi.queueInput(makeSineFloat(16000, sr, freqHz = 3200.0, amplitude = 0.4f))
+            val (l3k2, r3k2) = measureStereoRms(readFloatStereo(pHi.output), skipFrames = 4000)
+            val rms3k2 = 0.5 * (l3k2 + r3k2)
+            val waterRatio = rms320 / max(1e-9, rms3k2)
+            println("FSZ_AUDIT underwater 320Hz=${"%.4f".format(rms320)} vs 3200Hz=${"%.4f".format(rms3k2)} ratio=${"%.1f".format(waterRatio)}")
+            assertTrue("Dưới nước must preserve warm 320 Hz while submerging 3.2 kHz treble (> 5x, got $waterRatio)", waterRatio > 5.0 && rms320 > 0.15)
         }
 
         // 3. "Hố đen hút xa" (ABYSS_VACUUM): heavy 80 Hz suction + lush cathedral reverb tail (preserved 100%!).

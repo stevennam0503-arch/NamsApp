@@ -15,6 +15,13 @@ class PulseAudioHandler extends BaseAudioHandler
   }) : _dormantAfter = dormantAfter {
     _playerManager.onQueueChanged = _onQueueChanged;
     _playerManager.onSongChanged = _onSongChanged;
+    _playerManager.onDurationChanged = (_) {
+      final song = _playerManager.currentSong;
+      if (song != null && !_dormant) {
+        _publishMediaItem(song, force: true);
+        _publishPlaybackState(force: true);
+      }
+    };
     _playerManager.onPositionDiscontinuity =
         () => _publishPlaybackState(force: true);
     final previousOnPlayingChanged = _playerManager.onPlayingChanged;
@@ -224,8 +231,17 @@ class PulseAudioHandler extends BaseAudioHandler
     _publishPlaybackState();
   }
 
+  Duration _resolvedDurationFor(Song song) {
+    if (_playerManager.currentSong?.id == song.id &&
+        _playerManager.duration > Duration.zero) {
+      return _playerManager.duration;
+    }
+    return song.duration;
+  }
+
   String _songMediaKey(Song song) =>
-      '${song.id}|${song.title}|${song.artist}|${song.durationMs}|'
+      '${song.id}|${song.title}|${song.artist}|'
+      '${_resolvedDurationFor(song).inMilliseconds}|'
       '${song.path}|${song.fileModifiedMs}|${song.fileSizeBytes}';
 
   void _publishMediaItem(Song song, {bool force = false}) {
@@ -243,7 +259,7 @@ class PulseAudioHandler extends BaseAudioHandler
         id: song.id.toString(),
         title: song.title,
         artist: song.artist,
-        duration: song.duration,
+        duration: _resolvedDurationFor(song),
         extras: {'path': song.path},
       );
 
@@ -263,8 +279,12 @@ class PulseAudioHandler extends BaseAudioHandler
     final processingState =
         idle || _dormant || _playerManager.currentSong == null
             ? AudioProcessingState.idle
-            : AudioProcessingState.ready;
-    final speed = _playerManager.playbackSpeed;
+            : (isPlaying && _playerManager.isBuffering
+                ? AudioProcessingState.buffering
+                : AudioProcessingState.ready);
+    final speed = isPlaying && processingState == AudioProcessingState.ready
+        ? _playerManager.playbackSpeed
+        : 0.0;
     final position = _playerManager.position;
     final duration = _playerManager.duration;
     final now = DateTime.now();

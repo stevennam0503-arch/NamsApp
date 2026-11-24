@@ -1610,4 +1610,117 @@ class SpatialAudioProcessorTest {
             dir.lockedScene = null
         }
     }
+
+    @Test
+    fun onConfigureNextFormatDoesNotCorruptInFlightDrainBeforeFlush() {
+        val processor = SpatialAudioProcessor()
+        val formatA = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
+        assertEquals(formatA, processor.configure(formatA))
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+        // Feed first chunk of Track A (stereo 48kHz PCM16, 512 frames = 2048 bytes).
+        val chunkA1 = makeSinePcm16(512, sampleRate = 48000, channels = 2)
+        processor.queueInput(chunkA1)
+        assertEquals(2048, processor.output.remaining())
+        // Drain output buffer.
+        val outA1 = processor.output
+        outA1.position(outA1.limit())
+
+        // Media3 DefaultAudioSink.configure(nextFormat) calls onConfigure(formatB) BEFORE
+        // draining the remaining Track A buffers through queueInput(), and only calls flush() after!
+        val formatB = AudioProcessor.AudioFormat(44100, 1, C.ENCODING_PCM_FLOAT)
+        val negotiatedB = processor.configure(formatB)
+        assertEquals(AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_FLOAT), negotiatedB)
+
+        // Drain Track A's remaining stereo PCM16 buffer BEFORE flush():
+        // previously this mutated isFloatPcm=true / inputChannels=1 early and threw BufferUnderflowException
+        // ("Unexpected runtime error" in ExoPlayer)!
+        val chunkA2 = makeSinePcm16(512, sampleRate = 48000, channels = 2)
+        val expectedA2 = ByteArray(chunkA2.remaining())
+        chunkA2.mark()
+        chunkA2.get(expectedA2)
+        chunkA2.reset()
+
+        processor.queueInput(chunkA2)
+        val outA2 = processor.output
+        assertEquals(expectedA2.size, outA2.remaining())
+        val actualA2 = ByteArray(outA2.remaining())
+        outA2.get(actualA2)
+        assertTrue("Track A drain before flush() must remain bit-exact PCM16 stereo", expectedA2.contentEquals(actualA2))
+
+        // Now flush() promotes Track B (mono 44.1kHz PCM float -> stereo 44.1kHz PCM float).
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        val monoFrames = 256
+        val chunkB = ByteBuffer.allocateDirect(monoFrames * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until monoFrames) {
+            chunkB.putFloat(0.25f)
+        }
+        chunkB.flip()
+        processor.queueInput(chunkB)
+        val outB = processor.output
+        assertEquals(monoFrames * 2 * 4, outB.remaining())
+        val floatsB = readFloatStereo(outB)
+        assertEquals(monoFrames * 2, floatsB.size)
+        for (v in floatsB) {
+            assertEquals(0.25f, v, 1e-5f)
+        }
+
+        // Unsupported next format (e.g. 6-channel 5.1 returning NOT_SET) must also NOT corrupt
+        // draining Track B before flush().
+        val unsupported = AudioProcessor.AudioFormat(48000, 6, C.ENCODING_PCM_16BIT)
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET, processor.configure(unsupported))
+        val chunkB2 = ByteBuffer.allocateDirect(128 * 4).order(ByteOrder.nativeOrder())
+        repeat(128) { chunkB2.putFloat(0.15f) }
+        chunkB2.flip()
+        processor.queueInput(chunkB2)
+        assertEquals(128 * 2 * 4, processor.output.remaining())
+    }
+
+    @Test
+    fun fszDirectorConcurrentTrackContextAndAudioProcessingIsThreadSafe() {
+        val processor = SpatialAudioProcessor()
+        processor.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        processor.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                spatialPattern = SpatialPatternKind.FSZ,
+                orbitSpeedSeconds = 7,
+            ),
+        )
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+        val failures = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+
+        val mainThreadSim = Thread {
+            try {
+                var i = 0
+                while (running.get() && i < 200) {
+                    val id = "track_${i % 5}"
+                    processor.setFszTrackContext(id, (i * 500L))
+                    processor.setFszSeekPositionMs(i * 250L)
+                    processor.readFszTelemetryMap()
+                    i++
+                }
+            } catch (t: Throwable) {
+                failures.add(t)
+            }
+        }
+        mainThreadSim.start()
+
+        try {
+            repeat(80) {
+                val input = makeSineFloat(512, sampleRate = 48000, amplitude = 0.4f)
+                processor.queueInput(input)
+                val samples = readFloatStereo(processor.output)
+                for (s in samples) {
+                    assertFalse("Concurrent fsz context update produced NaN", s.isNaN())
+                }
+            }
+        } finally {
+            running.set(false)
+            mainThreadSim.join(2000)
+        }
+        assertTrue("Unexpected thread-safety failure: $failures", failures.isEmpty())
+    }
 }

@@ -130,6 +130,7 @@ class PlayerManager {
   double _volume = 1;
   bool _initialized = false;
   bool _playing = false;
+  bool _nativeBuffering = false;
   bool _sleepAtTrackEnd = false;
   bool _eightDEnabled = false;
   bool _liveSpaceEnabled = false;
@@ -193,6 +194,7 @@ class PlayerManager {
   void Function(Song? song)? onSongChanged;
   void Function(bool playing)? onPlayingChanged;
   void Function(Duration position, Duration duration)? onPositionChanged;
+  void Function(Duration duration)? onDurationChanged;
   void Function()? onPositionDiscontinuity;
   void Function()? onStateChanged;
   void Function(Song song, Object error)? onPlaybackError;
@@ -224,9 +226,20 @@ class PlayerManager {
   RepeatMode get repeatMode => _repeatMode;
   Set<String> get selectedMoods => Set.unmodifiable(_selectedMoods);
   Song? get currentSong => _currentSong;
-  Duration get position => _position;
+  Duration get position {
+    final adapter = _adapter;
+    if (adapter != null &&
+        _playing &&
+        adapter.hasActiveTrack &&
+        !_crossfading) {
+      return _boundedPosition(adapter.currentPosition);
+    }
+    return _position;
+  }
+
   Duration get duration => _duration;
   bool get isPlaying => _playing;
+  bool get isBuffering => _playing && _nativeBuffering;
   bool get isEightDEnabled => _eightDEnabled;
   bool get isLiveSpaceEnabled => _liveSpaceEnabled;
   AppSettings get activeSpatialSettings => AppSettings(
@@ -315,7 +328,7 @@ class PlayerManager {
 
   PlayerState get playerState => PlayerState(
         currentSongId: _currentSong?.id,
-        positionMs: _position.inMilliseconds,
+        positionMs: position.inMilliseconds,
         queueSongIds: _queue.map((song) => song.id).toList(growable: false),
         shuffleMode: _shuffleMode,
         selectedMoods: Set.unmodifiable(_selectedMoods),
@@ -562,10 +575,26 @@ class PlayerManager {
     }
     return const AudioOffloadPolicy(
       uiActive: false,
-      allowOffload: true,
-      reason: 'eligible',
+      allowOffload: false,
+      reason: 'pcmStabilityLock',
       crossfadeEnabled: false,
     );
+  }
+
+  bool _syncRealDuration(Duration? reportedDuration) {
+    if (reportedDuration == null ||
+        reportedDuration <= Duration.zero ||
+        _currentSong == null) {
+      return false;
+    }
+    if (_duration > Duration.zero &&
+        (reportedDuration - _duration).abs() <
+            const Duration(milliseconds: 500)) {
+      return false;
+    }
+    _duration = reportedDuration;
+    onDurationChanged?.call(_duration);
+    return true;
   }
 
   void _syncOffloadPolicyToAdapter() {
@@ -618,16 +647,32 @@ class PlayerManager {
         }
       case AudioTrackLoopedEvent(:final position):
         _handleAdapterLoopBoundary(position);
-      case AudioGaplessTransitionEvent(:final songId, :final position):
+      case AudioGaplessTransitionEvent(
+          :final songId,
+          :final position,
+          :final duration,
+        ):
         unawaited(
           _runPlaybackOperation(
-            () => _handleAdapterGaplessTransition(songId, position),
+            () => _handleAdapterGaplessTransition(
+              songId,
+              position,
+              reportedDuration: duration,
+            ),
           ),
         );
-      case AudioCrossfadeCompletedEvent(:final songId, :final position):
+      case AudioCrossfadeCompletedEvent(
+          :final songId,
+          :final position,
+          :final duration,
+        ):
         unawaited(
           _runPlaybackOperation(
-            () => _handleAdapterCrossfadeCompleted(songId, position),
+            () => _handleAdapterCrossfadeCompleted(
+              songId,
+              position,
+              reportedDuration: duration,
+            ),
           ),
         );
       case AudioPlaybackErrorEvent(:final songId, :final error):
@@ -647,6 +692,7 @@ class PlayerManager {
         }
         _lastErrorSongId = songId ?? _currentSong?.id;
         _lastErrorGeneration = _playbackGeneration;
+        _nativeBuffering = false;
         final song = _currentSong != null &&
                 (songId == null || _currentSong!.id == songId)
             ? _currentSong
@@ -667,19 +713,41 @@ class PlayerManager {
         _audioOffloadReason = reason;
         if (changed) onOffloadStateChanged?.call();
       case AudioPositionSyncEvent(
-          :final position,
+          position: final syncedPosition,
+          duration: final reportedDuration,
           :final isPlaying,
+          :final playWhenReady,
           :final hasMediaItem,
           :final playbackState,
         ):
-        _position = _boundedPosition(position);
+        final previousPosition = _position;
+        final wasBuffering = _nativeBuffering;
+        final durationChanged = _syncRealDuration(reportedDuration);
+        _position = _boundedPosition(syncedPosition);
+        final nextBuffering =
+            _playing && !_crossfading && playbackState == 2 && (playWhenReady ?? true);
+        _nativeBuffering = nextBuffering;
+        var flippedPaused = false;
         if (_playing && !_startingSong && !_crossfading) {
-          if (hasMediaItem == false ||
-              (playbackState == 1 && isPlaying == false)) {
+          final stoppedOrPausedInNative = hasMediaItem == false ||
+              (playbackState == 1 && isPlaying == false) ||
+              (playbackState == 3 &&
+                  playWhenReady == false &&
+                  isPlaying == false);
+          if (stoppedOrPausedInNative) {
+            _nativeBuffering = false;
             _setPlaying(false);
+            flippedPaused = true;
           }
         }
         _publishPosition();
+        if (!flippedPaused &&
+            ((_position - previousPosition).abs() >=
+                    const Duration(milliseconds: 250) ||
+                _nativeBuffering != wasBuffering ||
+                durationChanged)) {
+          onPositionDiscontinuity?.call();
+        }
       case AudioFszTelemetryEvent(:final telemetry):
         _fszTelemetry.value = telemetry;
     }
@@ -718,8 +786,9 @@ class PlayerManager {
 
   Future<void> _handleAdapterGaplessTransition(
     int songId,
-    Duration position,
-  ) async {
+    Duration position, {
+    Duration? reportedDuration,
+  }) async {
     final previousSong = _currentSong;
     if (previousSong?.id == songId) return;
     final expectedIndex = _queueIndex + 1;
@@ -745,7 +814,10 @@ class PlayerManager {
       _leastPlayedNextCandidateId = null;
     }
     _trimLeastPlayedHistory();
-    _duration = nextSong.duration;
+    _duration = (reportedDuration != null && reportedDuration > Duration.zero)
+        ? reportedDuration
+        : nextSong.duration;
+    _nativeBuffering = false;
     _position = _boundedPosition(position);
     _resetListenClock();
     _resetPlayCountClock();
@@ -774,8 +846,9 @@ class PlayerManager {
 
   Future<void> _handleAdapterCrossfadeCompleted(
     int songId,
-    Duration position,
-  ) async {
+    Duration position, {
+    Duration? reportedDuration,
+  }) async {
     if (!_crossfading) return;
     final previousSong = _currentSong;
     final nextSong =
@@ -814,7 +887,10 @@ class PlayerManager {
       _leastPlayedNextCandidateId = null;
     }
     _trimLeastPlayedHistory();
-    _duration = nextSong.duration;
+    _duration = (reportedDuration != null && reportedDuration > Duration.zero)
+        ? reportedDuration
+        : nextSong.duration;
+    _nativeBuffering = false;
     _position = _boundedPosition(position);
     await _applySpatialSettingsForSong(nextSong);
     _listenAccumulator.resetPosition(_position);
@@ -2967,13 +3043,18 @@ class PlayerManager {
             _setPlaying(false);
             return;
           }
+          _syncRealDuration(adapter.activeTrackDuration);
           if (!startPaused) {
+            final wasAlreadyPlaying = _playing;
             _setPlaying(true);
             _startListenClock();
             _startPlayCountClock();
             if (_eightDEnabled &&
                 !adapter.capabilities.handlesSpatialRotationNatively) {
               _startSpatialRotation();
+            }
+            if (wasAlreadyPlaying) {
+              onPositionDiscontinuity?.call();
             }
           }
           _publishPosition(force: true);
@@ -3221,6 +3302,7 @@ class PlayerManager {
     if (adapter != null) {
       await _waitForAudioDeinit();
       if (_initialized && adapter.hasActiveTrack) {
+        _position = _boundedPosition(adapter.currentPosition);
         await _setAudioSessionActive(true, force: !_playing);
         final resumeGeneration = ++_playbackGeneration;
         await adapter.resume(looping: _shouldLoopCurrentVoice);
@@ -3231,6 +3313,8 @@ class PlayerManager {
           return;
         }
         if (adapter.hasActiveTrack) {
+          _syncRealDuration(adapter.activeTrackDuration);
+          _position = _boundedPosition(adapter.currentPosition);
           _setPlaying(true);
           _startListenClock();
           _startPlayCountClock();
@@ -3239,6 +3323,7 @@ class PlayerManager {
             _startSpatialRotation();
           }
           _syncOffloadPolicyToAdapter();
+          onPositionDiscontinuity?.call();
           return;
         }
       }
@@ -4792,6 +4877,7 @@ class PlayerManager {
       _syncPositionTimer();
     } else {
       _spatialClock.stop();
+      _nativeBuffering = false;
       if (_adapter == null) {
         try {
           _spatialAudioEngine.pauseRotation();
@@ -4838,10 +4924,17 @@ class PlayerManager {
     final adapter = _adapter;
     if (adapter == null || !_initialized || !adapter.hasActiveTrack) return;
     try {
+      final previousPosition = position;
       final pos = await adapter.getPosition();
       if (!_initialized || !adapter.hasActiveTrack) return;
+      final durationChanged = _syncRealDuration(adapter.activeTrackDuration);
       _position = _boundedPosition(pos);
       _publishPosition(force: true);
+      if ((_position - previousPosition).abs() >=
+              const Duration(milliseconds: 250) ||
+          durationChanged) {
+        onPositionDiscontinuity?.call();
+      }
     } on Object {
       // Ignore transient platform channel errors on lifecycle resume.
     }

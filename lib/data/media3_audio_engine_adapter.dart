@@ -45,6 +45,8 @@ class Media3AudioEngineAdapter
   int? _crossfadeNextSongId;
   double _clockSpeed = 1.0;
   int _lastNativeStateVersion = 0;
+  int? _lastPlaybackState;
+  bool? _lastPlayWhenReady;
 
   @override
   String get engineName => 'media3';
@@ -70,6 +72,9 @@ class Media3AudioEngineAdapter
 
   @override
   bool get isCrossfading => _crossfading;
+
+  @override
+  Duration get activeTrackDuration => _activeTrackDuration;
 
   @override
   Duration get currentPosition {
@@ -247,6 +252,8 @@ class Media3AudioEngineAdapter
     _nextTrackDuration = Duration.zero;
     _crossfadeTrackDuration = Duration.zero;
     _crossfadeNextSongId = null;
+    _lastPlaybackState = null;
+    _lastPlayWhenReady = null;
     _clockWatch
       ..stop()
       ..reset();
@@ -474,10 +481,15 @@ class Media3AudioEngineAdapter
             : _nextTrackDuration;
         _nextTrackDuration = Duration.zero;
         _syncClockFromMap(map, fallbackPosition: Duration(milliseconds: posMs));
+        _lastPlaybackState = (map['playbackState'] as num?)?.toInt();
+        _lastPlayWhenReady = map['playWhenReady'] as bool?;
         _events.add(
           AudioGaplessTransitionEvent(
             songId: songId,
             position: Duration(milliseconds: posMs),
+            duration: _activeTrackDuration > Duration.zero
+                ? _activeTrackDuration
+                : null,
           ),
         );
       case 'crossfadeCompleted':
@@ -494,10 +506,15 @@ class Media3AudioEngineAdapter
         _crossfadeTrackDuration = Duration.zero;
         _crossfadeNextSongId = null;
         _syncClockFromMap(map, fallbackPosition: Duration(milliseconds: posMs));
+        _lastPlaybackState = (map['playbackState'] as num?)?.toInt();
+        _lastPlayWhenReady = map['playWhenReady'] as bool?;
         _events.add(
           AudioCrossfadeCompletedEvent(
             songId: songId,
             position: Duration(milliseconds: posMs),
+            duration: _activeTrackDuration > Duration.zero
+                ? _activeTrackDuration
+                : null,
           ),
         );
       case 'playbackError':
@@ -539,20 +556,37 @@ class Media3AudioEngineAdapter
       case 'positionSync':
         final before = currentPosition;
         final wasRunning = _clockRunning;
+        final prevDuration = _activeTrackDuration;
+        final prevPlaybackState = _lastPlaybackState;
+        final prevPlayWhenReady = _lastPlayWhenReady;
         final applied = _syncClockFromMap(map);
         if (!applied) return;
         final after = currentPosition;
         final rawIsPlaying = map['isPlaying'] as bool?;
+        final rawPlayWhenReady = map['playWhenReady'] as bool?;
         final rawHasMediaItem = map['hasMediaItem'] as bool?;
         final rawPlaybackState = (map['playbackState'] as num?)?.toInt();
+        _lastPlaybackState = rawPlaybackState;
+        _lastPlayWhenReady = rawPlayWhenReady;
+        final durationChanged = _activeTrackDuration > Duration.zero &&
+            (prevDuration <= Duration.zero ||
+                (_activeTrackDuration - prevDuration).abs() >=
+                    const Duration(milliseconds: 500));
         if ((after - before).abs() >= const Duration(milliseconds: 80) ||
             !_clockRunning ||
             wasRunning != _clockRunning ||
-            rawHasMediaItem == false) {
+            rawHasMediaItem == false ||
+            rawPlaybackState != prevPlaybackState ||
+            rawPlayWhenReady != prevPlayWhenReady ||
+            durationChanged) {
           _events.add(
             AudioPositionSyncEvent(
               after,
+              duration: _activeTrackDuration > Duration.zero
+                  ? _activeTrackDuration
+                  : null,
               isPlaying: rawIsPlaying,
+              playWhenReady: rawPlayWhenReady,
               hasMediaItem: rawHasMediaItem,
               playbackState: rawPlaybackState,
             ),

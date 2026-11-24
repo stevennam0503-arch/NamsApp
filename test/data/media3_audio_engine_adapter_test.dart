@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:eight_d_pulse_player/data/audio_engine_adapter.dart';
 import 'package:eight_d_pulse_player/data/media3_audio_engine_adapter.dart';
 import 'package:eight_d_pulse_player/data/media_scanner.dart';
 import 'package:eight_d_pulse_player/data/player_manager.dart';
+import 'package:eight_d_pulse_player/data/pulse_audio_handler.dart';
 import 'package:eight_d_pulse_player/data/song_database.dart';
 import 'package:eight_d_pulse_player/data/song_repository.dart';
 import 'package:eight_d_pulse_player/domain/song.dart';
@@ -777,6 +779,145 @@ void main() {
     await Future.wait([nextFuture, pauseFuture]);
     expect(manager.isPlaying, isFalse);
     expect(nativeIsPlaying, isFalse);
+
+    await manager.dispose();
+    await db.close();
+  });
+
+  test(
+      'PulseAudioHandler stays locked to native buffering, discontinuity re-anchor, real ExoPlayer duration, unexpected native pause, and live background position',
+      () async {
+    final platform = _FakeMedia3Platform()..attach();
+    addTearDown(platform.detach);
+    final watch = _FakeStopwatch();
+    final db = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repo = _TestRepository(db);
+    // Simulate a YouTube VBR track whose SQLite metadata duration was misread as 60s
+    // when ExoPlayer's real decoded duration is 210s.
+    await db.synchronize([
+      const Song(
+        id: 1,
+        title: 'SSD',
+        artist: 'Unknown artist',
+        album: '',
+        durationMs: 60000,
+        path: '/music/ssd.mp3',
+        playCount: 0,
+        moodTags: ['Chill'],
+        addedDate: 0,
+      ),
+    ]);
+    final songs = await db.getSongs();
+
+    final adapter = Media3AudioEngineAdapter(clockWatch: watch);
+    final manager = PlayerManager(
+      repo,
+      audioEngine: adapter,
+      random: Random(11),
+    );
+    final handler = PulseAudioHandler(manager);
+    await manager.setCatalog(songs);
+
+    await manager.playFrom(songs, songs.first);
+    expect(manager.isPlaying, isTrue);
+    expect(handler.playbackState.value.processingState, AudioProcessingState.ready);
+    expect(handler.playbackState.value.speed, 1.0);
+
+    // 1. ExoPlayer reports real decoded duration (210s) -> BOTH PlayerManager and
+    // Android notification MediaItem update immediately so the seekbar doesn't run 3.5x fast!
+    platform.emitEvent({
+      'type': 'positionSync',
+      'stateVersion': 10,
+      'songId': songs.first.id,
+      'positionMs': 5000,
+      'durationMs': 210000,
+      'isPlaying': true,
+      'playWhenReady': true,
+      'playbackState': 3,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(manager.duration, const Duration(seconds: 210));
+    expect(handler.mediaItem.value?.duration, const Duration(seconds: 210));
+
+    // 2. Background mode: live position must NEVER freeze at 0:03 even without periodic timer!
+    manager.setUiActive(false);
+    watch.advance(const Duration(seconds: 100));
+    expect(manager.position, const Duration(seconds: 105));
+    expect(manager.playerState.positionMs, 105000);
+
+    // 3. ExoPlayer enters STATE_BUFFERING (e.g. stall / rebuild): notification MUST
+    // pause its seekbar (processingState == buffering, speed == 0.0) while keeping playing == true!
+    platform.emitEvent({
+      'type': 'positionSync',
+      'stateVersion': 11,
+      'songId': songs.first.id,
+      'positionMs': 105000,
+      'durationMs': 210000,
+      'isPlaying': false,
+      'playWhenReady': true,
+      'playbackState': 2,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(manager.isPlaying, isTrue);
+    expect(manager.isBuffering, isTrue);
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.buffering,
+    );
+    expect(handler.playbackState.value.speed, 0.0);
+    expect(handler.playbackState.value.playing, isTrue);
+
+    // 4. ExoPlayer resumes STATE_READY at a re-anchored position (102s) -> notification
+    // MUST immediately snap back to 102s and resume ticking at 1.0x!
+    platform.emitEvent({
+      'type': 'positionSync',
+      'stateVersion': 12,
+      'songId': songs.first.id,
+      'positionMs': 102000,
+      'durationMs': 210000,
+      'isPlaying': true,
+      'playWhenReady': true,
+      'playbackState': 3,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(manager.isBuffering, isFalse);
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.ready,
+    );
+    expect(handler.playbackState.value.speed, 1.0);
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 102),
+    );
+
+    // 5. Unexpected native pause in STATE_READY (playWhenReady == false, isPlaying == false)
+    // MUST flip PlayerManager.isPlaying to false and stop notification seekbar!
+    platform.emitEvent({
+      'type': 'positionSync',
+      'stateVersion': 13,
+      'songId': songs.first.id,
+      'positionMs': 103000,
+      'durationMs': 210000,
+      'isPlaying': false,
+      'playWhenReady': false,
+      'playbackState': 3,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(manager.isPlaying, isFalse);
+    expect(handler.playbackState.value.playing, isFalse);
+    expect(handler.playbackState.value.speed, 0.0);
 
     await manager.dispose();
     await db.close();

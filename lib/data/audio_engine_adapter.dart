@@ -268,20 +268,24 @@ final class AudioGaplessTransitionEvent extends AudioEngineEvent {
   const AudioGaplessTransitionEvent({
     required this.songId,
     this.position = Duration.zero,
+    this.duration,
   });
 
   final int songId;
   final Duration position;
+  final Duration? duration;
 }
 
 final class AudioCrossfadeCompletedEvent extends AudioEngineEvent {
   const AudioCrossfadeCompletedEvent({
     required this.songId,
     this.position = Duration.zero,
+    this.duration,
   });
 
   final int songId;
   final Duration position;
+  final Duration? duration;
 }
 
 final class AudioPlaybackErrorEvent extends AudioEngineEvent {
@@ -309,13 +313,17 @@ final class AudioOffloadStateChangedEvent extends AudioEngineEvent {
 final class AudioPositionSyncEvent extends AudioEngineEvent {
   const AudioPositionSyncEvent(
     this.position, {
+    this.duration,
     this.isPlaying,
+    this.playWhenReady,
     this.hasMediaItem,
     this.playbackState,
   });
 
   final Duration position;
+  final Duration? duration;
   final bool? isPlaying;
+  final bool? playWhenReady;
   final bool? hasMediaItem;
   final int? playbackState;
 }
@@ -375,6 +383,7 @@ abstract interface class AudioEngineAdapter {
   bool get hasActiveTrack;
   bool get isCrossfading;
   Duration get currentPosition;
+  Duration get activeTrackDuration;
 
   Future<void> initialize();
 

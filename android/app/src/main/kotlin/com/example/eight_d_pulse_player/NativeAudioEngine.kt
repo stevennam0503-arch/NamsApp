@@ -238,6 +238,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     p.volume = userVolume
                     p.playWhenReady = true
                     p.play()
+                    emitPositionSync(p)
                     mainHandler.postDelayed(this, START_STALL_RETRY_MS)
                     return
                 }
@@ -457,8 +458,19 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             // AudioFocusCoordinator in Dart (audio_session) owns AudioFocus & becoming-noisy.
             .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ false)
             .setHandleAudioBecomingNoisy(false)
-            // WAKE_MODE_LOCAL automatically releases the WakeLock when sleepingForOffload == true.
+            // With Hardware Audio Offload disabled, WAKE_MODE_LOCAL holds a continuous
+            // partial WakeLock while playing so OEM deep-sleep cannot stall audio.
             .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        built.trackSelectionParameters = built.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(
+                        TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED,
+                    )
+                    .build(),
+            )
             .build()
 
         val deck = AudioDeck(id = id, player = built, processor = processor)
@@ -553,13 +565,14 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
     private fun handleSetOffloadPolicy(call: MethodCall, result: MethodChannel.Result) {
         val activeUi = call.argument<Boolean>("uiActive") ?: uiActive
-        val allowOffload = call.argument<Boolean>("allowOffload") ?: false
-        val reason = call.argument<String>("reason") ?: if (allowOffload) "eligible" else "disabled"
+        val reason = call.argument<String>("reason") ?: "pcm_locked"
         val crossfadeEnabled =
             call.argument<Boolean>("crossfadeEnabled") ?: (reason == "crossfadeEnabled")
 
         uiActive = activeUi
-        offloadPolicyAllowed = allowOffload
+        // Hardware Audio Offload is permanently disabled for rock-solid PCM stability
+        // (avoids OEM AudioTrack DSP stalls, sleepingForOffload WakeLock release, and clock jumps).
+        offloadPolicyAllowed = false
         offloadPolicyReason = reason
         crossfadeEnabledByPolicy = crossfadeEnabled
 
@@ -568,22 +581,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         }
 
         val deck = activeDeck
-        if (allowOffload && !crossfadeEnabled && crossfadeSession == null) {
-            if (!offloadPrefEnabled && deck != null && !deck.player.isPlaying) {
-                // Only engage Hardware Offload while paused/idle or at track start/transition.
-                // Never mutate AudioOffloadMode mid-song while playing to prevent OEM AudioTrack
-                // teardown errors or unexpected pauses when the screen turns off.
-                applyOffloadPreference(deck, enable = true, smoothFade = false)
-            }
-        } else {
-            // Lazy exit on screen wake (reason == "uiActive"): stay in Hardware Offload
-            // while user merely checks the song title or skips plain tracks.
-            // Exit immediately with a smooth ~100ms fade when DSP/speed/pitch/crossfade/segments activate.
-            val requiresImmediatePcm = reason != "uiActive" || crossfadeEnabled
-            if (requiresImmediatePcm && offloadPrefEnabled && deck != null) {
-                Log.i(OFFLOAD_LOG_TAG, "Exiting Hardware Offload immediately (reason=$reason)")
-                applyOffloadPreference(deck, enable = false, smoothFade = deck.player.isPlaying)
-            }
+        if (offloadPrefEnabled && deck != null) {
+            applyOffloadPreference(deck, enable = false, smoothFade = false)
         }
 
         emitOffloadState()
@@ -595,32 +594,27 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         enable: Boolean,
         smoothFade: Boolean,
     ) {
-        if (deck === activeDeck && offloadPrefEnabled == enable) {
+        // Never allow Hardware Audio Offload to activate on any deck.
+        val effectiveEnable = false
+        if (deck === activeDeck && offloadPrefEnabled == effectiveEnable && !hardwareOffloadActive && !sleepingForOffload) {
             emitOffloadState()
             return
         }
         if (deck === activeDeck) {
-            offloadPrefEnabled = enable
-            if (!enable) {
-                hardwareOffloadActive = false
-                sleepingForOffload = false
-            }
+            offloadPrefEnabled = false
+            hardwareOffloadActive = false
+            sleepingForOffload = false
         }
 
-        val mode = if (enable) {
-            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
-        } else {
-            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
-        }
         val prefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(mode)
+            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
             .setIsGaplessSupportRequired(false)
             .setIsSpeedChangeSupportRequired(false)
             .build()
 
         Log.i(
             OFFLOAD_LOG_TAG,
-            "setAudioOffloadMode(deck=${deck.id}, enable=$enable, smoothFade=$smoothFade, reason=$offloadPolicyReason)",
+            "setAudioOffloadMode(deck=${deck.id}, enable=false, reason=$offloadPolicyReason)",
         )
 
         val p = deck.player
@@ -736,13 +730,9 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         pcmRecoveryAttemptedForMediaId = null
         userVolume = volume
 
-        // Align offload mode cleanly BEFORE starting the track (0ms mid-song glitch).
-        if (!config.isPlainPlayback || hasSegments || crossfadeEnabledByPolicy) {
-            if (offloadPrefEnabled) {
-                applyOffloadPreference(deck, enable = false, smoothFade = false)
-            }
-        } else if (offloadPolicyAllowed && !offloadPrefEnabled) {
-            applyOffloadPreference(deck, enable = true, smoothFade = false)
+        // Keep Hardware Offload disabled for stable PCM playback.
+        if (offloadPrefEnabled) {
+            applyOffloadPreference(deck, enable = false, smoothFade = false)
         }
 
         val currentIdx = p.currentMediaItemIndex
@@ -821,17 +811,8 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         if (deck != null && p != null && p.mediaItemCount > 0) {
             val looping = call.argument<Boolean>("looping") ?: false
             p.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            val activeConfig = activeMediaId?.let { trackConfigs[it] } ?: SpatialConfigSnapshot.OFF
-            val hasSegs = activeMediaId?.let { trackHasSegments[it] } ?: false
-            if (offloadPolicyAllowed &&
-                !uiActive &&
-                !crossfadeEnabledByPolicy &&
-                crossfadeSession == null &&
-                activeConfig.isPlainPlayback &&
-                !hasSegs &&
-                !offloadPrefEnabled
-            ) {
-                applyOffloadPreference(deck, enable = true, smoothFade = false)
+            if (offloadPrefEnabled) {
+                applyOffloadPreference(deck, enable = false, smoothFade = false)
             }
             if (p.playbackState == Player.STATE_ENDED) {
                 p.seekTo(0L)
@@ -1228,6 +1209,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
         Log.w(
             DECK_LOG_TAG,
             "Incoming deck error during crossfade (songId=${session.nextSongId}, code=${error.errorCodeName})",
+            error,
         )
         cancelCrossfadeInternal(restoreActiveVolume = true)
         emitEvent(
@@ -1235,7 +1217,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                 "type" to "playbackError",
                 "songId" to session.nextSongId,
                 "code" to error.errorCodeName,
-                "message" to (error.message ?: error.errorCodeName),
+                "message" to formatPlaybackErrorMessage(error),
                 "fileMissing" to fileMissing,
             ),
         )
@@ -1369,16 +1351,10 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             when (reason) {
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> {
                     val config = trackConfigs[mediaId] ?: SpatialConfigSnapshot.OFF
-                    val hasSegments = trackHasSegments[mediaId] ?: false
                     pcmRecoveryAttemptedForMediaId = null
 
-                    // Seamless track-boundary Smart Offload transition (0ms mid-song glitch).
-                    if (!config.isPlainPlayback || hasSegments || crossfadeEnabledByPolicy) {
-                        if (offloadPrefEnabled) {
-                            applyOffloadPreference(deck, enable = false, smoothFade = false)
-                        }
-                    } else if (offloadPolicyAllowed && !uiActive && !offloadPrefEnabled) {
-                        applyOffloadPreference(deck, enable = true, smoothFade = false)
+                    if (offloadPrefEnabled) {
+                        applyOffloadPreference(deck, enable = false, smoothFade = false)
                     }
 
                     // Apply preloaded song's 8D/LiveSpace DSP and Sonic speed/pitch synchronously (0ms).
@@ -1485,6 +1461,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                         ),
                     )
                 }
+                Player.STATE_BUFFERING -> emitPositionSync(p)
                 Player.STATE_READY -> emitPositionSync(p)
                 Player.STATE_IDLE -> {
                     if (p.mediaItemCount == 0 || !p.playWhenReady) {
@@ -1518,8 +1495,13 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             reason: Int,
         ) {
             if (deck !== activeDeck || crossfadeSession != null) return
-            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                emitPositionSync(deck.player)
+            when (reason) {
+                Player.DISCONTINUITY_REASON_SEEK,
+                Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT,
+                Player.DISCONTINUITY_REASON_INTERNAL,
+                Player.DISCONTINUITY_REASON_SKIP,
+                -> emitPositionSync(deck.player)
+                else -> Unit
             }
         }
 
@@ -1542,6 +1524,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     Log.w(
                         DECK_LOG_TAG,
                         "Active deck error mid-crossfade (${error.errorCodeName}); promoting ready incoming deck",
+                        error,
                     )
                     completeCrossfade(session)
                     return
@@ -1552,34 +1535,51 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
             val p = deck.player
             val songId = p.currentMediaItem?.mediaId?.toLongOrNull()
                 ?: activeMediaId?.toLongOrNull()
-            val pathMissing = activeTrackPath?.let { !File(it).isFile } ?: false
+            val path = activeTrackPath
+            val pathMissing = path?.let { !File(it).isFile } ?: false
             val fileMissing =
                 error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND || pathMissing
 
-            // Automatic one-shot PCM fallback if Hardware Offload or AudioTrack fails mid-playback.
-            val isAudioSinkError =
+            val detailedMessage = formatPlaybackErrorMessage(error)
+            Log.e(
+                MEDIA3_LOG_TAG,
+                "Player error for mediaId=$activeMediaId: $detailedMessage",
+                error,
+            )
+
+            // Automatic one-shot clean PCM rebuild if AudioTrack or unexpected runtime state fails mid-playback.
+            val isRecoverableError =
                 error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_WRITE_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_OFFLOAD_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK
             val mediaId = activeMediaId
-            if ((offloadPrefEnabled || isAudioSinkError) &&
+            if ((offloadPrefEnabled || isRecoverableError) &&
                 !fileMissing &&
                 mediaId != null &&
-                pcmRecoveryAttemptedForMediaId != mediaId &&
-                p.mediaItemCount > 0
+                !path.isNullOrBlank() &&
+                File(path).isFile &&
+                pcmRecoveryAttemptedForMediaId != mediaId
             ) {
                 pcmRecoveryAttemptedForMediaId = mediaId
                 val resumePos = p.currentPosition.coerceAtLeast(0L)
                 val shouldPlay = p.playWhenReady
                 Log.w(
                     MEDIA3_LOG_TAG,
-                    "Recovering from ${error.errorCodeName} via PCM fallback at ${resumePos}ms (mediaId=$mediaId)",
+                    "Recovering from $detailedMessage via clean PCM rebuild at ${resumePos}ms (mediaId=$mediaId)",
                 )
                 if (offloadPrefEnabled) {
                     applyOffloadPreference(deck, enable = false, smoothFade = false)
                 }
-                p.seekTo(resumePos)
+                val rebuildItem = MediaItem.Builder()
+                    .setMediaId(mediaId)
+                    .setUri(Uri.fromFile(File(path)))
+                    .build()
+                deck.processor.resetPhase()
+                p.stop()
+                p.setMediaItem(rebuildItem, resumePos)
                 p.prepare()
                 if (shouldPlay) {
                     p.volume = userVolume
@@ -1587,18 +1587,30 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     p.play()
                     armStartWatchdog(deck, mediaId, resumePos)
                 }
+                emitPositionSync(p)
                 return
             }
 
+            emitPositionSync(p)
             emitEvent(
                 mapOf(
                     "type" to "playbackError",
                     "songId" to songId,
                     "code" to error.errorCodeName,
-                    "message" to (error.message ?: error.errorCodeName),
+                    "message" to detailedMessage,
                     "fileMissing" to fileMissing,
                 ),
             )
         }
+    }
+
+    private fun formatPlaybackErrorMessage(error: PlaybackException): String {
+        val base = error.message?.takeIf { it.isNotBlank() } ?: error.errorCodeName
+        val root = generateSequence(error.cause) { it.cause }.lastOrNull()
+        if (root == null) return "$base [${error.errorCodeName}]"
+        val rootName = root.javaClass.simpleName.ifBlank { root.javaClass.name }
+        val rootMsg = root.message?.takeIf { it.isNotBlank() }
+        val detail = if (rootMsg != null) "$rootName: $rootMsg" else rootName
+        return "$base ($detail) [${error.errorCodeName}]"
     }
 }

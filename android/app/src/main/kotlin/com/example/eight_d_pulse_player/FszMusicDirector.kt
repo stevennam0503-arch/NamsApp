@@ -145,6 +145,7 @@ internal class FszMusicDirector {
         private set
     var abyssBreath: Double = 0.0
         private set
+    @Volatile
     var beatPulse: Double = 0.0
         private set
 
@@ -207,6 +208,7 @@ internal class FszMusicDirector {
     private var lastAutoFallbackIdx: Int = 0
     private var storyboardRapCooldownSec: Double = 0.0
 
+    @Synchronized
     fun attachStoryboard(board: FszSongStoryboard?) {
         storyboard = board
         scanningStoryboard = false
@@ -220,10 +222,12 @@ internal class FszMusicDirector {
         }
     }
 
+    @Synchronized
     fun setScanningStoryboard(scanning: Boolean) {
         scanningStoryboard = scanning
     }
 
+    @Synchronized
     fun setTrackPositionSeconds(posSec: Double) {
         trackPositionSec = posSec.coerceAtLeast(0.0)
         val board = storyboard
@@ -242,6 +246,7 @@ internal class FszMusicDirector {
         upcomingDropInSec = if (dropDt >= 0f) dropDt.toDouble() else -1.0
     }
 
+    @Synchronized
     fun reset(clearLock: Boolean = false, clearStoryboard: Boolean = false) {
         if (clearLock) {
             lockedScene = null
@@ -358,6 +363,7 @@ internal class FszMusicDirector {
     /**
      * Ingests a block's 5 raw acoustic RMS features and advances the choreography state machine.
      */
+    @Synchronized
     fun analyzeBlock(
         rawMidRms: Float,
         rawSideRms: Float,

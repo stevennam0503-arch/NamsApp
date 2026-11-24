@@ -252,7 +252,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var sampleRate: Int = 48000
     private var inputChannels: Int = 2
     private var isFloatPcm: Boolean = false
+    private var configuredSampleRate: Int = 0
     private var allocatedSampleRate: Int = 0
+    private var nativeConfiguredSampleRate: Int = 0
     private var nativeHandle: Long = 0L
 
     // Preallocated Jezar's Freeverb delay lines (Kotlin JVM test fallback).
@@ -501,6 +503,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     fun currentConfig(): SpatialConfigSnapshot = pendingConfig
 
+    private val fszContextLock = Any()
+
     @Volatile
     private var currentFszTrackId: String? = null
 
@@ -509,12 +513,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     }
 
     fun setFszTrackContext(trackId: String?, initialPositionMs: Long) {
-        val changed = trackId != currentFszTrackId
-        currentFszTrackId = trackId
-        if (changed) {
-            fszDirector.reset(clearLock = false, clearStoryboard = true)
+        synchronized(fszContextLock) {
+            val changed = trackId != currentFszTrackId
+            currentFszTrackId = trackId
+            if (changed) {
+                fszDirector.reset(clearLock = false, clearStoryboard = true)
+            }
+            fszDirector.setTrackPositionSeconds(initialPositionMs.coerceAtLeast(0L) / 1000.0)
         }
-        fszDirector.setTrackPositionSeconds(initialPositionMs.coerceAtLeast(0L) / 1000.0)
     }
 
     fun setFszSeekPositionMs(positionMs: Long) {
@@ -522,14 +528,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     }
 
     fun setFszScanning(trackId: String, scanning: Boolean) {
-        if (currentFszTrackId == trackId) {
-            fszDirector.setScanningStoryboard(scanning)
+        synchronized(fszContextLock) {
+            if (currentFszTrackId == trackId) {
+                fszDirector.setScanningStoryboard(scanning)
+            }
         }
     }
 
     internal fun setFszStoryboard(trackId: String, storyboard: FszSongStoryboard?) {
-        if (currentFszTrackId == trackId) {
-            fszDirector.attachStoryboard(storyboard)
+        synchronized(fszContextLock) {
+            if (currentFszTrackId == trackId) {
+                fszDirector.attachStoryboard(storyboard)
+            }
         }
     }
 
@@ -547,6 +557,16 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         phaseResetRequested = false
     }
 
+    /**
+     * Pure format negotiation per Media3 [BaseAudioProcessor] contract:
+     * `DefaultAudioSink.configure()` calls `onConfigure(nextFormat)` BEFORE draining
+     * the previous stream through `queueInput()`, and only promotes `pendingInputAudioFormat`
+     * to `inputAudioFormat` inside `flush()` -> `onFlush()`.
+     *
+     * Therefore `onConfigure()` MUST NOT mutate live processing fields (`sampleRate`,
+     * `inputChannels`, `isFloatPcm`) or JNI DSP buffers; all live format transitions
+     * happen strictly inside [applyActiveInputFormat] called from [onFlush].
+     */
     override fun onConfigure(
         inputAudioFormat: AudioProcessor.AudioFormat,
     ): AudioProcessor.AudioFormat {
@@ -557,76 +577,94 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         if (inputAudioFormat.channelCount !in 1..2 || inputAudioFormat.sampleRate <= 0) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        return AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, 2, encoding)
+    }
 
-        sampleRate = inputAudioFormat.sampleRate
-        inputChannels = inputAudioFormat.channelCount
-        isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
-
-        val sr = sampleRate.toDouble()
-        bassAlpha = (1.0 - exp(-TWO_PI * 120.0 / sr)).toFloat()
-        hyperBassAlpha = (1.0 - exp(-TWO_PI * 85.0 / sr)).toFloat()
-        erAirAlpha = (1.0 - exp(-TWO_PI * 6000.0 / sr)).toFloat()
-        for (i in 0 until 8) {
-            erTapL[i] = (ER_MS_L[i] * 0.001 * sr).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
-            erTapR[i] = (ER_MS_R[i] * 0.001 * sr).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
+    private fun applyActiveInputFormat(activeFormat: AudioProcessor.AudioFormat) {
+        val encoding = activeFormat.encoding
+        if (activeFormat == AudioProcessor.AudioFormat.NOT_SET ||
+            (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) ||
+            activeFormat.channelCount !in 1..2 ||
+            activeFormat.sampleRate <= 0
+        ) {
+            return
         }
 
-        // `fsz` 7-effect fallback coefficients matching spatial_dsp.cpp 1:1.
-        gvHpAlpha = (1.0 - exp(-TWO_PI * 220.0 / sr)).toFloat()
-        gvBpAlpha = (1.0 - exp(-TWO_PI * 5600.0 / sr)).toFloat()
-        gVowelAlpha = (1.0 - exp(-TWO_PI * 2100.0 / sr)).toFloat()
-        harmBaseUp = (0.016 * sr).toFloat()
-        harmWinUp = max(256.0, 0.044 * sr).toFloat()
-        harmBaseDn = (0.020 * sr).toFloat()
-        harmWinDn = max(256.0, 0.048 * sr).toFloat()
-        ratioSmoothAlpha = (1.0 - exp(-1.0 / (0.042 * sr))).toFloat()
-        replyDelayL = min(0.195 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
-        replyDelayR = min(0.255 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
-        replyModDepth = (0.0020 * sr).toFloat()
-        replyLfoInc = (0.38 / sr).toFloat()
-        gHiHpAlpha = (1.0 - exp(-TWO_PI * 250.0 / sr)).toFloat()
-        gHiLpAlpha = (1.0 - exp(-TWO_PI * 2900.0 / sr)).toFloat()
-        gLoHpAlpha = (1.0 - exp(-TWO_PI * 155.0 / sr)).toFloat()
-        gLoLpAlpha = (1.0 - exp(-TWO_PI * 2100.0 / sr)).toFloat()
-        vocFastAtkAlpha = (1.0 - exp(-1.0 / (0.018 * sr))).toFloat()
-        vocFastRelAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
-        vocSlowAtkAlpha = (1.0 - exp(-1.0 / (0.280 * sr))).toFloat()
-        vocSlowRelAlpha = (1.0 - exp(-1.0 / (0.400 * sr))).toFloat()
-        percFastAtkAlpha = (1.0 - exp(-1.0 / (0.002 * sr))).toFloat()
-        percFastRelAlpha = (1.0 - exp(-1.0 / (0.024 * sr))).toFloat()
-        percSlowAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
-        percGateAtkAlpha = (1.0 - exp(-1.0 / (0.0025 * sr))).toFloat()
-        percGateRelAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
-        domEnvAlpha = (1.0 - exp(-1.0 / (0.060 * sr))).toFloat()
-        pastEnvAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
-        gateAtkAlpha = (1.0 - exp(-1.0 / (0.240 * sr))).toFloat()
-        gateRelAlpha = (1.0 - exp(-1.0 / (0.160 * sr))).toFloat()
-        replyAtkAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
-        replyRelAlpha = (1.0 - exp(-1.0 / (0.028 * sr))).toFloat()
-        abyssHpAlpha = (1.0 - exp(-TWO_PI * 195.0 / sr)).toFloat()
-        bandVocShelfAlpha = (1.0 - exp(-TWO_PI * 2800.0 / sr)).toFloat()
-        xtcTap = (0.00027 * sr).roundToInt().coerceIn(1, XTC_BUF_SIZE - 2)
-        xtcLpAlpha = (1.0 - exp(-TWO_PI * 2400.0 / sr)).toFloat()
-        sensSubAlpha = (1.0 - exp(-TWO_PI * 150.0 / sr)).toFloat()
-        sensVocHpAlpha = (1.0 - exp(-TWO_PI * 300.0 / sr)).toFloat()
-        sensVocLpAlpha = (1.0 - exp(-TWO_PI * 3400.0 / sr)).toFloat()
-        sensHiAlpha = (1.0 - exp(-TWO_PI * 4500.0 / sr)).toFloat()
+        val newRate = activeFormat.sampleRate
+        inputChannels = activeFormat.channelCount
+        isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
+
+        if (configuredSampleRate != newRate) {
+            sampleRate = newRate
+            configuredSampleRate = newRate
+            val sr = newRate.toDouble()
+            bassAlpha = (1.0 - exp(-TWO_PI * 120.0 / sr)).toFloat()
+            hyperBassAlpha = (1.0 - exp(-TWO_PI * 85.0 / sr)).toFloat()
+            erAirAlpha = (1.0 - exp(-TWO_PI * 6000.0 / sr)).toFloat()
+            for (i in 0 until 8) {
+                erTapL[i] = (ER_MS_L[i] * 0.001 * sr).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
+                erTapR[i] = (ER_MS_R[i] * 0.001 * sr).roundToInt().coerceIn(1, ER_BUF_SIZE - 2)
+            }
+
+            // `fsz` 7-effect fallback coefficients matching spatial_dsp.cpp 1:1.
+            gvHpAlpha = (1.0 - exp(-TWO_PI * 220.0 / sr)).toFloat()
+            gvBpAlpha = (1.0 - exp(-TWO_PI * 5600.0 / sr)).toFloat()
+            gVowelAlpha = (1.0 - exp(-TWO_PI * 2100.0 / sr)).toFloat()
+            harmBaseUp = (0.016 * sr).toFloat()
+            harmWinUp = max(256.0, 0.044 * sr).toFloat()
+            harmBaseDn = (0.020 * sr).toFloat()
+            harmWinDn = max(256.0, 0.048 * sr).toFloat()
+            ratioSmoothAlpha = (1.0 - exp(-1.0 / (0.042 * sr))).toFloat()
+            replyDelayL = min(0.195 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
+            replyDelayR = min(0.255 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
+            replyModDepth = (0.0020 * sr).toFloat()
+            replyLfoInc = (0.38 / sr).toFloat()
+            gHiHpAlpha = (1.0 - exp(-TWO_PI * 250.0 / sr)).toFloat()
+            gHiLpAlpha = (1.0 - exp(-TWO_PI * 2900.0 / sr)).toFloat()
+            gLoHpAlpha = (1.0 - exp(-TWO_PI * 155.0 / sr)).toFloat()
+            gLoLpAlpha = (1.0 - exp(-TWO_PI * 2100.0 / sr)).toFloat()
+            vocFastAtkAlpha = (1.0 - exp(-1.0 / (0.018 * sr))).toFloat()
+            vocFastRelAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
+            vocSlowAtkAlpha = (1.0 - exp(-1.0 / (0.280 * sr))).toFloat()
+            vocSlowRelAlpha = (1.0 - exp(-1.0 / (0.400 * sr))).toFloat()
+            percFastAtkAlpha = (1.0 - exp(-1.0 / (0.002 * sr))).toFloat()
+            percFastRelAlpha = (1.0 - exp(-1.0 / (0.024 * sr))).toFloat()
+            percSlowAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
+            percGateAtkAlpha = (1.0 - exp(-1.0 / (0.0025 * sr))).toFloat()
+            percGateRelAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
+            domEnvAlpha = (1.0 - exp(-1.0 / (0.060 * sr))).toFloat()
+            pastEnvAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
+            gateAtkAlpha = (1.0 - exp(-1.0 / (0.240 * sr))).toFloat()
+            gateRelAlpha = (1.0 - exp(-1.0 / (0.160 * sr))).toFloat()
+            replyAtkAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
+            replyRelAlpha = (1.0 - exp(-1.0 / (0.028 * sr))).toFloat()
+            abyssHpAlpha = (1.0 - exp(-TWO_PI * 195.0 / sr)).toFloat()
+            bandVocShelfAlpha = (1.0 - exp(-TWO_PI * 2800.0 / sr)).toFloat()
+            xtcTap = (0.00027 * sr).roundToInt().coerceIn(1, XTC_BUF_SIZE - 2)
+            xtcLpAlpha = (1.0 - exp(-TWO_PI * 2400.0 / sr)).toFloat()
+            sensSubAlpha = (1.0 - exp(-TWO_PI * 150.0 / sr)).toFloat()
+            sensVocHpAlpha = (1.0 - exp(-TWO_PI * 300.0 / sr)).toFloat()
+            sensVocLpAlpha = (1.0 - exp(-TWO_PI * 3400.0 / sr)).toFloat()
+            sensHiAlpha = (1.0 - exp(-TWO_PI * 4500.0 / sr)).toFloat()
+        }
 
         if (NativeSpatialDsp.isAvailable) {
             if (nativeHandle == 0L) {
                 nativeHandle = NativeSpatialDsp.nativeCreate()
+                nativeConfiguredSampleRate = 0
             }
-            if (nativeHandle != 0L) {
-                NativeSpatialDsp.nativeConfigure(nativeHandle, sampleRate)
+            if (nativeHandle != 0L && nativeConfiguredSampleRate != newRate) {
+                NativeSpatialDsp.nativeConfigure(nativeHandle, newRate)
+                nativeConfiguredSampleRate = newRate
             }
         }
         if (nativeHandle == 0L) {
-            allocateDelayLinesIfNeeded(sampleRate)
+            allocateDelayLinesIfNeeded(newRate)
         }
-        return AudioProcessor.AudioFormat(sampleRate, 2, encoding)
     }
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
+        applyActiveInputFormat(this.inputAudioFormat)
         clearDspDelayLines()
         // Keep the full-song Producer storyboard & trackPositionSec intact across seeks!
         fszDirector.reset(clearLock = false, clearStoryboard = false)
@@ -640,12 +678,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         clearDspDelayLines()
-        currentFszTrackId = null
-        fszDirector.reset(clearLock = false, clearStoryboard = true)
+        synchronized(fszContextLock) {
+            currentFszTrackId = null
+            fszDirector.reset(clearLock = false, clearStoryboard = true)
+        }
         if (nativeHandle != 0L) {
             NativeSpatialDsp.nativeDestroy(nativeHandle)
             nativeHandle = 0L
         }
+        configuredSampleRate = 0
+        nativeConfiguredSampleRate = 0
+        inputChannels = 2
+        isFloatPcm = false
         dspStateCleared = true
         phaseRad = 0.0
         phaseResetRequested = false
@@ -670,6 +714,20 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
+
+        val activeIn = this.inputAudioFormat
+        if (activeIn == AudioProcessor.AudioFormat.NOT_SET ||
+            activeIn.channelCount !in 1..2 ||
+            activeIn.sampleRate <= 0
+        ) {
+            return
+        }
+        if (configuredSampleRate != activeIn.sampleRate ||
+            inputChannels != activeIn.channelCount ||
+            isFloatPcm != (activeIn.encoding == C.ENCODING_PCM_FLOAT)
+        ) {
+            applyActiveInputFormat(activeIn)
+        }
 
         val bytesPerSample = if (isFloatPcm) 4 else 2
         val frameBytesIn = inputChannels * bytesPerSample
@@ -798,7 +856,10 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val blendRatePerFrame = (1.0 / max(1.0, sampleRate * MASTER_RAMP_SECONDS)).toFloat()
         val fastRampFrames = max(1.0, sampleRate * MASTER_RAMP_SECONDS)
         val slowRampFrames = max(1.0, sampleRate * UNDERWATER_RAMP_SECONDS)
-        val useCpp = nativeHandle != 0L && inputBuffer.isDirect && out.isDirect
+        val useCpp = nativeHandle != 0L &&
+            nativeConfiguredSampleRate == sampleRate &&
+            inputBuffer.isDirect &&
+            out.isDirect
         if (!useCpp && combBufL.isEmpty()) {
             allocateDelayLinesIfNeeded(sampleRate)
         }

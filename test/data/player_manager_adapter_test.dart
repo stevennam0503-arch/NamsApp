@@ -72,6 +72,9 @@ class _FakeAudioEngineAdapter implements AudioEngineAdapter {
   @override
   Duration get currentPosition => _position;
 
+  @override
+  Duration get activeTrackDuration => activeTrack?.duration ?? Duration.zero;
+
   set currentPosition(Duration value) => _position = value;
 
   void emit(AudioEngineEvent event) => _events.add(event);
@@ -385,29 +388,33 @@ void main() {
     expect(adapter.offloadPolicies.last.allowOffload, isFalse);
     expect(adapter.offloadPolicies.last.reason, 'uiActive');
 
-    // Background plain playback allows offload.
+    // Background plain playback keeps Hardware Offload permanently locked OFF
+    // (PCM stability lock prevents OEM DSP stalls / WakeLock release).
     manager.setUiActive(false);
-    expect(adapter.offloadPolicies.last.allowOffload, isTrue);
-    expect(adapter.offloadPolicies.last.reason, 'eligible');
+    expect(adapter.offloadPolicies.last.allowOffload, isFalse);
+    expect(adapter.offloadPolicies.last.reason, 'pcmStabilityLock');
 
-    // Enabling 8D disables offload immediately and pushes spatial config.
+    // Enabling 8D keeps offload disabled and pushes spatial config.
     await manager.setEightDEnabled(true);
     expect(adapter.offloadPolicies.last.allowOffload, isFalse);
     expect(adapter.offloadPolicies.last.reason, 'dspActive');
     expect(adapter.spatialConfigs.last.eightDEnabled, isTrue);
 
-    // Disabling 8D re-enables offload in background.
+    // Disabling 8D in background stays on PCM stability lock (never re-enables Offload).
     await manager.setEightDEnabled(false);
-    expect(adapter.offloadPolicies.last.allowOffload, isTrue);
+    expect(adapter.offloadPolicies.last.allowOffload, isFalse);
+    expect(adapter.offloadPolicies.last.reason, 'pcmStabilityLock');
 
-    // Enabling crossfade disables offload.
+    // Enabling crossfade notifies native crossfadeEnabled = true and keeps offload off.
     await manager.setCrossfadeDuration(const Duration(seconds: 5));
     expect(adapter.offloadPolicies.last.allowOffload, isFalse);
     expect(adapter.offloadPolicies.last.reason, 'crossfadeEnabled');
+    expect(adapter.offloadPolicies.last.crossfadeEnabled, isTrue);
     await manager.setCrossfadeDuration(Duration.zero);
-    expect(adapter.offloadPolicies.last.allowOffload, isTrue);
+    expect(adapter.offloadPolicies.last.allowOffload, isFalse);
+    expect(adapter.offloadPolicies.last.crossfadeEnabled, isFalse);
 
-    // Native gapless transition to song 3 (which has segments) updates state and disables offload.
+    // Native gapless transition to song 3 (which has segments) updates state cleanly.
     adapter.emit(
       AudioGaplessTransitionEvent(
         songId: songs[2].id,

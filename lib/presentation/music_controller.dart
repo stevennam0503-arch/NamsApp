@@ -411,7 +411,12 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         config: const AudioServiceConfig(
           androidNotificationChannelId: audioNotificationChannelId,
           androidNotificationChannelName: audioNotificationChannelName,
-          androidNotificationOngoing: true,
+          // Keep Foreground Service & WakeLock alive across transient pauses
+          // (notification chimes, brief focus loss) so OEM power managers cannot
+          // freeze/kill playback before AUDIOFOCUS_GAIN resumes. PulseAudioHandler
+          // transitions to idle after 5 minutes paused to stop the service cleanly.
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
         ),
       );
     } catch (error) {

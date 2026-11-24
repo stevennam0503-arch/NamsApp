@@ -23,7 +23,7 @@ enum class FszScene(val wireName: String) {
     /** "Sát tai": Hyper-close bone-dry ASMR micro-on-ear sweep (1.0x outer cycle). */
     WHISPER_RUSH("whisper"),
 
-    /** "Song ca": Frozen 8D + bright foreground Lead (Left) vs softer octave-down baritone Duet Partner (Right). */
+    /** "Hát bè": Frozen 8D + untouched center Lead + sustain-swelled +12st/-12st choir harmony & phrase-end reply. */
     HOLLOW_TWIN("hollowTwin"),
 
     /** "Hố đen hút xa": Black-hole 195 Hz suction into infinite dark reverb (1.0x outer cycle). */
@@ -556,21 +556,21 @@ internal class FszMusicDirector {
             (kickRateHz >= 1.45 * steadyRelax || (subRatio >= 0.28 && rhythmicMotion >= 1.35 * steadyRelax))
         confirmGravity = updateConfirm(confirmGravity, gravityCond && cdGravity <= 0.0, dt)
 
-        // HOLLOW_TWIN ("Song ca"): centered sustained singing vocal (not rap, not wide-band stereo dominated).
+        // HOLLOW_TWIN ("Hát bè"): emotional sustained vocal chorus / bridge (strictly vetoed on rap/fast speech!).
         val hollowCond = !isFastRapOrPercussive &&
             !isHeavySubMoment &&
-            midDominance >= 0.69 * steadyRelax &&
-            vocalDominance >= 0.28 * steadyRelax &&
-            vocalSustain >= 0.58 * steadyRelax &&
-            vocalOnsetRateHz < 2.2 &&
-            relEnergy in (0.85 * steadyRelax)..2.20
+            midDominance >= 0.66 * steadyRelax &&
+            vocalDominance >= 0.25 * steadyRelax &&
+            vocalSustain >= 0.56 * steadyRelax &&
+            vocalOnsetRateHz < 2.1 &&
+            relEnergy in (0.82 * steadyRelax)..2.20
         confirmHollow = updateConfirm(confirmHollow, hollowCond && cdHollow <= 0.0, dt)
 
         // BAND_SURROUND ("Ngồi giữa ban nhạc"): clear lead vocal surrounded by genuinely wide stereo instruments!
-        // Requires >= 32% stereo side energy (midDominance <= 0.68) so solo centered vocals go to HOLLOW_TWIN.
+        // Requires >= 35% stereo side energy (midDominance <= 0.65) so centered sustained vocals go to Hát bè.
         val bandCond = !isHeavySubMoment &&
             vocalDominance >= 0.20 * steadyRelax &&
-            midDominance in 0.44..0.68 &&
+            midDominance in 0.44..0.65 &&
             relEnergy in (0.75 * steadyRelax)..1.75
         confirmBand = updateConfirm(confirmBand, bandCond && cdBand <= 0.0, dt)
 

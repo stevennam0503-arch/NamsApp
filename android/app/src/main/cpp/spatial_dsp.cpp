@@ -23,7 +23,7 @@ constexpr int kItdBufSize = 128;
 constexpr int kItdMask = kItdBufSize - 1;
 constexpr int kErBufSize = 4096;
 constexpr int kErMask = kErBufSize - 1;
-constexpr int kGhostBufSize = 8192;
+constexpr int kGhostBufSize = 16384;
 constexpr int kGhostMask = kGhostBufSize - 1;
 constexpr int kXtcBufSize = 128;
 constexpr int kXtcMask = kXtcBufSize - 1;
@@ -155,27 +155,51 @@ struct SpatialDspCore {
     float gvHpAlpha = 0.028f;
     float gvBpAlpha = 0.52f;
 
-    // Song ca (Pro Studio Duet: dry close Lead Left vs softer silky Eventide-chorused Backing Vocalist Right).
-    float ghostDelayA = 120.0f;
-    float ghostBaseB = 888.0f;
-    float ghostBaseB2 = 1272.0f;
-    float ghostModDepth = 105.0f;
-    float ghostTailB = 5280.0f;
-    float ghostPitchPhase = 0.0f;
-    float ghostPitchInc = 0.00000875f;
-    float gWarmLp = 0.0f;
-    float gWarmAlpha = 0.044f;
-    float gBrightHpLp = 0.0f;
-    float gBrightHpAlpha = 0.046f;
-    float gApZ1L = 0.0f;
-    float gApZ1R = 0.0f;
-    float gDarkLpL = 0.0f;
-    float gDarkLpR = 0.0f;
-    float gDarkAlphaL = 0.45f;
-    float gDarkAlphaR = 0.64f;
-    float gContraLpL = 0.0f;
-    float gContraLpR = 0.0f;
-    float gContraAlpha = 0.19f;
+    // Hát bè (Artist-Grade Backing Vocals: untouched dead-center Lead + dynamic sustain-swelled
+    // vowel-pure +12st Angelic Falsetto & -12st Warm Chest Hum + sidechain-ducked 195/255 ms
+    // harmonized stereo Call-and-Response phrase-end answers!).
+    float gVowelLp1 = 0.0f;
+    float gVowelLp2 = 0.0f;
+    float gVowelAlpha = 0.17f;
+    float harmBaseUp = 864.0f;
+    float harmWinUp = 2688.0f;
+    float harmPhUp = 0.0f;
+    float harmIncUp = 0.000372f;
+    float harmBaseDn = 1056.0f;
+    float harmWinDn = 3072.0f;
+    float harmPhDn = 0.0f;
+    float harmIncDn = 0.000163f;
+    float replyDelayL = 9360.0f;
+    float replyDelayR = 12240.0f;
+    float replyModDepth = 76.0f;
+    float replyLfoPhase = 0.0f;
+    float replyLfoInc = 0.0000079f;
+    float gHiHpLp = 0.0f;
+    float gHiHpAlpha = 0.070f;
+    float gHiLp = 0.0f;
+    float gHiLpAlpha = 0.27f;
+    float gLoHpLp = 0.0f;
+    float gLoHpAlpha = 0.019f;
+    float gLoLp = 0.0f;
+    float gLoLpAlpha = 0.114f;
+    float gApUp1 = 0.0f;
+    float gApUp2 = 0.0f;
+    float gApDn1 = 0.0f;
+    float gApDn2 = 0.0f;
+    float vocFastEnv = 0.0f;
+    float vocSlowEnv = 0.0f;
+    float pastVocEnv = 0.0f;
+    float sustainGate = 0.0f;
+    float replyGate = 0.0f;
+    float vocFastAtkAlpha = 0.0012f;
+    float vocFastRelAlpha = 0.00028f;
+    float vocSlowAtkAlpha = 0.00007f;
+    float vocSlowRelAlpha = 0.00005f;
+    float pastEnvAlpha = 0.00046f;
+    float gateAtkAlpha = 0.00009f;
+    float gateRelAlpha = 0.00013f;
+    float replyAtkAlpha = 0.00028f;
+    float replyRelAlpha = 0.00074f;
 
     // Abyss Vacuum (195 Hz suction HPF) state — preserved 100%.
     float abyssHpLpL = 0.0f;
@@ -250,25 +274,36 @@ struct SpatialDspCore {
         hyperBassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 85.0 / sr));
         erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6000.0 / sr));
 
-        // 1. Shared center vocal band (220 Hz - 5.6 kHz) + Song ca (Pro Studio Lead + Backing Vocalist!).
-        //    Singer A (Left Lead): 2.5 ms crisp dry foreground close condenser mic (+2.2 kHz sheen, 0 dB).
-        //    Singer B (Right Pro Backing): tight on-beat Eventide MicroPitch chorus (18.5 ms & 26.5 ms
-        //    with silky 0.42 Hz quadrature LFO ±2.2 ms — ZERO grain warble/Darth Vader!) + graceful
-        //    110 ms phrase-hold sustain, shaped to lighter head-voice timbre (450 Hz HPF..4.8 kHz LPF),
-        //    softer (-4.2 dB) & bathed in warm studio vocal-booth reverb!
+        // 1. Shared center vocal band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc +
+        //    Artist-Grade Hát bè (strict 2nd-order consonant-free vowel band 260 Hz - 1.45 kHz,
+        //    dynamic sustain-swelled +12st Angelic Falsetto & -12st Warm Chest Hum, and
+        //    sidechain-ducked 195/255 ms harmonized stereo Call-and-Response phrase answers!).
         gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
         gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 5600.0 / sr));
-        ghostDelayA = static_cast<float>(0.0025 * sr);
-        ghostBaseB = static_cast<float>(0.0185 * sr);
-        ghostBaseB2 = static_cast<float>(0.0265 * sr);
-        ghostModDepth = static_cast<float>(0.0022 * sr);
-        ghostTailB = std::min(static_cast<float>(0.110 * sr), static_cast<float>(kGhostBufSize - 64));
-        ghostPitchInc = static_cast<float>(0.42 / sr);
-        gWarmAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 420.0 / sr));
-        gBrightHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 620.0 / sr));
-        gDarkAlphaL = static_cast<float>(1.0 - std::exp(-kTwoPi * 3000.0 / sr));
-        gDarkAlphaR = static_cast<float>(1.0 - std::exp(-kTwoPi * 5200.0 / sr));
-        gContraAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1600.0 / sr));
+        gVowelAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1450.0 / sr));
+        harmBaseUp = static_cast<float>(0.018 * sr);
+        harmWinUp = std::max(256.0f, static_cast<float>(0.056 * sr));
+        harmIncUp = 1.0f / harmWinUp;
+        harmBaseDn = static_cast<float>(0.022 * sr);
+        harmWinDn = std::max(256.0f, static_cast<float>(0.064 * sr));
+        harmIncDn = 0.5f / harmWinDn;
+        replyDelayL = std::min(static_cast<float>(0.195 * sr), static_cast<float>(kGhostBufSize - 256));
+        replyDelayR = std::min(static_cast<float>(0.255 * sr), static_cast<float>(kGhostBufSize - 256));
+        replyModDepth = static_cast<float>(0.0020 * sr);
+        replyLfoInc = static_cast<float>(0.38 / sr);
+        gHiHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 550.0 / sr));
+        gHiLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2400.0 / sr));
+        gLoHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 145.0 / sr));
+        gLoLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 920.0 / sr));
+        vocFastAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.018 * sr)));
+        vocFastRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.075 * sr)));
+        vocSlowAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.300 * sr)));
+        vocSlowRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.420 * sr)));
+        pastEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
+        gateAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.240 * sr)));
+        gateRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.160 * sr)));
+        replyAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.075 * sr)));
+        replyRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.028 * sr)));
 
         // 2. Abyss Vacuum (195 Hz deep cavern suction HPF) — preserved 100%.
         abyssHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 195.0 / sr));
@@ -317,11 +352,13 @@ struct SpatialDspCore {
         ghostWriteIdx = 0;
         xtcWriteIdx = 0;
         gvHpLp = gvBpLp = 0.0f;
-        ghostPitchPhase = 0.0f;
-        gWarmLp = gBrightHpLp = 0.0f;
-        gApZ1L = gApZ1R = 0.0f;
-        gDarkLpL = gDarkLpR = 0.0f;
-        gContraLpL = gContraLpR = 0.0f;
+        gVowelLp1 = gVowelLp2 = 0.0f;
+        harmPhUp = harmPhDn = replyLfoPhase = 0.0f;
+        gHiHpLp = gHiLp = gLoHpLp = gLoLp = 0.0f;
+        gApUp1 = gApUp2 = gApDn1 = gApDn2 = 0.0f;
+        vocFastEnv = vocSlowEnv = pastVocEnv = 0.0f;
+        sustainGate = 0.0f;
+        replyGate = 0.0f;
         abyssHpLpL = abyssHpLpR = 0.0f;
         bandVocLp = 0.0f;
         xtcLpL = xtcLpR = 0.0f;
@@ -901,11 +938,12 @@ struct SpatialDspCore {
         const int erR4 = erTapR[4], erR5 = erTapR[5], erR6 = erTapR[6], erR7 = erTapR[7];
 
         float lgvHpLp = gvHpLp, lgvBpLp = gvBpLp;
-        float lPitchPhase = ghostPitchPhase;
-        float lgWarmLp = gWarmLp, lgBrightHpLp = gBrightHpLp;
-        float lgApZ1L = gApZ1L, lgApZ1R = gApZ1R;
-        float lgDarkLpL = gDarkLpL, lgDarkLpR = gDarkLpR;
-        float lgContraLpL = gContraLpL, lgContraLpR = gContraLpR;
+        float lgVowelLp1 = gVowelLp1, lgVowelLp2 = gVowelLp2;
+        float lHarmPhUp = harmPhUp, lHarmPhDn = harmPhDn, lReplyLfoPh = replyLfoPhase;
+        float lgHiHpLp = gHiHpLp, lgHiLp = gHiLp, lgLoHpLp = gLoHpLp, lgLoLp = gLoLp;
+        float lgApUp1 = gApUp1, lgApUp2 = gApUp2, lgApDn1 = gApDn1, lgApDn2 = gApDn2;
+        float lVocFastEnv = vocFastEnv, lVocSlowEnv = vocSlowEnv, lPastVocEnv = pastVocEnv;
+        float lSustainGate = sustainGate, lReplyGate = replyGate;
         float lAbyssHpLpL = abyssHpLpL, lAbyssHpLpR = abyssHpLpR;
         float lBandVocLp = bandVocLp;
         float lXtcLpL = xtcLpL, lXtcLpR = xtcLpR;
@@ -1003,57 +1041,102 @@ struct SpatialDspCore {
             const float finalSubL = anchSubL * subAnchorFrac + sweepSubL * subSweepFrac;
             const float finalSubR = anchSubR * subAnchorFrac + sweepSubR * subSweepFrac;
 
-            // 3. Clean Center Vocal Band (220 Hz - 5.6 kHz) shared by "Song ca" & "Ngồi giữa ban nhạc".
+            // 3. Clean Center Vocal Band (220 Hz - 5.6 kHz) for "Ngồi giữa ban nhạc" +
+            //    Strict 2nd-order Consonant-Free Vowel Band (260 Hz - 1.45 kHz) for "Hát bè".
             lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
             lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
-            gBuf[lGhostW] = lgvBpLp;
+            lgVowelLp1 += gVowelAlpha * (lgvBpLp - lgVowelLp1);
+            lgVowelLp2 += gVowelAlpha * (lgVowelLp1 - lgVowelLp2);
+            gBuf[lGhostW] = lgVowelLp2;
 
             float mainL = dirInL;
             float mainR = dirInR;
 
-            // 3a. "Song ca" (HOLLOW_TWIN): Pro Studio Lead + Silky Airy Backing Vocalist!
-            //     Singer A (Left Lead): 2.5 ms dry close condenser mic (+2.2 kHz presence, 0 dB).
-            //     Singer B (Right Pro Backing): tight on-beat Eventide MicroPitch chorus (18.5/26.5 ms
-            //     with smooth 0.42 Hz quadrature LFO — zero grain chop/warble!) + 110 ms phrase-hold tail,
-            //     lighter head-voice formant (450 Hz HPF..4.8 kHz LPF), softer (~-4.2 dB) & roomier reverb!
+            // 3a. "Hát bè" (HOLLOW_TWIN): ARTIST-GRADE BACKING VOCALS (Hát bè, NOT hát cùng!).
+            //     - Lead stays 100% UNTOUCHED dead-center in front!
+            //     - Layer 1 (Sustained Vowel Harmony Swell): ONLY swells smoothly on sustained melodic
+            //       notes (>280 ms, stays silent on rapid lyrics/staccato!) with always-in-key pure-vowel
+            //       +12st Angelic Falsetto (Right) & -12st Warm Chest Hum Choir (Left), allpass-diffused!
+            //     - Layer 2 (Sidechain-Ducked Phrase-End Call-and-Response): Stays compressed (-28 dB)
+            //       while Lead sings, then blooms out Left (195 ms) & Right (255 ms) harmonized the
+            //       moment Lead pauses at the end of a vocal phrase!
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
-                const float duck = lgvBpLp * (0.95f * ghostMix);
-                mainL -= duck;
-                mainR -= duck;
+                // Live vowel envelope trackers.
+                const float curAbs = std::fabs(lgVowelLp2);
+                lVocFastEnv += ((curAbs > lVocFastEnv) ? vocFastAtkAlpha : vocFastRelAlpha) * (curAbs - lVocFastEnv);
+                lVocSlowEnv += ((curAbs > lVocSlowEnv) ? vocSlowAtkAlpha : vocSlowRelAlpha) * (curAbs - lVocSlowEnv);
 
-                // Singer A (Front-Left Foreground Lead): warm full-chested, dry close mic.
-                const float rawA = readGhostFractionalDelay(gBuf, lGhostW, ghostDelayA);
-                lgWarmLp += gWarmAlpha * (rawA - lgWarmLp);
-                const float leadA = rawA + lgWarmLp * 0.18f;
-                const float apA = 0.45f * leadA + lgApZ1L;
-                lgApZ1L = leadA - 0.45f * apA;
+                // Sustain Swell Gate: opens ONLY when note is held smoothly, stays closed on rapid speech/rap!
+                const float sustainRatio = lVocSlowEnv / std::max(lVocFastEnv, 0.006f);
+                const float targetSwell = (lVocSlowEnv > 0.015f && sustainRatio > 0.56f)
+                    ? std::clamp((sustainRatio - 0.56f) / 0.30f, 0.0f, 1.0f)
+                    : 0.0f;
+                lSustainGate += ((targetSwell > lSustainGate) ? gateAtkAlpha : gateRelAlpha) * (targetSwell - lSustainGate);
 
-                // Singer B (Right Pro Studio Backing Vocalist): silky Eventide MicroPitch + phrase sustain.
-                lPitchPhase += ghostPitchInc;
-                if (lPitchPhase >= 1.0f) lPitchPhase -= 1.0f;
-                const float ang = kTwoPiF * lPitchPhase;
-                const float sLfo = std::sin(ang);
-                const float cLfo = std::cos(ang);
-                const float tap1 = readGhostFractionalDelay(gBuf, lGhostW, ghostBaseB + ghostModDepth * sLfo);
-                const float tap2 = readGhostFractionalDelay(gBuf, lGhostW, ghostBaseB2 + ghostModDepth * 1.15f * cLfo);
-                const float tailTap = readGhostFractionalDelay(gBuf, lGhostW, ghostTailB);
-                const float rawBack = 0.52f * tap1 + 0.48f * tap2 + 0.24f * tailTap;
+                // High Angelic Falsetto (+12st = 2.0x, 56 ms Hann, 550 Hz..2.4 kHz silk, 2-stage allpass).
+                lHarmPhUp += harmIncUp;
+                if (lHarmPhUp >= 1.0f) lHarmPhUp -= 1.0f;
+                const float phUpA = lHarmPhUp;
+                float phUpB = phUpA + 0.5f;
+                if (phUpB >= 1.0f) phUpB -= 1.0f;
+                const float wUpA = 0.5f * (1.0f - std::cos(kTwoPiF * phUpA));
+                const float wUpB = 1.0f - wUpA;
+                const float rawUp =
+                    wUpA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpA) * harmWinUp) +
+                    wUpB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseUp + (1.0f - phUpB) * harmWinUp);
+                lgHiHpLp += gHiHpAlpha * (rawUp - lgHiHpLp);
+                const float hiHp = rawUp - lgHiHpLp;
+                lgHiLp += gHiLpAlpha * (hiHp - lgHiLp);
+                const float apU1 = 0.60f * lgHiLp + lgApUp1;
+                lgApUp1 = lgHiLp - 0.60f * apU1;
+                const float highChoir = -0.52f * apU1 + lgApUp2;
+                lgApUp2 = apU1 + 0.52f * highChoir;
 
-                // Distinct lighter head-voice / ribbon-mic timbre (620 Hz HPF + 5.2 kHz velvety LPF).
-                lgBrightHpLp += gBrightHpAlpha * (rawBack - lgBrightHpLp);
-                const float airBack = (rawBack - lgBrightHpLp) * 1.15f;
-                lgDarkLpR += gDarkAlphaR * (airBack - lgDarkLpR);
-                const float apB = -0.48f * lgDarkLpR + lgApZ1R;
-                lgApZ1R = lgDarkLpR + 0.48f * apB;
+                // Warm Chest Choir Hum (-12st = 0.5x, 64 ms Hann, 145 Hz..920 Hz velvet pad, 2-stage allpass).
+                lHarmPhDn += harmIncDn;
+                if (lHarmPhDn >= 1.0f) lHarmPhDn -= 1.0f;
+                const float phDnA = lHarmPhDn;
+                float phDnB = phDnA + 0.5f;
+                if (phDnB >= 1.0f) phDnB -= 1.0f;
+                const float wDnA = 0.5f * (1.0f - std::cos(kTwoPiF * phDnA));
+                const float wDnB = 1.0f - wDnA;
+                const float rawDn =
+                    wDnA * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnA * harmWinDn) +
+                    wDnB * readGhostFractionalDelay(gBuf, lGhostW, harmBaseDn + phDnB * harmWinDn);
+                lgLoHpLp += gLoHpAlpha * (rawDn - lgLoHpLp);
+                const float loHp = rawDn - lgLoHpLp;
+                lgLoLp += gLoLpAlpha * (loHp - lgLoLp);
+                const float apD1 = -0.60f * lgLoLp + lgApDn1;
+                lgApDn1 = lgLoLp + 0.60f * apD1;
+                const float lowChoir = 0.52f * apD1 + lgApDn2;
+                lgApDn2 = apD1 - 0.52f * lowChoir;
 
-                lgContraLpL += gContraAlpha * (apA - lgContraLpL);
-                lgContraLpR += gContraAlpha * (apB - lgContraLpR);
+                // Sidechain-Ducked Phrase-End Call-and-Response (195 ms Left / 255 ms Right chorused answer!).
+                lReplyLfoPh += replyLfoInc;
+                if (lReplyLfoPh >= 1.0f) lReplyLfoPh -= 1.0f;
+                const float rAng = kTwoPiF * lReplyLfoPh;
+                const float replyRawL = readGhostFractionalDelay(gBuf, lGhostW, replyDelayL + replyModDepth * std::sin(rAng));
+                const float replyRawR = readGhostFractionalDelay(gBuf, lGhostW, replyDelayR + replyModDepth * std::cos(rAng));
+                const float pastAbs = 0.5f * (std::fabs(replyRawL) + std::fabs(replyRawR));
+                lPastVocEnv += pastEnvAlpha * (pastAbs - lPastVocEnv);
+                const float duckRatio = lVocFastEnv / std::max(lPastVocEnv, 0.008f);
+                // Strictly 0.000 while Lead sings (zero comb-filtering on center Lead!);
+                // blooms cleanly to 1.0 the instant Lead pauses at phrase end!
+                const float targetReply = (lPastVocEnv > 0.012f && duckRatio < 0.72f)
+                    ? std::clamp((0.72f - duckRatio) / 0.42f, 0.0f, 1.0f)
+                    : 0.0f;
+                lReplyGate += ((targetReply > lReplyGate) ? replyAtkAlpha : replyRelAlpha) * (targetReply - lReplyGate);
 
-                // Pro mix contrast: Foreground Lead Left (1.04) vs Softer Silky Backing Right (1.05 * filtered ~ -4.5 dB).
-                ghostOutL = (apA * 1.04f + lgContraLpR * 0.10f) * ghostMix * gain;
-                ghostOutR = (apB * 1.05f + lgContraLpL * 0.14f) * ghostMix * gain;
+                // Wide stereo wings around untouched dead-center Lead!
+                const float swellL = (lowChoir * 0.56f + highChoir * 0.14f) * lSustainGate;
+                const float swellR = (highChoir * 0.62f + lowChoir * 0.14f) * lSustainGate;
+                const float ansL = (replyRawL * 0.72f + lowChoir * 0.32f) * lReplyGate;
+                const float ansR = (replyRawR * 0.72f + highChoir * 0.32f) * lReplyGate;
+
+                ghostOutL = (swellL + ansL * 0.78f) * ghostMix * gain;
+                ghostOutR = (swellR + ansR * 0.78f) * ghostMix * gain;
             }
             lGhostW = (lGhostW + 1) & kGhostMask;
 
@@ -1184,8 +1267,9 @@ struct SpatialDspCore {
             float procL;
             float procR;
             if constexpr (RunFreeverb) {
-                const float revFeedL = pinL + ghostOutL * 0.14f + bandVocOut * 0.18f;
-                const float revFeedR = pinR + ghostOutR * 0.88f + bandVocOut * 0.18f;
+                const float leadRevKeep = 1.0f - 0.72f * ghostMix;
+                const float revFeedL = pinL * leadRevKeep + ghostOutL * 0.95f + bandVocOut * 0.18f;
+                const float revFeedR = pinR * leadRevKeep + ghostOutR * 0.95f + bandVocOut * 0.18f;
                 const float revIn = (revFeedL + revFeedR) * kFixedGain;
                 float accL = 0.0f;
                 float accR = 0.0f;
@@ -1289,12 +1373,24 @@ struct SpatialDspCore {
         xtcWriteIdx = lXtcW;
         gvHpLp = flushDenormal(lgvHpLp);
         gvBpLp = flushDenormal(lgvBpLp);
-        ghostPitchPhase = lPitchPhase;
-        gWarmLp = flushDenormal(lgWarmLp);
-        gBrightHpLp = flushDenormal(lgBrightHpLp);
-        gApZ1L = flushDenormal(lgApZ1L); gApZ1R = flushDenormal(lgApZ1R);
-        gDarkLpL = flushDenormal(lgDarkLpL); gDarkLpR = flushDenormal(lgDarkLpR);
-        gContraLpL = flushDenormal(lgContraLpL); gContraLpR = flushDenormal(lgContraLpR);
+        gVowelLp1 = flushDenormal(lgVowelLp1);
+        gVowelLp2 = flushDenormal(lgVowelLp2);
+        harmPhUp = lHarmPhUp;
+        harmPhDn = lHarmPhDn;
+        replyLfoPhase = lReplyLfoPh;
+        gHiHpLp = flushDenormal(lgHiHpLp);
+        gHiLp = flushDenormal(lgHiLp);
+        gLoHpLp = flushDenormal(lgLoHpLp);
+        gLoLp = flushDenormal(lgLoLp);
+        gApUp1 = flushDenormal(lgApUp1);
+        gApUp2 = flushDenormal(lgApUp2);
+        gApDn1 = flushDenormal(lgApDn1);
+        gApDn2 = flushDenormal(lgApDn2);
+        vocFastEnv = flushDenormal(lVocFastEnv);
+        vocSlowEnv = flushDenormal(lVocSlowEnv);
+        pastVocEnv = flushDenormal(lPastVocEnv);
+        sustainGate = flushDenormal(lSustainGate);
+        replyGate = flushDenormal(lReplyGate);
         abyssHpLpL = flushDenormal(lAbyssHpLpL); abyssHpLpR = flushDenormal(lAbyssHpLpR);
         bandVocLp = flushDenormal(lBandVocLp);
         xtcLpL = flushDenormal(lXtcLpL); xtcLpR = flushDenormal(lXtcLpR);

@@ -215,7 +215,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         private const val ITD_MASK = ITD_BUF_SIZE - 1
         private const val ER_BUF_SIZE = 4096
         private const val ER_MASK = ER_BUF_SIZE - 1
-        private const val GHOST_BUF_SIZE = 8192
+        private const val GHOST_BUF_SIZE = 16384
         private const val GHOST_MASK = GHOST_BUF_SIZE - 1
         private const val XTC_BUF_SIZE = 128
         private const val XTC_MASK = XTC_BUF_SIZE - 1
@@ -277,26 +277,48 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var gvBpLp: Float = 0f
     private var gvHpAlpha: Float = 0.028f
     private var gvBpAlpha: Float = 0.52f
-    private var ghostDelayA: Float = 120f
-    private var ghostBaseB: Float = 888f
-    private var ghostBaseB2: Float = 1272f
-    private var ghostModDepth: Float = 105f
-    private var ghostTailB: Float = 5280f
-    private var ghostPitchPhase: Float = 0f
-    private var ghostPitchInc: Float = 0.00000875f
-    private var gWarmLp: Float = 0f
-    private var gWarmAlpha: Float = 0.044f
-    private var gBrightHpLp: Float = 0f
-    private var gBrightHpAlpha: Float = 0.046f
-    private var gApZ1L: Float = 0f
-    private var gApZ1R: Float = 0f
-    private var gDarkLpL: Float = 0f
-    private var gDarkLpR: Float = 0f
-    private var gDarkAlphaL: Float = 0.45f
-    private var gDarkAlphaR: Float = 0.64f
-    private var gContraLpL: Float = 0f
-    private var gContraLpR: Float = 0f
-    private var gContraAlpha: Float = 0.19f
+    private var gVowelLp1: Float = 0f
+    private var gVowelLp2: Float = 0f
+    private var gVowelAlpha: Float = 0.17f
+    private var harmBaseUp: Float = 864f
+    private var harmWinUp: Float = 2688f
+    private var harmPhUp: Float = 0f
+    private var harmIncUp: Float = 0.000372f
+    private var harmBaseDn: Float = 1056f
+    private var harmWinDn: Float = 3072f
+    private var harmPhDn: Float = 0f
+    private var harmIncDn: Float = 0.000163f
+    private var replyDelayL: Float = 9360f
+    private var replyDelayR: Float = 12240f
+    private var replyModDepth: Float = 76f
+    private var replyLfoPhase: Float = 0f
+    private var replyLfoInc: Float = 0.0000079f
+    private var gHiHpLp: Float = 0f
+    private var gHiHpAlpha: Float = 0.070f
+    private var gHiLp: Float = 0f
+    private var gHiLpAlpha: Float = 0.27f
+    private var gLoHpLp: Float = 0f
+    private var gLoHpAlpha: Float = 0.019f
+    private var gLoLp: Float = 0f
+    private var gLoLpAlpha: Float = 0.114f
+    private var gApUp1: Float = 0f
+    private var gApUp2: Float = 0f
+    private var gApDn1: Float = 0f
+    private var gApDn2: Float = 0f
+    private var vocFastEnv: Float = 0f
+    private var vocSlowEnv: Float = 0f
+    private var pastVocEnv: Float = 0f
+    private var sustainGate: Float = 0f
+    private var replyGate: Float = 0f
+    private var vocFastAtkAlpha: Float = 0.0012f
+    private var vocFastRelAlpha: Float = 0.00028f
+    private var vocSlowAtkAlpha: Float = 0.00007f
+    private var vocSlowRelAlpha: Float = 0.00005f
+    private var pastEnvAlpha: Float = 0.00046f
+    private var gateAtkAlpha: Float = 0.00009f
+    private var gateRelAlpha: Float = 0.00013f
+    private var replyAtkAlpha: Float = 0.00028f
+    private var replyRelAlpha: Float = 0.00074f
     private var abyssHpLpL: Float = 0f
     private var abyssHpLpR: Float = 0f
     private var abyssHpAlpha: Float = 0.025f
@@ -454,17 +476,30 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         // `fsz` 7-effect fallback coefficients matching spatial_dsp.cpp 1:1.
         gvHpAlpha = (1.0 - exp(-TWO_PI * 220.0 / sr)).toFloat()
         gvBpAlpha = (1.0 - exp(-TWO_PI * 5600.0 / sr)).toFloat()
-        ghostDelayA = (0.0025 * sr).toFloat()
-        ghostBaseB = (0.0185 * sr).toFloat()
-        ghostBaseB2 = (0.0265 * sr).toFloat()
-        ghostModDepth = (0.0022 * sr).toFloat()
-        ghostTailB = min(0.110 * sr, (GHOST_BUF_SIZE - 64).toDouble()).toFloat()
-        ghostPitchInc = (0.42 / sr).toFloat()
-        gWarmAlpha = (1.0 - exp(-TWO_PI * 420.0 / sr)).toFloat()
-        gBrightHpAlpha = (1.0 - exp(-TWO_PI * 620.0 / sr)).toFloat()
-        gDarkAlphaL = (1.0 - exp(-TWO_PI * 3000.0 / sr)).toFloat()
-        gDarkAlphaR = (1.0 - exp(-TWO_PI * 5200.0 / sr)).toFloat()
-        gContraAlpha = (1.0 - exp(-TWO_PI * 1600.0 / sr)).toFloat()
+        gVowelAlpha = (1.0 - exp(-TWO_PI * 1450.0 / sr)).toFloat()
+        harmBaseUp = (0.018 * sr).toFloat()
+        harmWinUp = max(256.0, 0.056 * sr).toFloat()
+        harmIncUp = 1.0f / harmWinUp
+        harmBaseDn = (0.022 * sr).toFloat()
+        harmWinDn = max(256.0, 0.064 * sr).toFloat()
+        harmIncDn = 0.5f / harmWinDn
+        replyDelayL = min(0.195 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
+        replyDelayR = min(0.255 * sr, (GHOST_BUF_SIZE - 256).toDouble()).toFloat()
+        replyModDepth = (0.0020 * sr).toFloat()
+        replyLfoInc = (0.38 / sr).toFloat()
+        gHiHpAlpha = (1.0 - exp(-TWO_PI * 550.0 / sr)).toFloat()
+        gHiLpAlpha = (1.0 - exp(-TWO_PI * 2400.0 / sr)).toFloat()
+        gLoHpAlpha = (1.0 - exp(-TWO_PI * 145.0 / sr)).toFloat()
+        gLoLpAlpha = (1.0 - exp(-TWO_PI * 920.0 / sr)).toFloat()
+        vocFastAtkAlpha = (1.0 - exp(-1.0 / (0.018 * sr))).toFloat()
+        vocFastRelAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
+        vocSlowAtkAlpha = (1.0 - exp(-1.0 / (0.300 * sr))).toFloat()
+        vocSlowRelAlpha = (1.0 - exp(-1.0 / (0.420 * sr))).toFloat()
+        pastEnvAlpha = (1.0 - exp(-1.0 / (0.045 * sr))).toFloat()
+        gateAtkAlpha = (1.0 - exp(-1.0 / (0.240 * sr))).toFloat()
+        gateRelAlpha = (1.0 - exp(-1.0 / (0.160 * sr))).toFloat()
+        replyAtkAlpha = (1.0 - exp(-1.0 / (0.075 * sr))).toFloat()
+        replyRelAlpha = (1.0 - exp(-1.0 / (0.028 * sr))).toFloat()
         abyssHpAlpha = (1.0 - exp(-TWO_PI * 195.0 / sr)).toFloat()
         bandVocShelfAlpha = (1.0 - exp(-TWO_PI * 2800.0 / sr)).toFloat()
         xtcTap = (0.00027 * sr).roundToInt().coerceIn(1, XTC_BUF_SIZE - 2)
@@ -945,11 +980,12 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             var lGhostW = ghostWriteIdx
             var lXtcW = xtcWriteIdx
             var lgvHpLp = gvHpLp; var lgvBpLp = gvBpLp
-            var lPitchPhase = ghostPitchPhase
-            var lgWarmLp = gWarmLp; var lgBrightHpLp = gBrightHpLp
-            var lgApZ1L = gApZ1L; var lgApZ1R = gApZ1R
-            var lgDarkLpL = gDarkLpL; var lgDarkLpR = gDarkLpR
-            var lgContraLpL = gContraLpL; var lgContraLpR = gContraLpR
+            var lgVowelLp1 = gVowelLp1; var lgVowelLp2 = gVowelLp2
+            var lHarmPhUp = harmPhUp; var lHarmPhDn = harmPhDn; var lReplyLfoPh = replyLfoPhase
+            var lgHiHpLp = gHiHpLp; var lgHiLp = gHiLp; var lgLoHpLp = gLoHpLp; var lgLoLp = gLoLp
+            var lgApUp1 = gApUp1; var lgApUp2 = gApUp2; var lgApDn1 = gApDn1; var lgApDn2 = gApDn2
+            var lVocFastEnv = vocFastEnv; var lVocSlowEnv = vocSlowEnv; var lPastVocEnv = pastVocEnv
+            var lSustainGate = sustainGate; var lReplyGate = replyGate
             var lAbyssHpLpL = abyssHpLpL; var lAbyssHpLpR = abyssHpLpR
             var lBandVocLp = bandVocLp
             var lXtcLpL = xtcLpL; var lXtcLpR = xtcLpR
@@ -1017,49 +1053,97 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                     val finalSubL = anchSubL * subAnchorFrac + sweepSubL * subSweepFrac
                     val finalSubR = anchSubR * subAnchorFrac + sweepSubR * subSweepFrac
 
-                    // Clean mid vocal band (220 Hz - 5.6 kHz) shared by Song ca & Ngồi giữa ban nhạc.
+                    // Clean center vocal band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc +
+                    // strict 2nd-order consonant-free vowel band (260 Hz - 1.45 kHz) for Hát bè.
                     lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp)
                     lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp)
-                    ghostBuf[lGhostW] = lgvBpLp
+                    lgVowelLp1 += gVowelAlpha * (lgvBpLp - lgVowelLp1)
+                    lgVowelLp2 += gVowelAlpha * (lgVowelLp1 - lgVowelLp2)
+                    ghostBuf[lGhostW] = lgVowelLp2
 
                     var mainL = dirInL
                     var mainR = dirInR
 
-                    // Song ca (HOLLOW_TWIN): Pro Studio Lead (Left, 0 dB, dry) vs softer silky Eventide Backing (Right, -4.2 dB)!
+                    // Hát bè (HOLLOW_TWIN): Artist-Grade Backing Vocals (Hát bè, NOT hát cùng!).
+                    // Lead stays 100% untouched dead-center while sustain-swelled pure-vowel harmonies
+                    // (+12st Angelic Falsetto R & -12st Warm Chest Hum L) and sidechain-ducked 195/255 ms
+                    // harmonized phrase-end Call-and-Response answers bloom around the left & right wings!
                     var ghostOutL = 0f
                     var ghostOutR = 0f
                     if (ghostMix > 1e-4f) {
-                        val duck = lgvBpLp * (0.95f * ghostMix)
-                        mainL -= duck
-                        mainR -= duck
+                        val curAbs = abs(lgVowelLp2)
+                        lVocFastEnv += (if (curAbs > lVocFastEnv) vocFastAtkAlpha else vocFastRelAlpha) * (curAbs - lVocFastEnv)
+                        lVocSlowEnv += (if (curAbs > lVocSlowEnv) vocSlowAtkAlpha else vocSlowRelAlpha) * (curAbs - lVocSlowEnv)
 
-                        val rawA = readGhostFractionalDelay(ghostBuf, lGhostW, ghostDelayA)
-                        lgWarmLp += gWarmAlpha * (rawA - lgWarmLp)
-                        val leadA = rawA + lgWarmLp * 0.18f
-                        val apA = 0.45f * leadA + lgApZ1L
-                        lgApZ1L = leadA - 0.45f * apA
+                        val sustainRatio = lVocSlowEnv / max(lVocFastEnv, 0.006f)
+                        val targetSwell = if (lVocSlowEnv > 0.015f && sustainRatio > 0.56f) {
+                            ((sustainRatio - 0.56f) / 0.30f).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        lSustainGate += (if (targetSwell > lSustainGate) gateAtkAlpha else gateRelAlpha) * (targetSwell - lSustainGate)
 
-                        lPitchPhase += ghostPitchInc
-                        if (lPitchPhase >= 1.0f) lPitchPhase -= 1.0f
-                        val ang = TWO_PI * lPitchPhase.toDouble()
-                        val sLfo = sin(ang).toFloat()
-                        val cLfo = cos(ang).toFloat()
-                        val tap1 = readGhostFractionalDelay(ghostBuf, lGhostW, ghostBaseB + ghostModDepth * sLfo)
-                        val tap2 = readGhostFractionalDelay(ghostBuf, lGhostW, ghostBaseB2 + ghostModDepth * 1.15f * cLfo)
-                        val tailTap = readGhostFractionalDelay(ghostBuf, lGhostW, ghostTailB)
-                        val rawBack = 0.52f * tap1 + 0.48f * tap2 + 0.24f * tailTap
+                        // High Angelic Falsetto (+12st = 2.0x, 56 ms Hann, 550 Hz..2.4 kHz silk, 2-stage allpass).
+                        lHarmPhUp += harmIncUp
+                        if (lHarmPhUp >= 1.0f) lHarmPhUp -= 1.0f
+                        val phUpA = lHarmPhUp
+                        var phUpB = phUpA + 0.5f
+                        if (phUpB >= 1.0f) phUpB -= 1.0f
+                        val wUpA = 0.5f * (1.0f - cos(TWO_PI * phUpA.toDouble()).toFloat())
+                        val wUpB = 1.0f - wUpA
+                        val rawUp =
+                            wUpA * readGhostFractionalDelay(ghostBuf, lGhostW, harmBaseUp + (1.0f - phUpA) * harmWinUp) +
+                                wUpB * readGhostFractionalDelay(ghostBuf, lGhostW, harmBaseUp + (1.0f - phUpB) * harmWinUp)
+                        lgHiHpLp += gHiHpAlpha * (rawUp - lgHiHpLp)
+                        val hiHp = rawUp - lgHiHpLp
+                        lgHiLp += gHiLpAlpha * (hiHp - lgHiLp)
+                        val apU1 = 0.60f * lgHiLp + lgApUp1
+                        lgApUp1 = lgHiLp - 0.60f * apU1
+                        val highChoir = -0.52f * apU1 + lgApUp2
+                        lgApUp2 = apU1 + 0.52f * highChoir
 
-                        lgBrightHpLp += gBrightHpAlpha * (rawBack - lgBrightHpLp)
-                        val airBack = (rawBack - lgBrightHpLp) * 1.15f
-                        lgDarkLpR += gDarkAlphaR * (airBack - lgDarkLpR)
-                        val apB = -0.48f * lgDarkLpR + lgApZ1R
-                        lgApZ1R = lgDarkLpR + 0.48f * apB
+                        // Warm Chest Choir Hum (-12st = 0.5x, 64 ms Hann, 145 Hz..920 Hz velvet pad, 2-stage allpass).
+                        lHarmPhDn += harmIncDn
+                        if (lHarmPhDn >= 1.0f) lHarmPhDn -= 1.0f
+                        val phDnA = lHarmPhDn
+                        var phDnB = phDnA + 0.5f
+                        if (phDnB >= 1.0f) phDnB -= 1.0f
+                        val wDnA = 0.5f * (1.0f - cos(TWO_PI * phDnA.toDouble()).toFloat())
+                        val wDnB = 1.0f - wDnA
+                        val rawDn =
+                            wDnA * readGhostFractionalDelay(ghostBuf, lGhostW, harmBaseDn + phDnA * harmWinDn) +
+                                wDnB * readGhostFractionalDelay(ghostBuf, lGhostW, harmBaseDn + phDnB * harmWinDn)
+                        lgLoHpLp += gLoHpAlpha * (rawDn - lgLoHpLp)
+                        val loHp = rawDn - lgLoHpLp
+                        lgLoLp += gLoLpAlpha * (loHp - lgLoLp)
+                        val apD1 = -0.60f * lgLoLp + lgApDn1
+                        lgApDn1 = lgLoLp + 0.60f * apD1
+                        val lowChoir = 0.52f * apD1 + lgApDn2
+                        lgApDn2 = apD1 - 0.52f * lowChoir
 
-                        lgContraLpL += gContraAlpha * (apA - lgContraLpL)
-                        lgContraLpR += gContraAlpha * (apB - lgContraLpR)
+                        // Sidechain-Ducked Phrase-End Call-and-Response (195 ms Left / 255 ms Right chorused answer).
+                        lReplyLfoPh += replyLfoInc
+                        if (lReplyLfoPh >= 1.0f) lReplyLfoPh -= 1.0f
+                        val rAng = TWO_PI * lReplyLfoPh.toDouble()
+                        val replyRawL = readGhostFractionalDelay(ghostBuf, lGhostW, replyDelayL + replyModDepth * sin(rAng).toFloat())
+                        val replyRawR = readGhostFractionalDelay(ghostBuf, lGhostW, replyDelayR + replyModDepth * cos(rAng).toFloat())
+                        val pastAbs = 0.5f * (abs(replyRawL) + abs(replyRawR))
+                        lPastVocEnv += pastEnvAlpha * (pastAbs - lPastVocEnv)
+                        val duckRatio = lVocFastEnv / max(lPastVocEnv, 0.008f)
+                        val targetReply = if (lPastVocEnv > 0.012f && duckRatio < 0.72f) {
+                            ((0.72f - duckRatio) / 0.42f).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        lReplyGate += (if (targetReply > lReplyGate) replyAtkAlpha else replyRelAlpha) * (targetReply - lReplyGate)
 
-                        ghostOutL = (apA * 1.04f + lgContraLpR * 0.10f) * ghostMix * gain
-                        ghostOutR = (apB * 1.05f + lgContraLpL * 0.14f) * ghostMix * gain
+                        val swellL = (lowChoir * 0.56f + highChoir * 0.14f) * lSustainGate
+                        val swellR = (highChoir * 0.62f + lowChoir * 0.14f) * lSustainGate
+                        val ansL = (replyRawL * 0.72f + lowChoir * 0.32f) * lReplyGate
+                        val ansR = (replyRawR * 0.72f + highChoir * 0.32f) * lReplyGate
+
+                        ghostOutL = (swellL + ansL * 0.78f) * ghostMix * gain
+                        ghostOutR = (swellR + ansR * 0.78f) * ghostMix * gain
                     }
                     lGhostW = (lGhostW + 1) and GHOST_MASK
 
@@ -1182,8 +1266,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
                     directL = sumL
                     directR = sumR
-                    revFeedL = pinL + ghostOutL * 0.14f + bandVocOut * 0.18f
-                    revFeedR = pinR + ghostOutR * 0.88f + bandVocOut * 0.18f
+                    val leadRevKeep = 1.0f - 0.72f * ghostMix
+                    revFeedL = pinL * leadRevKeep + ghostOutL * 0.95f + bandVocOut * 0.18f
+                    revFeedR = pinR * leadRevKeep + ghostOutR * 0.95f + bandVocOut * 0.18f
                 } else if (dspMode == NativeSpatialDsp.MODE_HYPER_3D) {
                     lbassLpL += lbassAlpha * (inL - lbassLpL)
                     lbassLpR += lbassAlpha * (inR - lbassLpR)
@@ -1475,11 +1560,15 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
                 ghostWriteIdx = lGhostW
                 xtcWriteIdx = lXtcW
                 gvHpLp = flushDenormal(lgvHpLp); gvBpLp = flushDenormal(lgvBpLp)
-                ghostPitchPhase = lPitchPhase
-                gWarmLp = flushDenormal(lgWarmLp); gBrightHpLp = flushDenormal(lgBrightHpLp)
-                gApZ1L = flushDenormal(lgApZ1L); gApZ1R = flushDenormal(lgApZ1R)
-                gDarkLpL = flushDenormal(lgDarkLpL); gDarkLpR = flushDenormal(lgDarkLpR)
-                gContraLpL = flushDenormal(lgContraLpL); gContraLpR = flushDenormal(lgContraLpR)
+                gVowelLp1 = flushDenormal(lgVowelLp1); gVowelLp2 = flushDenormal(lgVowelLp2)
+                harmPhUp = lHarmPhUp; harmPhDn = lHarmPhDn; replyLfoPhase = lReplyLfoPh
+                gHiHpLp = flushDenormal(lgHiHpLp); gHiLp = flushDenormal(lgHiLp)
+                gLoHpLp = flushDenormal(lgLoHpLp); gLoLp = flushDenormal(lgLoLp)
+                gApUp1 = flushDenormal(lgApUp1); gApUp2 = flushDenormal(lgApUp2)
+                gApDn1 = flushDenormal(lgApDn1); gApDn2 = flushDenormal(lgApDn2)
+                vocFastEnv = flushDenormal(lVocFastEnv); vocSlowEnv = flushDenormal(lVocSlowEnv)
+                pastVocEnv = flushDenormal(lPastVocEnv)
+                sustainGate = flushDenormal(lSustainGate); replyGate = flushDenormal(lReplyGate)
                 abyssHpLpL = flushDenormal(lAbyssHpLpL); abyssHpLpR = flushDenormal(lAbyssHpLpR)
                 bandVocLp = flushDenormal(lBandVocLp)
                 xtcLpL = flushDenormal(lXtcLpL); xtcLpR = flushDenormal(lXtcLpR)
@@ -1583,11 +1672,12 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         ghostWriteIdx = 0
         xtcWriteIdx = 0
         gvHpLp = 0f; gvBpLp = 0f
-        ghostPitchPhase = 0f
-        gWarmLp = 0f; gBrightHpLp = 0f
-        gApZ1L = 0f; gApZ1R = 0f
-        gDarkLpL = 0f; gDarkLpR = 0f
-        gContraLpL = 0f; gContraLpR = 0f
+        gVowelLp1 = 0f; gVowelLp2 = 0f
+        harmPhUp = 0f; harmPhDn = 0f; replyLfoPhase = 0f
+        gHiHpLp = 0f; gHiLp = 0f; gLoHpLp = 0f; gLoLp = 0f
+        gApUp1 = 0f; gApUp2 = 0f; gApDn1 = 0f; gApDn2 = 0f
+        vocFastEnv = 0f; vocSlowEnv = 0f; pastVocEnv = 0f
+        sustainGate = 0f; replyGate = 0f
         abyssHpLpL = 0f; abyssHpLpR = 0f
         bandVocLp = 0f
         xtcLpL = 0f; xtcLpR = 0f
@@ -1952,7 +2042,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             (
                 coreEr * (wCore + 0.90 * wBand) +
                     0.0 * wWhisper +
-                    0.07 * wHollow +
+                    0.05 * wHollow +
                     (0.05 + 0.12 * abyssDepth) * wAbyss +
                     0.0 * wUnderwater +
                     (0.04 + 0.17 * pulse) * wGravity +
@@ -1963,7 +2053,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val reverbWet = (
             coreRev * (wCore + 0.85 * wBand) +
                 0.0 * wWhisper +
-                0.13 * wHollow +
+                0.15 * wHollow +
                 (0.20 + 0.28 * abyssDepth * expressiveness) * wAbyss +
                 uwRevWet * wUnderwater +
                 (0.03 + 0.11 * pulse) * wGravity +
@@ -1971,14 +2061,14 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             ).coerceIn(0.0, 0.49)
         val roomSize = (
             (0.58 + 0.14 * backW + 0.08 * upW) * (wCore + wWhisper + wGravity + wBand) +
-                0.72 * wHollow +
+                0.78 * wHollow +
                 0.95 * wAbyss +
                 uwRoomSize * wUnderwater +
                 0.50 * wStudio
             ).coerceIn(0.42, 0.96)
         val damp = (
             (0.55 + 0.18 * backW + 0.15 * downW) * (wCore + wWhisper + wGravity + wBand) +
-                0.45 * wHollow +
+                0.42 * wHollow +
                 0.46 * wAbyss +
                 uwDamp * wUnderwater +
                 0.54 * wStudio
@@ -2003,7 +2093,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         // Underwater uses exact Live Space compensation (~-2.0 dB) + subtle +1.4 dB pan offset => bodyGain ~0.95, bassGain ~0.80 (< 1.0!).
         val sceneBodyDb =
             coreProxDb * dampCoreProx +
-                (-0.6 + 1.5 * absAz) * wWhisper * expressiveness -
+                (-0.6 + 1.5 * absAz) * wWhisper * expressiveness +
+                1.1 * wHollow -
                 3.4 * abyssDepth +
                 (uwLiveGainDb + 3.2) * wUnderwater +
                 (-0.4 + 1.5 * pulse) * wGravity -
@@ -2012,7 +2103,8 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         val bodyVoiceGain = (warmthGain * headroomGain * 10.0.pow(sceneBodyDb / 20.0)).coerceIn(0.1, 1.16)
 
         val bassElevDb =
-            (-3.0 * upW + 2.4 * downW - 1.0 * backW) * dampCoreProx -
+            (-3.0 * upW + 2.4 * downW - 1.0 * backW) * dampCoreProx +
+                0.6 * wHollow -
                 3.2 * abyssDepth +
                 (uwLiveGainDb + 1.8) * wUnderwater +
                 (2.2 + 1.8 * pulse) * wGravity +

@@ -995,54 +995,109 @@ class SpatialAudioProcessorTest {
             assertTrue("Sát tai must stay bone-dry (tail=${max(tL, tR)})", max(tL, tR) < 0.002)
         }
 
-        // 2. "Song ca" (HOLLOW_TWIN): Pro Studio Lead (Left, 2.5 ms, dry close mic, full chest) vs
-        //    softer silky Eventide-chorused Backing Vocalist (Right, tight 18.5/26.5 ms pocket + 110 ms tail,
-        //    lighter 450 Hz..4.8 kHz head-voice timbre, roomier reverb — ZERO grain chop/warble!).
+        // 2. "Hát bè" (HOLLOW_TWIN): ARTIST-GRADE BACKING VOCALS (Hát bè, NOT hát cùng!).
+        //    Check 1: Lead vocal stays 100% untouched dead-center (never hollowed out!).
+        //    Check 2: Sustained melodic note (500 Hz for 1.4s) swells pure-vowel +12st Angelic Falsetto (1000 Hz R)
+        //             & -12st Warm Chest Choir Hum (250 Hz L), softly underneath the Lead (not drowning Lead!).
+        //    Check 3: Rapid staccato speech/rap (6.25 syllables/sec) keeps backing harmony cleanly TUCKED AWAY!
+        //    Check 4: Sidechain-ducked Call-and-Response blooms stereo backing answer (195/255 ms) ONLY when Lead pauses!
+        //    Check 5: Full-scale 0 dBFS sustained vocal chorus stays clip-free (< 0.92 peak)!
         run {
-            val p = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
-            p.setPhaseForTest(PI * 0.5) // frozen 8D even at phase=pi/2!
-            // 15 ms vocal burst of 1.2 kHz followed by 145 ms silence -> check Lead Left, Pro Backing Right, and phrase sustain!
-            val totalFrames = (0.16 * sr).toInt()
-            val buf = ByteBuffer.allocateDirect(totalFrames * 2 * 4).order(ByteOrder.nativeOrder())
-            val burstFrames = (0.015 * sr).toInt()
-            for (f in 0 until totalFrames) {
-                val s = if (f < burstFrames) (sin(2.0 * PI * 1200.0 * f / sr) * 0.45).toFloat() else 0f
-                buf.putFloat(s)
-                buf.putFloat(s)
-            }
-            buf.flip()
-            p.queueInput(buf)
-            val out = readFloatStereo(p.output)
-            fun winRms(startMs: Int, endMs: Int): Pair<Double, Double> {
-                val sF = (startMs * sr) / 1000; val eF = (endMs * sr) / 1000
-                var lSq = 0.0; var rSq = 0.0
-                for (f in sF until eF) {
-                    lSq += out[f * 2] * out[f * 2]; rSq += out[f * 2 + 1] * out[f * 2 + 1]
+            fun dftMag(samples: FloatArray, channel: Int, freqHz: Double, startF: Int, endF: Int): Double {
+                var re = 0.0; var im = 0.0
+                for (f in startF until endF) {
+                    val sample = samples[f * 2 + channel].toDouble()
+                    val ang = 2.0 * PI * freqHz * f / sr
+                    re += sample * cos(ang)
+                    im -= sample * sin(ang)
                 }
-                val n = (eF - sF).toDouble()
+                return sqrt(re * re + im * im) / (endF - startF)
+            }
+
+            // (A) Sustained 500 Hz singing note (1.4s) -> check centered Lead + Right +12st (1000 Hz) & Left -12st (250 Hz)!
+            val pSust = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+            pSust.setPhaseForTest(PI * 0.5) // frozen stationary front stage even at phase=pi/2!
+            val sustFrames = (1.4 * sr).toInt()
+            pSust.queueInput(makeSineFloat(sustFrames, sr, freqHz = 500.0, amplitude = 0.42f))
+            val sustOut = readFloatStereo(pSust.output)
+            val sStart = (0.9 * sr).toInt(); val sEnd = (1.35 * sr).toInt()
+            val leadL = dftMag(sustOut, 0, 500.0, sStart, sEnd)
+            val leadR = dftMag(sustOut, 1, 500.0, sStart, sEnd)
+            val leadBal = minOf(leadL, leadR) / maxOf(1e-9, maxOf(leadL, leadR))
+            val highRight1k = dftMag(sustOut, 1, 1000.0, sStart, sEnd)
+            val highLeft1k = dftMag(sustOut, 0, 1000.0, sStart, sEnd)
+            val lowLeft250 = dftMag(sustOut, 0, 250.0, sStart, sEnd)
+            val lowRight250 = dftMag(sustOut, 1, 250.0, sStart, sEnd)
+            val leadAvg = 0.5 * (leadL + leadR)
+            println("FSZ_AUDIT hatBe sustained500Hz lead=(L=${"%.4f".format(leadL)},R=${"%.4f".format(leadR)},bal=${"%.3f".format(leadBal)}) hi1k=(L=${"%.4f".format(highLeft1k)},R=${"%.4f".format(highRight1k)}) lo250=(L=${"%.4f".format(lowLeft250)},R=${"%.4f".format(lowRight250)})")
+            assertTrue("Hát bè must preserve dead-center Lead intact (bal=$leadBal, avg=$leadAvg)", leadBal > 0.88 && leadAvg > 0.08)
+            assertTrue("Hát bè must bloom angelic +12st (1000 Hz) falsetto backing on RIGHT (R=$highRight1k vs L=$highLeft1k)", highRight1k > highLeft1k * 2.2 && highRight1k > leadAvg * 0.14 && highRight1k < leadAvg * 0.75)
+            assertTrue("Hát bè must bloom warm -12st (250 Hz) chest hum backing on LEFT (L=$lowLeft250 vs R=$lowRight250)", lowLeft250 > lowRight250 * 2.2 && lowLeft250 > leadAvg * 0.12 && lowLeft250 < leadAvg * 0.75)
+
+            // (B) Staccato / Rapid Speech (6.25 syllables/sec @ 500 Hz) -> sustain gate MUST stay closed (NOT singing on top of fast lyrics)!
+            val pRap = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+            val rapFrames = (1.4 * sr).toInt()
+            val rapBuf = ByteBuffer.allocateDirect(rapFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until rapFrames) {
+                val t = f.toDouble() / sr
+                val on = (t % 0.16) < 0.035
+                val s = if (on) (sin(2.0 * PI * 500.0 * t) * 0.42).toFloat() else 0f
+                rapBuf.putFloat(s); rapBuf.putFloat(s)
+            }
+            rapBuf.flip()
+            pRap.queueInput(rapBuf)
+            val rapOut = readFloatStereo(pRap.output)
+            val rapHigh1k = dftMag(rapOut, 1, 1000.0, sStart, sEnd)
+            val rapLow250 = dftMag(rapOut, 0, 250.0, sStart, sEnd)
+            println("FSZ_AUDIT hatBe staccatoVsSustained hi1k=(rap=${"%.4f".format(rapHigh1k)} vs sust=${"%.4f".format(highRight1k)}) lo250=(rap=${"%.4f".format(rapLow250)} vs sust=${"%.4f".format(lowLeft250)})")
+            assertTrue("Hát bè must suppress harmony swell on rapid staccato lyrics (rap1k=$rapHigh1k vs sust1k=$highRight1k)", rapHigh1k < highRight1k * 0.25)
+            assertTrue("Hát bè must suppress low hum swell on rapid staccato lyrics (rap250=$rapLow250 vs sust250=$lowLeft250)", rapLow250 < lowLeft250 * 0.25)
+
+            // (C) Sidechain-Ducked Phrase-End Call-and-Response: 0.7s sustained 750 Hz phrase followed by 0.5s breath pause!
+            fun measurePhraseEndReply(scene: FszScene): Pair<Double, Double> {
+                val pr = makeProcessorLockedTo(scene, orbitSec = 60)
+                pr.setPhaseForTest(0.0); pr.flush(AudioProcessor.StreamMetadata.DEFAULT)
+                val totalF = (1.25 * sr).toInt()
+                val singEnd = (0.70 * sr).toInt()
+                val b = ByteBuffer.allocateDirect(totalF * 2 * 4).order(ByteOrder.nativeOrder())
+                for (f in 0 until totalF) {
+                    val s = if (f < singEnd) (sin(2.0 * PI * 750.0 * f / sr) * 0.42).toFloat() else 0f
+                    b.putFloat(s); b.putFloat(s)
+                }
+                b.flip()
+                pr.queueInput(b)
+                val o = readFloatStereo(pr.output)
+                val rStart = (0.86 * sr).toInt(); val rEnd = (1.02 * sr).toInt() // 160..320 ms AFTER Lead pauses!
+                var lSq = 0.0; var rSq = 0.0
+                for (f in rStart until rEnd) {
+                    lSq += o[f * 2] * o[f * 2]; rSq += o[f * 2 + 1] * o[f * 2 + 1]
+                }
+                val n = (rEnd - rStart).toDouble()
                 return sqrt(lSq / n) to sqrt(rSq / n)
             }
-            val (earlyL, earlyR) = winRms(3, 18)
-            val (pocketL, pocketR) = winRms(20, 42)
-            val (tailL, tailR) = winRms(110, 132)
-            println("FSZ_AUDIT songCa lead(3..18ms)=(L=${"%.4f".format(earlyL)},R=${"%.4f".format(earlyR)}) backing(20..42ms)=(L=${"%.4f".format(pocketL)},R=${"%.4f".format(pocketR)}) tail(110..132ms)=(L=${"%.4f".format(tailL)},R=${"%.4f".format(tailR)}) lead/back=${"%.2f".format(earlyL / max(1e-9, pocketR))}")
-            assertTrue("Song ca Foreground Lead must dominate LEFT early window (L=$earlyL, R=$earlyR)", earlyL > earlyR * 2.5 && earlyL > 0.05)
-            assertTrue("Song ca Pro Backing Vocalist must sit cleanly RIGHT in tight on-beat pocket (L=$pocketL, R=$pocketR)", pocketR > pocketL * 2.0 && pocketR > 0.03)
-            assertTrue("Song ca Lead (Left) must sit clearly louder than Backing Vocalist (Right) (earlyL=$earlyL, pocketR=$pocketR)", earlyL > pocketR * 1.35)
-            assertTrue("Song ca Backing Vocalist must gracefully sustain phrase tail on RIGHT (L=$tailL, R=$tailR)", tailR > tailL * 1.35 && tailR > 0.01)
+            val (coreRepL, coreRepR) = measurePhraseEndReply(FszScene.CORE_6D)
+            val (beRepL, beRepR) = measurePhraseEndReply(FszScene.HOLLOW_TWIN)
+            val coreRepAvg = 0.5 * (coreRepL + coreRepR)
+            val beRepAvg = 0.5 * (beRepL + beRepR)
+            println("FSZ_AUDIT hatBe phraseReply(160..320ms after pause) hatBe=(L=${"%.4f".format(beRepL)},R=${"%.4f".format(beRepR)}) vs core=${"%.4f".format(coreRepAvg)} ratio=${"%.1f".format(beRepAvg / max(1e-9, coreRepAvg))}")
+            assertTrue("Hát bè must bloom a clear stereo Call-and-Response answer when Lead pauses (be=$beRepAvg vs core=$coreRepAvg)", beRepAvg > coreRepAvg * 3.0 && beRepAvg > 0.03)
 
-            // Verify lighter head-voice timbre contrast on Right Backing vs full-chest Left Lead (1.6 kHz / 300 Hz ratio)!
-            fun measureToneLR(freqHz: Double): Pair<Double, Double> {
-                val pt = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
-                pt.queueInput(makeSineFloat(16000, sr, freqHz = freqHz, amplitude = 0.4f))
-                return measureStereoRms(readFloatStereo(pt.output), skipFrames = 4000)
+            // (D) 0 dBFS loud vocal chorus stress test -> strictly zero clipping (< 0.92 peak)!
+            val pHot = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+            val hotF = (1.2 * sr).toInt()
+            val hotB = ByteBuffer.allocateDirect(hotF * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until hotF) {
+                val t = f.toDouble() / sr
+                val s = (sin(2.0 * PI * 500.0 * t) * 0.65 + sin(2.0 * PI * 80.0 * t) * 0.25).toFloat()
+                hotB.putFloat(s); hotB.putFloat(s)
             }
-            val (l300, r300) = measureToneLR(300.0)
-            val (l1600, r1600) = measureToneLR(1600.0)
-            val leftBrightness = l1600 / max(1e-9, l300)
-            val rightBrightness = r1600 / max(1e-9, r300)
-            println("FSZ_AUDIT songCa timbre(1600/300Hz) leadL=${"%.2f".format(leftBrightness)} backingR=${"%.2f".format(rightBrightness)}")
-            assertTrue("Song ca Right Backing must have a lighter, airier vocal timbre than full-chest Left Lead ($rightBrightness vs $leftBrightness)", rightBrightness > leftBrightness * 1.18)
+            hotB.flip()
+            pHot.queueInput(hotB)
+            val hotO = readFloatStereo(pHot.output)
+            var hotPeak = 0f
+            for (s in hotO) hotPeak = max(hotPeak, abs(s))
+            println("FSZ_AUDIT hatBe hot0dBPeak=${"%.3f".format(hotPeak)}")
+            assertTrue("Hát bè must stay cleanly clip-free (< 0.92 peak) on hot 0 dBFS chorus (got $hotPeak)", hotPeak < 0.92f)
         }
 
         // 2b. "Dưới nước" (UNDERWATER_DIVE): 100% exact Live Space Underwater parameters!

@@ -995,17 +995,18 @@ class SpatialAudioProcessorTest {
             assertTrue("Sát tai must stay bone-dry (tail=${max(tL, tR)})", max(tL, tR) < 0.002)
         }
 
-        // 2. "Song ca" (HOLLOW_TWIN): bright foreground Lead (Left, ~5.5 ms) vs softer octave-down baritone
-        //    Duet Partner (Right, ~48 ms past 35 ms Haas, -12 semitones / 0.5x pitch, ~-4.5 dB quieter)!
+        // 2. "Song ca" (HOLLOW_TWIN): Pro Studio Lead (Left, 2.5 ms, dry close mic, full chest) vs
+        //    softer silky Eventide-chorused Backing Vocalist (Right, tight 18.5/26.5 ms pocket + 110 ms tail,
+        //    lighter 450 Hz..4.8 kHz head-voice timbre, roomier reverb — ZERO grain chop/warble!).
         run {
             val p = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
             p.setPhaseForTest(PI * 0.5) // frozen 8D even at phase=pi/2!
-            // 18 ms vocal burst of 1 kHz followed by 120 ms silence -> measure Left Lead vs Right Partner!
-            val totalFrames = (0.14 * sr).toInt()
+            // 15 ms vocal burst of 1.2 kHz followed by 145 ms silence -> check Lead Left, Pro Backing Right, and phrase sustain!
+            val totalFrames = (0.16 * sr).toInt()
             val buf = ByteBuffer.allocateDirect(totalFrames * 2 * 4).order(ByteOrder.nativeOrder())
-            val burstFrames = (0.018 * sr).toInt()
+            val burstFrames = (0.015 * sr).toInt()
             for (f in 0 until totalFrames) {
-                val s = if (f < burstFrames) (sin(2.0 * PI * 1000.0 * f / sr) * 0.45).toFloat() else 0f
+                val s = if (f < burstFrames) (sin(2.0 * PI * 1200.0 * f / sr) * 0.45).toFloat() else 0f
                 buf.putFloat(s)
                 buf.putFloat(s)
             }
@@ -1021,36 +1022,31 @@ class SpatialAudioProcessorTest {
                 val n = (eF - sF).toDouble()
                 return sqrt(lSq / n) to sqrt(rSq / n)
             }
-            val (earlyL, earlyR) = winRms(6, 24)
-            val (lateL, lateR) = winRms(34, 74)
-            println("FSZ_AUDIT songCa early(6..24ms)=(L=${"%.4f".format(earlyL)},R=${"%.4f".format(earlyR)}) late(34..74ms)=(L=${"%.4f".format(lateL)},R=${"%.4f".format(lateR)}) lead/partner=${"%.2f".format(earlyL / max(1e-9, lateR))}")
-            assertTrue("Song ca Lead Singer A must appear strongly LEFT in early window (L=$earlyL, R=$earlyR)", earlyL > earlyR * 2.5 && earlyL > 0.05)
-            assertTrue("Song ca Partner Singer B must appear strongly RIGHT past 35ms Haas boundary (L=$lateL, R=$lateR)", lateR > lateL * 1.8 && lateR > 0.03)
-            assertTrue("Song ca Lead (Left) must sit clearly louder than Backing Partner (Right) (earlyL=$earlyL, lateR=$lateR)", earlyL > lateR * 1.30)
+            val (earlyL, earlyR) = winRms(3, 18)
+            val (pocketL, pocketR) = winRms(20, 42)
+            val (tailL, tailR) = winRms(110, 132)
+            println("FSZ_AUDIT songCa lead(3..18ms)=(L=${"%.4f".format(earlyL)},R=${"%.4f".format(earlyR)}) backing(20..42ms)=(L=${"%.4f".format(pocketL)},R=${"%.4f".format(pocketR)}) tail(110..132ms)=(L=${"%.4f".format(tailL)},R=${"%.4f".format(tailR)}) lead/back=${"%.2f".format(earlyL / max(1e-9, pocketR))}")
+            assertTrue("Song ca Foreground Lead must dominate LEFT early window (L=$earlyL, R=$earlyR)", earlyL > earlyR * 2.5 && earlyL > 0.05)
+            assertTrue("Song ca Pro Backing Vocalist must sit cleanly RIGHT in tight on-beat pocket (L=$pocketL, R=$pocketR)", pocketR > pocketL * 2.0 && pocketR > 0.03)
+            assertTrue("Song ca Lead (Left) must sit clearly louder than Backing Vocalist (Right) (earlyL=$earlyL, pocketR=$pocketR)", earlyL > pocketR * 1.35)
+            assertTrue("Song ca Backing Vocalist must gracefully sustain phrase tail on RIGHT (L=$tailL, R=$tailR)", tailR > tailL * 1.35 && tailR > 0.01)
 
-            // Verify TRUE -12 semitones octave-down pitch on Right Partner (1000 Hz centered input -> strong 500 Hz on Right)!
-            val pPitch = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
-            pPitch.queueInput(makeSineFloat(24000, sr, freqHz = 1000.0, amplitude = 0.4f))
-            val pOut = readFloatStereo(pPitch.output)
-            fun dftMagRight(freqHz: Double): Double {
-                var re = 0.0; var im = 0.0
-                val startF = 10000; val endF = 22000
-                for (f in startF until endF) {
-                    val sample = pOut[f * 2 + 1].toDouble()
-                    val ang = 2.0 * PI * freqHz * f / sr
-                    re += sample * cos(ang)
-                    im -= sample * sin(ang)
-                }
-                return sqrt(re * re + im * im) / (endF - startF)
+            // Verify lighter head-voice timbre contrast on Right Backing vs full-chest Left Lead (1.6 kHz / 300 Hz ratio)!
+            fun measureToneLR(freqHz: Double): Pair<Double, Double> {
+                val pt = makeProcessorLockedTo(FszScene.HOLLOW_TWIN)
+                pt.queueInput(makeSineFloat(16000, sr, freqHz = freqHz, amplitude = 0.4f))
+                return measureStereoRms(readFloatStereo(pt.output), skipFrames = 4000)
             }
-            val right500 = dftMagRight(500.0)
-            val right1000 = dftMagRight(1000.0)
-            println("FSZ_AUDIT songCa rightPitch 500Hz=${"%.4f".format(right500)} vs 1000Hz=${"%.4f".format(right1000)} ratio=${"%.2f".format(right500 / max(1e-9, right1000))}")
-            assertTrue("Song ca Right Partner must sing a full octave lower (500 Hz > 1000 Hz: $right500 vs $right1000)", right500 > right1000 * 1.5 && right500 > 0.02)
+            val (l300, r300) = measureToneLR(300.0)
+            val (l1600, r1600) = measureToneLR(1600.0)
+            val leftBrightness = l1600 / max(1e-9, l300)
+            val rightBrightness = r1600 / max(1e-9, r300)
+            println("FSZ_AUDIT songCa timbre(1600/300Hz) leadL=${"%.2f".format(leftBrightness)} backingR=${"%.2f".format(rightBrightness)}")
+            assertTrue("Song ca Right Backing must have a lighter, airier vocal timbre than full-chest Left Lead ($rightBrightness vs $leftBrightness)", rightBrightness > leftBrightness * 1.18)
         }
 
-        // 2b. "Dưới nước" (UNDERWATER_DIVE): authentic Live Space resonant 520 Hz liquid dive!
-        //     Preserves warm 320 Hz while heavily attenuating 3200 Hz treble (> 12 dB)!
+        // 2b. "Dưới nước" (UNDERWATER_DIVE): 100% exact Live Space Underwater parameters!
+        //     Preserves warm 320 Hz while heavily attenuating 3.2 kHz (> 30x) AND stays strictly clip-free (peak < 0.90) on 0 dBFS mastered music!
         run {
             val pLow = makeProcessorLockedTo(FszScene.UNDERWATER_DIVE, orbitSec = 60)
             pLow.setPhaseForTest(0.0); pLow.flush(AudioProcessor.StreamMetadata.DEFAULT)
@@ -1064,8 +1060,24 @@ class SpatialAudioProcessorTest {
             val (l3k2, r3k2) = measureStereoRms(readFloatStereo(pHi.output), skipFrames = 4000)
             val rms3k2 = 0.5 * (l3k2 + r3k2)
             val waterRatio = rms320 / max(1e-9, rms3k2)
-            println("FSZ_AUDIT underwater 320Hz=${"%.4f".format(rms320)} vs 3200Hz=${"%.4f".format(rms3k2)} ratio=${"%.1f".format(waterRatio)}")
-            assertTrue("Dưới nước must preserve warm 320 Hz while submerging 3.2 kHz treble (> 5x, got $waterRatio)", waterRatio > 5.0 && rms320 > 0.15)
+
+            // Stress-test a loud 0 dBFS brickwalled bass+mid song -> MUST stay cleanly below 0.94 soft-limiter knee (zero rè)!
+            val pHot = makeProcessorLockedTo(FszScene.UNDERWATER_DIVE, orbitSec = 6)
+            val hotFrames = 24000
+            val hotBuf = ByteBuffer.allocateDirect(hotFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until hotFrames) {
+                val t = f.toDouble() / sr
+                val s = (sin(2.0 * PI * 60.0 * t) * 0.55 + sin(2.0 * PI * 280.0 * t) * 0.35 + sin(2.0 * PI * 1200.0 * t) * 0.08).toFloat()
+                hotBuf.putFloat(s); hotBuf.putFloat(s)
+            }
+            hotBuf.flip()
+            pHot.queueInput(hotBuf)
+            val hotOut = readFloatStereo(pHot.output)
+            var hotPeak = 0f
+            for (s in hotOut) hotPeak = max(hotPeak, abs(s))
+            println("FSZ_AUDIT underwater 320Hz=${"%.4f".format(rms320)} vs 3200Hz=${"%.4f".format(rms3k2)} ratio=${"%.1f".format(waterRatio)} hot0dBPeak=${"%.3f".format(hotPeak)}")
+            assertTrue("Dưới nước must preserve warm 320 Hz while submerging 3.2 kHz treble (> 30x, got $waterRatio)", waterRatio > 30.0 && rms320 > 0.15)
+            assertTrue("Dưới nước must stay strictly clip-free (< 0.92 peak) even on loud 0 dBFS bass music (got $hotPeak)", hotPeak < 0.92f)
         }
 
         // 3. "Hố đen hút xa" (ABYSS_VACUUM): heavy 80 Hz suction + lush cathedral reverb tail (preserved 100%!).

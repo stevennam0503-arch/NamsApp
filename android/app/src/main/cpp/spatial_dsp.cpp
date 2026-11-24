@@ -155,12 +155,14 @@ struct SpatialDspCore {
     float gvHpAlpha = 0.028f;
     float gvBpAlpha = 0.52f;
 
-    // Song ca (Haas-free 2-singer duet: Left warm @ 5.5ms vs Right bright +16c Hann pitch-shifter @ 44ms).
-    float ghostDelayA = 264.0f;
-    float ghostBaseB = 1248.0f;
-    float ghostGrainWin = 1728.0f;
+    // Song ca (Pro Studio Duet: dry close Lead Left vs softer silky Eventide-chorused Backing Vocalist Right).
+    float ghostDelayA = 120.0f;
+    float ghostBaseB = 888.0f;
+    float ghostBaseB2 = 1272.0f;
+    float ghostModDepth = 105.0f;
+    float ghostTailB = 5280.0f;
     float ghostPitchPhase = 0.0f;
-    float ghostPitchInc = 0.00000537f;
+    float ghostPitchInc = 0.00000875f;
     float gWarmLp = 0.0f;
     float gWarmAlpha = 0.044f;
     float gBrightHpLp = 0.0f;
@@ -248,23 +250,25 @@ struct SpatialDspCore {
         hyperBassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 85.0 / sr));
         erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6000.0 / sr));
 
-        // 1. Shared center vocal band (220 Hz - 5.6 kHz) + Song ca (2 distinct human singers!).
-        //    Singer A (Left Lead): 5.5 ms crisp close foreground voice (+1.8 kHz presence, 0 dB).
-        //    Singer B (Right Duet Partner): 48 ms avg delay (24 ms + 48 ms dual-window Hann @ -12 semitones /
-        //    exact 0.5x musical octave down, always in-key!) shaped to warm baritone chest (110 Hz..2.3 kHz)
-        //    + subtle unshifted consonant air (>2.6 kHz) at softer backing level (~-4.8 dB) & roomier depth!
+        // 1. Shared center vocal band (220 Hz - 5.6 kHz) + Song ca (Pro Studio Lead + Backing Vocalist!).
+        //    Singer A (Left Lead): 2.5 ms crisp dry foreground close condenser mic (+2.2 kHz sheen, 0 dB).
+        //    Singer B (Right Pro Backing): tight on-beat Eventide MicroPitch chorus (18.5 ms & 26.5 ms
+        //    with silky 0.42 Hz quadrature LFO ±2.2 ms — ZERO grain warble/Darth Vader!) + graceful
+        //    110 ms phrase-hold sustain, shaped to lighter head-voice timbre (450 Hz HPF..4.8 kHz LPF),
+        //    softer (-4.2 dB) & bathed in warm studio vocal-booth reverb!
         gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
         gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 5600.0 / sr));
-        ghostDelayA = static_cast<float>(0.0055 * sr);
-        ghostBaseB = static_cast<float>(0.0240 * sr);
-        ghostGrainWin = std::max(256.0f, static_cast<float>(0.0480 * sr));
-        // Exact -12.00 semitones (0.5x read speed -> delay increases at 0.5 samples/sample).
-        ghostPitchInc = 0.5f / ghostGrainWin;
-        gWarmAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1800.0 / sr));
-        gBrightHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 110.0 / sr));
-        gDarkAlphaL = static_cast<float>(1.0 - std::exp(-kTwoPi * 2600.0 / sr));
-        gDarkAlphaR = static_cast<float>(1.0 - std::exp(-kTwoPi * 2300.0 / sr));
-        gContraAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1500.0 / sr));
+        ghostDelayA = static_cast<float>(0.0025 * sr);
+        ghostBaseB = static_cast<float>(0.0185 * sr);
+        ghostBaseB2 = static_cast<float>(0.0265 * sr);
+        ghostModDepth = static_cast<float>(0.0022 * sr);
+        ghostTailB = std::min(static_cast<float>(0.110 * sr), static_cast<float>(kGhostBufSize - 64));
+        ghostPitchInc = static_cast<float>(0.42 / sr);
+        gWarmAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 420.0 / sr));
+        gBrightHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 620.0 / sr));
+        gDarkAlphaL = static_cast<float>(1.0 - std::exp(-kTwoPi * 3000.0 / sr));
+        gDarkAlphaR = static_cast<float>(1.0 - std::exp(-kTwoPi * 5200.0 / sr));
+        gContraAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1600.0 / sr));
 
         // 2. Abyss Vacuum (195 Hz deep cavern suction HPF) — preserved 100%.
         abyssHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 195.0 / sr));
@@ -1007,57 +1011,49 @@ struct SpatialDspCore {
             float mainL = dirInL;
             float mainR = dirInR;
 
-            // 3a. "Song ca" (HOLLOW_TWIN): 96% hollowed center -> 2 unmistakably distinct human singers!
-            //     Singer A (Left Lead): crisp foreground original voice (+1.8 kHz presence, 5.5 ms, 0 dB).
-            //     Singer B (Right Duet Partner): softer (~-4.8 dB), roomier, 48 ms trailing deep baritone
-            //     octave-down harmony (-12.00 semitones via silky dual-window Hann, always in-key!) with
-            //     110 Hz..2.3 kHz warm chest shaping + subtle unshifted >2.6 kHz breath/consonant air!
+            // 3a. "Song ca" (HOLLOW_TWIN): Pro Studio Lead + Silky Airy Backing Vocalist!
+            //     Singer A (Left Lead): 2.5 ms dry close condenser mic (+2.2 kHz presence, 0 dB).
+            //     Singer B (Right Pro Backing): tight on-beat Eventide MicroPitch chorus (18.5/26.5 ms
+            //     with smooth 0.42 Hz quadrature LFO — zero grain chop/warble!) + 110 ms phrase-hold tail,
+            //     lighter head-voice formant (450 Hz HPF..4.8 kHz LPF), softer (~-4.2 dB) & roomier reverb!
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
-                const float duck = lgvBpLp * (0.96f * ghostMix);
+                const float duck = lgvBpLp * (0.95f * ghostMix);
                 mainL -= duck;
                 mainR -= duck;
 
-                // Singer A (Left Foreground Lead): crisp & intimate.
+                // Singer A (Front-Left Foreground Lead): warm full-chested, dry close mic.
                 const float rawA = readGhostFractionalDelay(gBuf, lGhostW, ghostDelayA);
                 lgWarmLp += gWarmAlpha * (rawA - lgWarmLp);
-                const float leadA = rawA + (rawA - lgWarmLp) * 0.30f;
-                const float apA = 0.50f * leadA + lgApZ1L;
-                lgApZ1L = leadA - 0.50f * apA;
+                const float leadA = rawA + lgWarmLp * 0.18f;
+                const float apA = 0.45f * leadA + lgApZ1L;
+                lgApZ1L = leadA - 0.45f * apA;
 
-                // Singer B (Right Softer Octave-Down Baritone Duet Partner):
-                // Read speed = 0.5x -> delay increases with phase (d = base + ph * W).
+                // Singer B (Right Pro Studio Backing Vocalist): silky Eventide MicroPitch + phrase sustain.
                 lPitchPhase += ghostPitchInc;
                 if (lPitchPhase >= 1.0f) lPitchPhase -= 1.0f;
-                const float phA = lPitchPhase;
-                float phB = phA + 0.5f;
-                if (phB >= 1.0f) phB -= 1.0f;
-                const float wA = 0.5f * (1.0f - std::cos(kTwoPiF * phA));
-                const float wB = 1.0f - wA;
-                const float dA = ghostBaseB + phA * ghostGrainWin;
-                const float dB = ghostBaseB + phB * ghostGrainWin;
-                const float octDownB =
-                    wA * readGhostFractionalDelay(gBuf, lGhostW, dA) +
-                    wB * readGhostFractionalDelay(gBuf, lGhostW, dB);
+                const float ang = kTwoPiF * lPitchPhase;
+                const float sLfo = std::sin(ang);
+                const float cLfo = std::cos(ang);
+                const float tap1 = readGhostFractionalDelay(gBuf, lGhostW, ghostBaseB + ghostModDepth * sLfo);
+                const float tap2 = readGhostFractionalDelay(gBuf, lGhostW, ghostBaseB2 + ghostModDepth * 1.15f * cLfo);
+                const float tailTap = readGhostFractionalDelay(gBuf, lGhostW, ghostTailB);
+                const float rawBack = 0.52f * tap1 + 0.48f * tap2 + 0.24f * tailTap;
 
-                // Clean 110 Hz HPF + 2.3 kHz warm baritone LPF + whisper of natural >2.6 kHz breath air.
-                lgBrightHpLp += gBrightHpAlpha * (octDownB - lgBrightHpLp);
-                const float cleanOctB = octDownB - lgBrightHpLp;
-                lgDarkLpR += gDarkAlphaR * (cleanOctB - lgDarkLpR);
-                const float rawB48 = readGhostFractionalDelay(gBuf, lGhostW, ghostBaseB + 0.5f * ghostGrainWin);
-                lgDarkLpL += gDarkAlphaL * (rawB48 - lgDarkLpL);
-                const float airBreathB = rawB48 - lgDarkLpL;
-                const float partnerB = lgDarkLpR * 1.15f + airBreathB * 0.22f;
-                const float apB = -0.55f * partnerB + lgApZ1R;
-                lgApZ1R = partnerB + 0.55f * apB;
+                // Distinct lighter head-voice / ribbon-mic timbre (620 Hz HPF + 5.2 kHz velvety LPF).
+                lgBrightHpLp += gBrightHpAlpha * (rawBack - lgBrightHpLp);
+                const float airBack = (rawBack - lgBrightHpLp) * 1.15f;
+                lgDarkLpR += gDarkAlphaR * (airBack - lgDarkLpR);
+                const float apB = -0.48f * lgDarkLpR + lgApZ1R;
+                lgApZ1R = lgDarkLpR + 0.48f * apB;
 
                 lgContraLpL += gContraAlpha * (apA - lgContraLpL);
                 lgContraLpR += gContraAlpha * (apB - lgContraLpR);
 
-                // True Lead vs. Backing Duet loudness contrast: Left Lead (1.06) vs Right Baritone Partner (0.76).
-                ghostOutL = (apA * 1.06f + lgContraLpR * 0.12f) * ghostMix * gain;
-                ghostOutR = (apB * 0.76f + lgContraLpL * 0.11f) * ghostMix * gain;
+                // Pro mix contrast: Foreground Lead Left (1.04) vs Softer Silky Backing Right (1.05 * filtered ~ -4.5 dB).
+                ghostOutL = (apA * 1.04f + lgContraLpR * 0.10f) * ghostMix * gain;
+                ghostOutR = (apB * 1.05f + lgContraLpL * 0.14f) * ghostMix * gain;
             }
             lGhostW = (lGhostW + 1) & kGhostMask;
 
@@ -1188,8 +1184,8 @@ struct SpatialDspCore {
             float procL;
             float procR;
             if constexpr (RunFreeverb) {
-                const float revFeedL = pinL + ghostOutL * 0.20f + bandVocOut * 0.18f;
-                const float revFeedR = pinR + ghostOutR * 0.72f + bandVocOut * 0.18f;
+                const float revFeedL = pinL + ghostOutL * 0.14f + bandVocOut * 0.18f;
+                const float revFeedR = pinR + ghostOutR * 0.88f + bandVocOut * 0.18f;
                 const float revIn = (revFeedL + revFeedR) * kFixedGain;
                 float accL = 0.0f;
                 float accR = 0.0f;

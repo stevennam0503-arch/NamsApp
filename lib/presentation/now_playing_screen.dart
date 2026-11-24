@@ -2507,7 +2507,7 @@ const List<_FszEffectDescriptor> _fszEffectsCatalog = [
   _FszEffectDescriptor(
     id: 'hollowTwin',
     title: 'Song ca',
-    subtitle: 'Tắt xoay · Trái hát chính, Phải bè trầm ấm',
+    subtitle: 'Tắt xoay · Trái hát chính, Phải hát bè mượt',
     icon: Icons.people_alt_rounded,
     color: Color(0xFF7CE8FF),
   ),
@@ -2521,7 +2521,7 @@ const List<_FszEffectDescriptor> _fszEffectsCatalog = [
   _FszEffectDescriptor(
     id: 'underwater',
     title: 'Dưới nước',
-    subtitle: 'Lặn sâu 580Hz ấm áp, ngoi lên khi Drop',
+    subtitle: 'Chuẩn Dưới nước Live Space, ngoi lên khi Drop',
     icon: Icons.water_rounded,
     color: Color(0xFF26C6DA),
   ),

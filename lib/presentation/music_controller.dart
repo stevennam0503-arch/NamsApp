@@ -388,7 +388,8 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
         interruptions: session.interruptionEventStream,
         becomingNoisy: session.becomingNoisyEventStream,
         isPlaying: () => _playerManager.isPlaying,
-        pause: _playerManager.pauseAndReleaseAudio,
+        pauseTransient: _playerManager.pauseForTransientInterruption,
+        pause: _playerManager.pauseForFocusLoss,
         play: _playerManager.play,
         onError: (error) {
           _audioError = _localizations.audioFocusFailure(error.toString());
@@ -769,6 +770,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> playPlaylist(UserPlaylist playlist, Song song) async {
+    _audioFocusCoordinator?.cancelPendingResume();
     await _playerManager.playSong(song, playlist: playlist.songs);
     notifyListeners();
   }
@@ -792,7 +794,10 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> playNext(Song song) => _playerManager.playNext(song);
 
-  Future<void> playQueue() => _playerManager.playQueue();
+  Future<void> playQueue() {
+    _audioFocusCoordinator?.cancelPendingResume();
+    return _playerManager.playQueue();
+  }
 
   void selectTab(LibraryTab tab, {Set<String> moodFilter = const {}}) {
     _tab = tab;
@@ -803,6 +808,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> play(Song song) async {
+    _audioFocusCoordinator?.cancelPendingResume();
     await _playerManager.playSong(song, playlist: visibleSongs);
     notifyListeners();
   }
@@ -814,8 +820,15 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     await savePlaylist(playlist, songs);
   }
 
-  Future<void> next() => _playerManager.next();
-  Future<void> previous() => _playerManager.previous();
+  Future<void> next() {
+    _audioFocusCoordinator?.cancelPendingResume();
+    return _playerManager.next();
+  }
+
+  Future<void> previous() {
+    _audioFocusCoordinator?.cancelPendingResume();
+    return _playerManager.previous();
+  }
   Future<void> seek(Duration position) => _playerManager.seek(position);
   Future<void> togglePlayback() {
     _audioFocusCoordinator?.cancelPendingResume();

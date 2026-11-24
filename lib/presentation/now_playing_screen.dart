@@ -62,6 +62,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   bool _appResumed = true;
   bool _imbalanceDialogOpen = false;
   int _openModalSheets = 0;
+  String? _lastShownPlaybackError;
   static const Color _dominantColor = Color(0xFF43E0D3);
   MusicController? _musicController;
 
@@ -134,13 +135,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void _handleControllerChanged() {
     final controller = _musicController;
     if (controller == null || !_routeIsTop) return;
-    if (controller.notice == null && controller.imbalanceEvent == null) return;
+    final activeError = controller.error ?? controller.audioError;
+    if (activeError == null) {
+      _lastShownPlaybackError = null;
+    }
+    final hasNewError =
+        activeError != null && activeError != _lastShownPlaybackError;
+    if (controller.notice == null &&
+        controller.imbalanceEvent == null &&
+        !hasNewError) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_routeIsTop) return;
       final notice = controller.takeNotice();
       if (notice != null) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(notice)));
+      }
+      final err = controller.error ?? controller.audioError;
+      if (err != null && err != _lastShownPlaybackError) {
+        _lastShownPlaybackError = err;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(err)));
       }
       if (!_imbalanceDialogOpen && controller.imbalanceEvent != null) {
         final event = controller.takeImbalanceEvent();
@@ -1011,8 +1028,9 @@ class _PlaybackProgressState extends State<_PlaybackProgress> {
     final controller = context.read<MusicController>();
     return StreamBuilder<Duration>(
       stream: controller.player.positionStream,
+      initialData: controller.player.position,
       builder: (context, snapshot) {
-        final position = snapshot.data ?? Duration.zero;
+        final position = snapshot.data ?? controller.player.position;
         final totalMs = controller.player.duration.inMilliseconds > 0
             ? controller.player.duration.inMilliseconds
             : widget.song.durationMs;

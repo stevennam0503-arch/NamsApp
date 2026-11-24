@@ -1,7 +1,7 @@
 name: eight_d_pulse_player
 description: Offline Android music player built with Flutter and Clean Architecture.
 publish_to: none
-version: 1.0.4+2009
+version: 1.0.4+2010
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

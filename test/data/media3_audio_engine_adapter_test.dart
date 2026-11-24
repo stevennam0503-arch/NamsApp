@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:eight_d_pulse_player/data/audio_engine_adapter.dart';
@@ -481,5 +482,303 @@ void main() {
 
     await sub.cancel();
     await adapter.dispose();
+  });
+
+  test(
+      'stale playTrack reply with lower stateVersion never freezes clock started by newer positionSync',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MockStreamHandlerEventSink? sink;
+    final playTrackCompleter = Completer<Map<String, Object?>>();
+
+    messenger.setMockMethodCallHandler(
+      const MethodChannel(media3MethodChannelName),
+      (call) async {
+        if (call.method == 'initialize') return null;
+        if (call.method == 'playTrack') return playTrackCompleter.future;
+        return null;
+      },
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel(media3EventChannelName),
+      MockStreamHandler.inline(
+        onListen: (_, events) => sink = events,
+        onCancel: (_) => sink = null,
+      ),
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(
+        const MethodChannel(media3MethodChannelName),
+        null,
+      );
+      messenger.setMockStreamHandler(
+        const EventChannel(media3EventChannelName),
+        null,
+      );
+    });
+
+    final watch = _FakeStopwatch();
+    final adapter = Media3AudioEngineAdapter(clockWatch: watch);
+    await adapter.initialize();
+
+    final playFuture = adapter.playTrack(_spec(1));
+    await Future<void>.delayed(Duration.zero);
+
+    // EventChannel delivers newer READY/playing snapshot (stateVersion 2) BEFORE
+    // MethodChannel reply (stateVersion 1, isPlaying: false during BUFFERING) completes.
+    sink?.success({
+      'type': 'positionSync',
+      'stateVersion': 2,
+      'songId': 1,
+      'positionMs': 15,
+      'durationMs': 90000,
+      'isPlaying': true,
+      'playWhenReady': true,
+      'playbackState': 3,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    playTrackCompleter.complete({
+      'stateVersion': 1,
+      'positionMs': 0,
+      'durationMs': 90000,
+      'isPlaying': false,
+      'playWhenReady': true,
+      'playbackState': 2,
+      'hasMediaItem': true,
+      'playbackSpeed': 1.0,
+    });
+    await playFuture;
+
+    // Clock MUST stay running and advance past 0:00 (not freeze at 0:00!).
+    watch.advance(const Duration(seconds: 3));
+    expect(adapter.currentPosition, const Duration(milliseconds: 3015));
+
+    await adapter.dispose();
+  });
+
+  test(
+      'PlayerManager handles early playbackError during playTrack, empty-deck resume reload, concurrent start/pause, and focus interruption lifecycle',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    MockStreamHandlerEventSink? sink;
+    final calls = <MethodCall>[];
+    var failNextPlayTrackWithEarlyEvent = false;
+    var emptyDeckOnNextResume = false;
+    var stateVersion = 0;
+    var nativeIsPlaying = false;
+    var nativeHasMediaItem = false;
+    var nativePositionMs = 0;
+    Completer<void>? slowPlayTrackGate;
+
+    messenger.setMockMethodCallHandler(
+      const MethodChannel(media3MethodChannelName),
+      (call) async {
+        calls.add(call);
+        final args = (call.arguments as Map?)?.cast<Object?, Object?>();
+        switch (call.method) {
+          case 'initialize':
+          case 'setVolume':
+          case 'setLooping':
+          case 'setNextTrack':
+          case 'cancelCrossfade':
+          case 'setUiActive':
+          case 'setOffloadPolicy':
+          case 'releaseResources':
+          case 'dispose':
+            return null;
+          case 'stop':
+            stateVersion++;
+            nativeIsPlaying = false;
+            nativeHasMediaItem = false;
+            nativePositionMs = 0;
+            return null;
+          case 'playTrack':
+            final track = (args?['track'] as Map).cast<Object?, Object?>();
+            final songId = (track['songId'] as num).toInt();
+            nativePositionMs =
+                (args?['initialPositionMs'] as num?)?.toInt() ?? 0;
+            final gate = slowPlayTrackGate;
+            if (gate != null) {
+              await gate.future;
+            }
+            if (failNextPlayTrackWithEarlyEvent) {
+              failNextPlayTrackWithEarlyEvent = false;
+              nativeIsPlaying = false;
+              nativeHasMediaItem = true;
+              sink?.success({
+                'type': 'playbackError',
+                'songId': songId,
+                'code': 'ERROR_CODE_AUDIO_TRACK_INIT_FAILED',
+                'message': 'Early AudioTrack init failure',
+                'fileMissing': false,
+              });
+              await Future<void>.delayed(Duration.zero);
+            } else {
+              nativeIsPlaying = !(args?['paused'] as bool? ?? false);
+              nativeHasMediaItem = true;
+            }
+            return {
+              'stateVersion': ++stateVersion,
+              'positionMs': nativePositionMs,
+              'durationMs': 90000,
+              'isPlaying': nativeIsPlaying,
+              'playWhenReady': nativeIsPlaying,
+              'playbackState': nativeIsPlaying ? 3 : 1,
+              'hasMediaItem': nativeHasMediaItem,
+              'playbackSpeed': 1.0,
+            };
+          case 'pause':
+            nativeIsPlaying = false;
+            return {
+              'stateVersion': ++stateVersion,
+              'positionMs': nativePositionMs,
+              'durationMs': 90000,
+              'isPlaying': false,
+              'playWhenReady': false,
+              'playbackState': 3,
+              'hasMediaItem': nativeHasMediaItem,
+              'playbackSpeed': 1.0,
+            };
+          case 'resume':
+            if (emptyDeckOnNextResume) {
+              emptyDeckOnNextResume = false;
+              nativeIsPlaying = false;
+              nativeHasMediaItem = false;
+              return {
+                'stateVersion': ++stateVersion,
+                'positionMs': 0,
+                'durationMs': 0,
+                'isPlaying': false,
+                'playWhenReady': false,
+                'playbackState': 1,
+                'hasMediaItem': false,
+                'playbackSpeed': 1.0,
+              };
+            }
+            nativeIsPlaying = true;
+            return {
+              'stateVersion': ++stateVersion,
+              'positionMs': nativePositionMs,
+              'durationMs': 90000,
+              'isPlaying': true,
+              'playWhenReady': true,
+              'playbackState': 3,
+              'hasMediaItem': nativeHasMediaItem,
+              'playbackSpeed': 1.0,
+            };
+          case 'applySpatialConfig':
+            return {
+              'stateVersion': ++stateVersion,
+              'positionMs': nativePositionMs,
+              'durationMs': 90000,
+              'isPlaying': nativeIsPlaying,
+              'playWhenReady': nativeIsPlaying,
+              'playbackState': nativeHasMediaItem ? 3 : 1,
+              'hasMediaItem': nativeHasMediaItem,
+              'playbackSpeed': 1.0,
+            };
+          default:
+            return null;
+        }
+      },
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel(media3EventChannelName),
+      MockStreamHandler.inline(
+        onListen: (_, events) => sink = events,
+        onCancel: (_) => sink = null,
+      ),
+    );
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(
+        const MethodChannel(media3MethodChannelName),
+        null,
+      );
+      messenger.setMockStreamHandler(
+        const EventChannel(media3EventChannelName),
+        null,
+      );
+    });
+
+    final db = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repo = _TestRepository(db);
+    await db.synchronize([_song(1), _song(2)]);
+    final songs = await db.getSongs();
+
+    final sessionActiveCalls = <bool>[];
+    final adapter = Media3AudioEngineAdapter();
+    final manager = PlayerManager(
+      repo,
+      audioEngine: adapter,
+      random: Random(1),
+    );
+    manager.onAudioSessionActiveChanged = (active) async {
+      sessionActiveCalls.add(active);
+    };
+    await manager.setCatalog(songs);
+
+    // 1. Early playbackError arriving while playTrack is in-flight must NOT
+    // leave PlayerManager falsely claiming isPlaying == true at 0:00.
+    failNextPlayTrackWithEarlyEvent = true;
+    await manager.playFrom(songs, songs.first);
+    expect(manager.isPlaying, isFalse);
+
+    // 2. Normal play succeeds; transient interruption pauses WITHOUT deactivating
+    // audio session or releasing resources!
+    await manager.playFrom(songs, songs.first);
+    expect(manager.isPlaying, isTrue);
+    sessionActiveCalls.clear();
+    await manager.pauseForTransientInterruption();
+    expect(manager.isPlaying, isFalse);
+    expect(sessionActiveCalls, isEmpty);
+    expect(calls.where((c) => c.method == 'releaseResources'), isEmpty);
+
+    // 3. Empty native deck on resume reloads via playTrack cleanly instead of
+    // leaving isPlaying == true with no audio at 0:00.
+    emptyDeckOnNextResume = true;
+    final playTrackBefore =
+        calls.where((c) => c.method == 'playTrack').length;
+    await manager.play();
+    expect(manager.isPlaying, isTrue);
+    expect(
+      calls.where((c) => c.method == 'playTrack').length,
+      playTrackBefore + 1,
+    );
+
+    // 4. Permanent focus loss deactivates audio session WITHOUT tearing down
+    // Media3 decks, and subsequent play() re-acquires audio focus!
+    sessionActiveCalls.clear();
+    await manager.pauseForFocusLoss();
+    expect(manager.isPlaying, isFalse);
+    expect(sessionActiveCalls, [false]);
+    expect(calls.where((c) => c.method == 'releaseResources'), isEmpty);
+
+    sessionActiveCalls.clear();
+    await manager.play();
+    expect(manager.isPlaying, isTrue);
+    expect(sessionActiveCalls, [true]);
+
+    // 5. Concurrent overlapping next() + pause() serialize cleanly: final state
+    // MUST be paused (never leaving isPlaying == true after pause!).
+    slowPlayTrackGate = Completer<void>();
+    final nextFuture = manager.next();
+    final pauseFuture = manager.pause();
+    await Future<void>.delayed(Duration.zero);
+    slowPlayTrackGate.complete();
+    slowPlayTrackGate = null;
+    await Future.wait([nextFuture, pauseFuture]);
+    expect(manager.isPlaying, isFalse);
+    expect(nativeIsPlaying, isFalse);
+
+    await manager.dispose();
+    await db.close();
   });
 }

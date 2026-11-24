@@ -307,8 +307,17 @@ final class AudioOffloadStateChangedEvent extends AudioEngineEvent {
 }
 
 final class AudioPositionSyncEvent extends AudioEngineEvent {
-  const AudioPositionSyncEvent(this.position);
+  const AudioPositionSyncEvent(
+    this.position, {
+    this.isPlaying,
+    this.hasMediaItem,
+    this.playbackState,
+  });
+
   final Duration position;
+  final bool? isPlaying;
+  final bool? hasMediaItem;
+  final int? playbackState;
 }
 
 class FszDirectorTelemetry {

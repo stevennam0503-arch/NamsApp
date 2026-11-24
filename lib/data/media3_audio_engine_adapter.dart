@@ -44,6 +44,7 @@ class Media3AudioEngineAdapter
   Duration _crossfadeTrackDuration = Duration.zero;
   int? _crossfadeNextSongId;
   double _clockSpeed = 1.0;
+  int _lastNativeStateVersion = 0;
 
   @override
   String get engineName => 'media3';
@@ -88,15 +89,37 @@ class Media3AudioEngineAdapter
     return value;
   }
 
-  void _syncClockFromMap(
+  bool _syncClockFromMap(
     Map<Object?, Object?>? snapshot, {
     Duration? fallbackPosition,
     bool? fallbackRunning,
     double? fallbackSpeed,
   }) {
+    final rawVersion = snapshot?['stateVersion'];
+    if (rawVersion is num) {
+      final version = rawVersion.toInt();
+      if (version < _lastNativeStateVersion) {
+        return false;
+      }
+      _lastNativeStateVersion = version;
+    }
+
+    final rawHasMediaItem = snapshot?['hasMediaItem'];
+    if (rawHasMediaItem is bool && !rawHasMediaItem) {
+      _hasActiveTrack = false;
+      _clockRunning = false;
+      _anchorPosition = Duration.zero;
+      _clockWatch
+        ..stop()
+        ..reset();
+      return true;
+    }
+
     final rawPos = snapshot?['positionMs'];
     final rawDuration = snapshot?['durationMs'];
     final rawPlaying = snapshot?['isPlaying'];
+    final rawPlayWhenReady = snapshot?['playWhenReady'];
+    final rawPlaybackState = (snapshot?['playbackState'] as num?)?.toInt();
     final rawSpeed = snapshot?['playbackSpeed'];
 
     final position = rawPos is num
@@ -108,8 +131,14 @@ class Media3AudioEngineAdapter
     final speed = rawSpeed is num && rawSpeed.isFinite && rawSpeed > 0
         ? rawSpeed.toDouble()
         : (fallbackSpeed ?? _clockSpeed);
-    final running =
-        rawPlaying is bool ? rawPlaying : (fallbackRunning ?? _clockRunning);
+    final bool running;
+    if (rawPlaying is bool) {
+      running = rawPlaying;
+    } else if (rawPlayWhenReady is bool && rawPlaybackState == 3) {
+      running = rawPlayWhenReady;
+    } else {
+      running = fallbackRunning ?? _clockRunning;
+    }
 
     _anchorPosition = _clampPosition(position);
     _clockSpeed = speed;
@@ -120,6 +149,7 @@ class Media3AudioEngineAdapter
     if (_clockRunning) {
       _clockWatch.start();
     }
+    return true;
   }
 
   @override
@@ -508,11 +538,25 @@ class Media3AudioEngineAdapter
         );
       case 'positionSync':
         final before = currentPosition;
-        _syncClockFromMap(map);
+        final wasRunning = _clockRunning;
+        final applied = _syncClockFromMap(map);
+        if (!applied) return;
         final after = currentPosition;
+        final rawIsPlaying = map['isPlaying'] as bool?;
+        final rawHasMediaItem = map['hasMediaItem'] as bool?;
+        final rawPlaybackState = (map['playbackState'] as num?)?.toInt();
         if ((after - before).abs() >= const Duration(milliseconds: 80) ||
-            !_clockRunning) {
-          _events.add(AudioPositionSyncEvent(after));
+            !_clockRunning ||
+            wasRunning != _clockRunning ||
+            rawHasMediaItem == false) {
+          _events.add(
+            AudioPositionSyncEvent(
+              after,
+              isPlaying: rawIsPlaying,
+              hasMediaItem: rawHasMediaItem,
+              playbackState: rawPlaybackState,
+            ),
+          );
         }
       case 'fszTelemetry':
         final activeScene = map['activeScene'] as String? ?? 'core';

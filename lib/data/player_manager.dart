@@ -116,7 +116,7 @@ class PlayerManager {
   Timer? _audioDeinitTimer;
   Completer<void>? _audioDeinitCompleter;
   Future<void>? _audioReleaseFuture;
-  Future<void> _playbackOperation = Future<void>.value();
+  Future<void>? _activePlaybackOperation;
   final Set<Future<void>> _playCountWrites = {};
   final Set<Future<void>> _listenTimeWrites = {};
   final Map<int, double> _voiceRelativePlaySpeed = {};
@@ -164,6 +164,9 @@ class PlayerManager {
   bool _restoredFromState = false;
   bool _resumeWithoutPlayCount = false;
   int _songStartCount = 0;
+  int _playbackGeneration = 0;
+  int? _lastErrorSongId;
+  int _lastErrorGeneration = -1;
   bool _audioSessionActive = false;
   bool _taskRemoved = false;
   bool _playCountEligible = false;
@@ -346,7 +349,7 @@ class PlayerManager {
   }
 
   Future<void> _pauseForNoLeastPlayedCandidate() async {
-    await pause();
+    await _pause();
     final rules = LeastPlayedRules(
       _catalog,
       moods: _leastPlayedMoods,
@@ -616,9 +619,17 @@ class PlayerManager {
       case AudioTrackLoopedEvent(:final position):
         _handleAdapterLoopBoundary(position);
       case AudioGaplessTransitionEvent(:final songId, :final position):
-        unawaited(_handleAdapterGaplessTransition(songId, position));
+        unawaited(
+          _runPlaybackOperation(
+            () => _handleAdapterGaplessTransition(songId, position),
+          ),
+        );
       case AudioCrossfadeCompletedEvent(:final songId, :final position):
-        unawaited(_handleAdapterCrossfadeCompleted(songId, position));
+        unawaited(
+          _runPlaybackOperation(
+            () => _handleAdapterCrossfadeCompleted(songId, position),
+          ),
+        );
       case AudioPlaybackErrorEvent(:final songId, :final error):
         final failedCrossfadeSong = _crossfading &&
                 _crossfadeNextSong != null &&
@@ -634,6 +645,8 @@ class PlayerManager {
           onPlaybackError?.call(failedCrossfadeSong, error);
           return;
         }
+        _lastErrorSongId = songId ?? _currentSong?.id;
+        _lastErrorGeneration = _playbackGeneration;
         final song = _currentSong != null &&
                 (songId == null || _currentSong!.id == songId)
             ? _currentSong
@@ -653,8 +666,19 @@ class PlayerManager {
         _audioOffloadActive = offloadActive;
         _audioOffloadReason = reason;
         if (changed) onOffloadStateChanged?.call();
-      case AudioPositionSyncEvent(:final position):
+      case AudioPositionSyncEvent(
+          :final position,
+          :final isPlaying,
+          :final hasMediaItem,
+          :final playbackState,
+        ):
         _position = _boundedPosition(position);
+        if (_playing && !_startingSong && !_crossfading) {
+          if (hasMediaItem == false ||
+              (playbackState == 1 && isPlaying == false)) {
+            _setPlaying(false);
+          }
+        }
         _publishPosition();
       case AudioFszTelemetryEvent(:final telemetry):
         _fszTelemetry.value = telemetry;
@@ -2382,7 +2406,18 @@ class PlayerManager {
     }
   }
 
-  Future<void> playFrom(List<Song> songs, Song selected) async {
+  Future<void> playFrom(List<Song> songs, Song selected) {
+    if (songs.isEmpty) return Future<void>.value();
+    final selectedIndex = songs.indexWhere((song) => song.id == selected.id);
+    if (selectedIndex < 0) {
+      return Future<void>.error(
+        ArgumentError('Selected song is not in the playlist.'),
+      );
+    }
+    return _runPlaybackOperation(() => _playFrom(songs, selected));
+  }
+
+  Future<void> _playFrom(List<Song> songs, Song selected) async {
     if (songs.isEmpty) return;
     final selectedIndex = songs.indexWhere((song) => song.id == selected.id);
     if (selectedIndex < 0) {
@@ -2735,7 +2770,10 @@ class PlayerManager {
 
   List<Song> _moodSongs() => _catalog.where(_songMatchesSelectedMoods).toList();
 
-  Future<void> playSong(Song song, {List<Song>? playlist}) async {
+  Future<void> playSong(Song song, {List<Song>? playlist}) =>
+      _runPlaybackOperation(() => _playSong(song, playlist: playlist));
+
+  Future<void> _playSong(Song song, {List<Song>? playlist}) async {
     if (song.id != _currentSong?.id) _cancelOnceRepeat();
     switch (_shuffleMode) {
       case ShuffleMode.leastPlayed:
@@ -2772,12 +2810,12 @@ class PlayerManager {
         if (!selectedPlaylist.any((candidate) => candidate.id == song.id)) {
           selectedPlaylist.insert(0, song);
         }
-        await playFrom(selectedPlaylist, song);
+        await _playFrom(selectedPlaylist, song);
         return;
       case ShuffleMode.off:
       case ShuffleMode.uniform:
         final selectedPlaylist = playlist ?? _catalog;
-        await playFrom(
+        await _playFrom(
           selectedPlaylist.isEmpty ? [song] : selectedPlaylist,
           song,
         );
@@ -2828,11 +2866,14 @@ class PlayerManager {
     Duration initialAccumulatedPlayTime = Duration.zero,
     bool songAlreadyAnnounced = false,
   }) async {
+    final generation = ++_playbackGeneration;
     _songStartCount++;
     try {
       await _waitForModeTransition();
+      if (generation != _playbackGeneration) return;
       _cancelAudioDeinitTimer();
       await _waitForAudioDeinit();
+      if (generation != _playbackGeneration) return;
       final switchingSongs =
           _currentSong != null && _currentSong!.id != song.id;
       final previousSongId = _currentSong?.id;
@@ -2841,6 +2882,7 @@ class PlayerManager {
       _resetPlayCountClock();
       _playCountEligible = false;
       await _cancelCrossfade();
+      if (generation != _playbackGeneration) return;
       _modeTransitionPending = false;
       _spatialEffectsUsedForCurrentSong = _eightDEnabled || _liveSpaceEnabled;
       var candidate = song;
@@ -2853,6 +2895,7 @@ class PlayerManager {
       candidateLoop:
       while (true) {
         await _stopCurrentSource(markPaused: false);
+        if (generation != _playbackGeneration) return;
         if (previousSongId != null && previousSongId != candidate.id) {
           _previousTrackId = previousSongId;
         }
@@ -2880,6 +2923,7 @@ class PlayerManager {
         _resetPlayCountClock();
         _completing = false;
         await _applySpatialSettingsForSong(candidate);
+        if (generation != _playbackGeneration) return;
         if (!skipSongAnnouncement) {
           onSongChanged?.call(candidate);
           _publishPosition(force: true);
@@ -2888,8 +2932,12 @@ class PlayerManager {
 
         final adapter = _adapter;
         if (adapter != null) {
-          if (!startPaused) await _setAudioSessionActive(true);
+          if (!startPaused) {
+            await _setAudioSessionActive(true, force: !_playing);
+            if (generation != _playbackGeneration) return;
+          }
           await initialize();
+          if (generation != _playbackGeneration) return;
           try {
             await adapter.playTrack(
               _buildTrackSpec(candidate, forCurrentSong: true),
@@ -2900,7 +2948,7 @@ class PlayerManager {
             );
           } on AudioTrackLoadException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
-            if (next == null) return;
+            if (next == null || generation != _playbackGeneration) return;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -2912,6 +2960,12 @@ class PlayerManager {
             onPlaybackError?.call(candidate, error);
             await _setAudioSessionActive(false);
             rethrow;
+          }
+          if (generation != _playbackGeneration) return;
+          if (_lastErrorGeneration == generation &&
+              _lastErrorSongId == candidate.id) {
+            _setPlaying(false);
+            return;
           }
           if (!startPaused) {
             _setPlaying(true);
@@ -2932,8 +2986,12 @@ class PlayerManager {
 
         late final AudioSource source;
         while (true) {
-          if (!startPaused) await _setAudioSessionActive(true);
+          if (!startPaused) {
+            await _setAudioSessionActive(true, force: !_playing);
+            if (generation != _playbackGeneration) return;
+          }
           await initialize();
+          if (generation != _playbackGeneration) return;
           try {
             source = await _measurePlaybackTiming(
               'engine.loadFile',
@@ -2943,7 +3001,7 @@ class PlayerManager {
             break;
           } on SoLoudFileNotFoundException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
-            if (next == null) return;
+            if (next == null || generation != _playbackGeneration) return;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -2953,7 +3011,7 @@ class PlayerManager {
             continue candidateLoop;
           } on SoLoudFileLoadFailedException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
-            if (next == null) return;
+            if (next == null || generation != _playbackGeneration) return;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -2972,6 +3030,10 @@ class PlayerManager {
             }
             await initialize();
           }
+        }
+        if (generation != _playbackGeneration) {
+          if (_initialized) await _engine.disposeSource(source);
+          return;
         }
         _audioSource = source;
         try {
@@ -3022,7 +3084,9 @@ class PlayerManager {
       }
     } finally {
       _songStartCount--;
-      if (!_startingSong && !_uiActive && !_playing) {
+      final requiresDeinit =
+          _adapter == null || _adapter.capabilities.requiresIdleDeinit;
+      if (requiresDeinit && !_startingSong && !_uiActive && !_playing) {
         unawaited(_releaseAudioResources());
       }
     }
@@ -3157,22 +3221,31 @@ class PlayerManager {
     if (adapter != null) {
       await _waitForAudioDeinit();
       if (_initialized && adapter.hasActiveTrack) {
-        await _setAudioSessionActive(true);
+        await _setAudioSessionActive(true, force: !_playing);
+        final resumeGeneration = ++_playbackGeneration;
         await adapter.resume(looping: _shouldLoopCurrentVoice);
-        _setPlaying(true);
-        _startListenClock();
-        _startPlayCountClock();
-        if (_eightDEnabled &&
-            !adapter.capabilities.handlesSpatialRotationNatively) {
-          _startSpatialRotation();
+        if (resumeGeneration != _playbackGeneration) return;
+        if (_lastErrorGeneration == resumeGeneration &&
+            _lastErrorSongId == _currentSong?.id) {
+          _setPlaying(false);
+          return;
         }
-        _syncOffloadPolicyToAdapter();
-        return;
+        if (adapter.hasActiveTrack) {
+          _setPlaying(true);
+          _startListenClock();
+          _startPlayCountClock();
+          if (_eightDEnabled &&
+              !adapter.capabilities.handlesSpatialRotationNatively) {
+            _startSpatialRotation();
+          }
+          _syncOffloadPolicyToAdapter();
+          return;
+        }
       }
       final song = _currentSong;
       if (song != null) {
         final resumeWatch = Stopwatch()..start();
-        await _setAudioSessionActive(true);
+        await _setAudioSessionActive(true, force: !_playing);
         await initialize();
         final restoredPosition = _position;
         final restoredFromState = _restoredFromState;
@@ -3199,6 +3272,7 @@ class PlayerManager {
     }
     final activeHandle = _handle;
     if (_initialized &&
+        _audioDeinitCompleter == null &&
         _modeTransitionFuture == null &&
         activeHandle != null &&
         _engine.getIsValidVoiceHandle(activeHandle)) {
@@ -3277,7 +3351,20 @@ class PlayerManager {
 
   Future<void> pause() => _runPlaybackOperation(_pause);
 
-  Future<void> _pause() async {
+  /// Pauses playback during a transient audio focus loss (e.g. notification or
+  /// brief voice prompt) WITHOUT releasing the audio session or abandoning
+  /// Android audio focus, so Android delivers `AUDIOFOCUS_GAIN` when done.
+  Future<void> pauseForTransientInterruption() =>
+      _runPlaybackOperation(_pauseForTransientInterruption);
+
+  /// Pauses playback on permanent audio focus loss or becoming noisy. On Media3
+  /// keeps decks warm while marking audio focus inactive so the next `play()`
+  /// cleanly re-acquires focus; on legacy SoLoud releases audio resources.
+  Future<void> pauseForFocusLoss() =>
+      _runPlaybackOperation(_pauseForFocusLoss);
+
+  Future<void> _pauseForTransientInterruption() async {
+    _playbackGeneration++;
     final adapter = _adapter;
     if (adapter != null) {
       if (adapter.hasActiveTrack) {
@@ -3285,6 +3372,50 @@ class PlayerManager {
         _position = adapter.currentPosition;
         _setPlaying(false);
         _publishPosition(force: true);
+      } else if (_playing) {
+        _setPlaying(false);
+      }
+      await _cancelCrossfade();
+      _flushListenTime();
+      _spatialTimer?.cancel();
+      _syncOffloadPolicyToAdapter();
+      return;
+    }
+    final handle = _handle;
+    if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
+      _engine.setPause(handle, true);
+      _position = _engine.getPosition(handle);
+      _setPlaying(false);
+      _publishPosition(force: true);
+    } else if (_playing) {
+      _setPlaying(false);
+    }
+    await _cancelCrossfade();
+    _flushListenTime();
+    _spatialTimer?.cancel();
+  }
+
+  Future<void> _pauseForFocusLoss() async {
+    await _pause();
+    final adapter = _adapter;
+    if (adapter != null && !adapter.capabilities.requiresIdleDeinit) {
+      await _setAudioSessionActive(false, force: true);
+      return;
+    }
+    await _releaseAudioResources(forceSessionDeactivation: true);
+  }
+
+  Future<void> _pause() async {
+    _playbackGeneration++;
+    final adapter = _adapter;
+    if (adapter != null) {
+      if (adapter.hasActiveTrack) {
+        await adapter.pause();
+        _position = adapter.currentPosition;
+        _setPlaying(false);
+        _publishPosition(force: true);
+      } else if (_playing) {
+        _setPlaying(false);
       }
       await _cancelCrossfade();
       _flushListenTime();
@@ -3327,7 +3458,10 @@ class PlayerManager {
     await _releaseAudioResources();
   }
 
-  Future<void> stop() async {
+  Future<void> stop() => _runPlaybackOperation(_stop);
+
+  Future<void> _stop() async {
+    _playbackGeneration++;
     await _waitForModeTransition();
     _flushListenTime();
     _playCountEligible = false;
@@ -3396,7 +3530,10 @@ class PlayerManager {
 
   Future<void> togglePlayback() => _playing ? pause() : play();
 
-  Future<void> seek(Duration position) async {
+  Future<void> seek(Duration position) =>
+      _runPlaybackOperation(() => _seek(position));
+
+  Future<void> _seek(Duration position) async {
     final bounded = _boundedPosition(position);
     _cancelAudioDeinitTimer();
     final adapter = _adapter;
@@ -3452,6 +3589,7 @@ class PlayerManager {
     }
     final fastHandle = _handle;
     if (_initialized &&
+        _audioDeinitCompleter == null &&
         fastHandle != null &&
         _engine.getIsValidVoiceHandle(fastHandle) &&
         !_crossfading &&
@@ -3537,7 +3675,9 @@ class PlayerManager {
     onStateChanged?.call();
   }
 
-  Future<void> next() async {
+  Future<void> next() => _runPlaybackOperation(_next);
+
+  Future<void> _next() async {
     _cancelOnceRepeat();
     await _cancelCrossfade();
     if (_queue.isEmpty) return;
@@ -3582,7 +3722,7 @@ class PlayerManager {
         } else if (current != null && _songMatchesSelectedMoods(current)) {
           await _setQueue([current], 0);
         } else {
-          await pause();
+          await _pause();
         }
         return;
       case ShuffleMode.leastPlayed:
@@ -3612,21 +3752,26 @@ class PlayerManager {
     }
   }
 
-  Future<void> previous() async {
+  Future<void> previous() => _runPlaybackOperation(_previous);
+
+  Future<void> _previous() async {
     _cancelOnceRepeat();
     await _cancelCrossfade();
     if (_position > const Duration(seconds: 3)) {
-      await seek(Duration.zero);
+      await _seek(Duration.zero);
     } else if (_queueIndex > 0) {
       _queueIndex--;
       onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
       await _startSong(_queue[_queueIndex]);
     } else if (_currentSong != null) {
-      await seek(Duration.zero);
+      await _seek(Duration.zero);
     }
   }
 
-  Future<void> skipToQueueItem(int index) async {
+  Future<void> skipToQueueItem(int index) =>
+      _runPlaybackOperation(() => _skipToQueueItem(index));
+
+  Future<void> _skipToQueueItem(int index) async {
     await _cancelCrossfade();
     if (index < 0 || index >= _queue.length) return;
     if (_queue[index].id != _currentSong?.id) _cancelOnceRepeat();
@@ -3681,7 +3826,10 @@ class PlayerManager {
     onStateChanged?.call();
   }
 
-  Future<void> removeFromQueue(int index) async {
+  Future<void> removeFromQueue(int index) =>
+      _runPlaybackOperation(() => _removeFromQueue(index));
+
+  Future<void> _removeFromQueue(int index) async {
     if (index < 0 || index >= _queue.length) return;
     await _cancelCrossfade();
     final removed = _queue[index];
@@ -3748,7 +3896,10 @@ class PlayerManager {
     }
   }
 
-  Future<void> playNext(Song song) async {
+  Future<void> playNext(Song song) =>
+      _runPlaybackOperation(() => _playNext(song));
+
+  Future<void> _playNext(Song song) async {
     await _cancelCrossfade();
     if (_queue.isEmpty || _queueIndex < 0) {
       await _setQueue([song], 0);
@@ -3781,7 +3932,9 @@ class PlayerManager {
     onStateChanged?.call();
   }
 
-  Future<void> playQueue() async {
+  Future<void> playQueue() => _runPlaybackOperation(_playQueue);
+
+  Future<void> _playQueue() async {
     if (_queue.isEmpty) return;
     if (_queueIndex < 0 || _queueIndex >= _queue.length) _queueIndex = 0;
     if (_queue[_queueIndex].id != _currentSong?.id) _cancelOnceRepeat();
@@ -3801,111 +3954,114 @@ class PlayerManager {
     if (nextCycle.isNotEmpty) await _setQueue(nextCycle, 0);
   }
 
-  Future<void> _handleTrackCompleted() async {
+  Future<void> _handleTrackCompleted() =>
+      _runPlaybackOperation(_handleTrackCompletedInternal);
+
+  Future<void> _handleTrackCompletedInternal() async {
     if (_completing) return;
     _completing = true;
-    final completed = _currentSong;
-    final decision = decideAfterCompletion(
-      _repeatMode,
-      sleepAtTrackEnd: _sleepAtTrackEnd,
-      onceReplayAlreadyStarted: _repeatOnceReplayPending,
-    );
-    if (decision == RepeatDecision.pause) {
-      if (_repeatMode == RepeatMode.once) setRepeatMode(RepeatMode.off);
-      final adapter = _adapter;
-      if (adapter != null) {
-        if (adapter.hasActiveTrack) {
-          unawaited(adapter.setLooping(false));
-          _position = _duration;
+    try {
+      final completed = _currentSong;
+      final decision = decideAfterCompletion(
+        _repeatMode,
+        sleepAtTrackEnd: _sleepAtTrackEnd,
+        onceReplayAlreadyStarted: _repeatOnceReplayPending,
+      );
+      if (decision == RepeatDecision.pause) {
+        if (_repeatMode == RepeatMode.once) setRepeatMode(RepeatMode.off);
+        final adapter = _adapter;
+        if (adapter != null) {
+          if (adapter.hasActiveTrack) {
+            unawaited(adapter.setLooping(false));
+            _position = _duration;
+          }
+        } else {
+          final handle = _handle;
+          if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
+            _engine.setLooping(handle, false);
+            _position = _duration;
+          }
         }
+        await _pause();
+        return;
+      }
+      if (decision == RepeatDecision.replayAndKeep) {
+        if (completed != null) await _startSong(completed);
+        return;
+      }
+      if (decision == RepeatDecision.replayAndResetToOff) {
+        _repeatOnceReplayPending = true;
+        if (completed != null) await _startSong(completed);
+        return;
+      }
+      if (_repeatMode == RepeatMode.once && _repeatOnceReplayPending) {
+        setRepeatMode(RepeatMode.off);
+      }
+      if (_isLeastPlayedMode) _refreshLeastPlayedNextCandidate();
+      if (_queueIndex + 1 < _queue.length) {
+        _queueIndex++;
+        if (_leastPlayedCandidateIndex != null &&
+            _queueIndex >= _leastPlayedCandidateIndex!) {
+          _leastPlayedCandidateIndex = null;
+          _leastPlayedNextCandidateId = null;
+        }
+        _trimLeastPlayedHistory();
+        onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+        await _startSong(_queue[_queueIndex]);
+        _refreshLeastPlayedNextCandidate();
       } else {
-        final handle = _handle;
-        if (handle != null && _engine.getIsValidVoiceHandle(handle)) {
-          _engine.setLooping(handle, false);
-          _position = _duration;
+        switch (_shuffleMode) {
+          case ShuffleMode.off:
+            await _pause();
+            break;
+          case ShuffleMode.uniform:
+            await _startNextShuffleCycle();
+            break;
+          case ShuffleMode.mood:
+            final previous = _currentSong;
+            final remaining = _moodSongs()
+              ..removeWhere((song) => song.id == previous?.id);
+            final nextCycle = shuffleAvoidingFirst(
+              remaining,
+              _random,
+              avoidFirstIds: {if (_previousTrackId != null) _previousTrackId!},
+            );
+            if (previous != null && _songMatchesSelectedMoods(previous)) {
+              nextCycle.add(previous);
+            }
+            if (nextCycle.isNotEmpty) {
+              await _setQueue(nextCycle, 0);
+            } else {
+              await _pause();
+            }
+            break;
+          case ShuffleMode.leastPlayed:
+          case ShuffleMode.leastPlayedMood:
+            final nextSong = weightedLeastPlayedChoice(
+              _catalog,
+              _random,
+              excludingId: completed?.id,
+              moods: _leastPlayedMoods,
+              maxGap: _leastPlayedMaxGap,
+            );
+            if (nextSong == null) {
+              await _pauseForNoLeastPlayedCandidate();
+            } else {
+              final rawHistory = _queue.take(_queueIndex + 1).toList();
+              final history = rawHistory.length > maxLeastPlayedHistory
+                  ? rawHistory.sublist(rawHistory.length - maxLeastPlayedHistory)
+                  : rawHistory;
+              _leastPlayedHistory
+                ..clear()
+                ..addAll(history);
+              await _setQueue([...history, nextSong], history.length);
+            }
+            break;
         }
       }
-      await pause();
+    } finally {
       _completing = false;
-      return;
     }
-    if (decision == RepeatDecision.replayAndKeep) {
-      if (completed != null) await _startSong(completed);
-      _completing = false;
-      return;
-    }
-    if (decision == RepeatDecision.replayAndResetToOff) {
-      _repeatOnceReplayPending = true;
-      if (completed != null) await _startSong(completed);
-      _completing = false;
-      return;
-    }
-    if (_repeatMode == RepeatMode.once && _repeatOnceReplayPending) {
-      setRepeatMode(RepeatMode.off);
-    }
-    if (_isLeastPlayedMode) _refreshLeastPlayedNextCandidate();
-    if (_queueIndex + 1 < _queue.length) {
-      _queueIndex++;
-      if (_leastPlayedCandidateIndex != null &&
-          _queueIndex >= _leastPlayedCandidateIndex!) {
-        _leastPlayedCandidateIndex = null;
-        _leastPlayedNextCandidateId = null;
-      }
-      _trimLeastPlayedHistory();
-      onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
-      await _startSong(_queue[_queueIndex]);
-      _refreshLeastPlayedNextCandidate();
-    } else {
-      switch (_shuffleMode) {
-        case ShuffleMode.off:
-          await pause();
-          break;
-        case ShuffleMode.uniform:
-          await _startNextShuffleCycle();
-          break;
-        case ShuffleMode.mood:
-          final previous = _currentSong;
-          final remaining = _moodSongs()
-            ..removeWhere((song) => song.id == previous?.id);
-          final nextCycle = shuffleAvoidingFirst(
-            remaining,
-            _random,
-            avoidFirstIds: {if (_previousTrackId != null) _previousTrackId!},
-          );
-          if (previous != null && _songMatchesSelectedMoods(previous)) {
-            nextCycle.add(previous);
-          }
-          if (nextCycle.isNotEmpty) {
-            await _setQueue(nextCycle, 0);
-          } else {
-            await pause();
-          }
-          break;
-        case ShuffleMode.leastPlayed:
-        case ShuffleMode.leastPlayedMood:
-          final nextSong = weightedLeastPlayedChoice(
-            _catalog,
-            _random,
-            excludingId: completed?.id,
-            moods: _leastPlayedMoods,
-            maxGap: _leastPlayedMaxGap,
-          );
-          if (nextSong == null) {
-            await _pauseForNoLeastPlayedCandidate();
-          } else {
-            final rawHistory = _queue.take(_queueIndex + 1).toList();
-            final history = rawHistory.length > maxLeastPlayedHistory
-                ? rawHistory.sublist(rawHistory.length - maxLeastPlayedHistory)
-                : rawHistory;
-            _leastPlayedHistory
-              ..clear()
-              ..addAll(history);
-            await _setQueue([...history, nextSong], history.length);
-          }
-          break;
-      }
-    }
-    _completing = false;
   }
 
   void _updatePosition() {
@@ -4242,10 +4398,21 @@ class PlayerManager {
   Future<void> _runPlaybackOperation(
     Future<void> Function() operation,
   ) {
-    final result = _playbackOperation.then((_) => operation());
-    _playbackOperation = result.then<void>(
-      (_) {},
+    final previous = _activePlaybackOperation;
+    final result = previous == null
+        ? Future<void>.sync(operation)
+        : previous.then((_) => operation());
+    late final Future<void> tracked;
+    tracked = result.then<void>(
+      (_) {
+        if (identical(_activePlaybackOperation, tracked)) {
+          _activePlaybackOperation = null;
+        }
+      },
       onError: (Object error, StackTrace stackTrace) {
+        if (identical(_activePlaybackOperation, tracked)) {
+          _activePlaybackOperation = null;
+        }
         developer.log(
           'Playback operation failed.',
           name: 'NamsApp.PlayerManager',
@@ -4254,6 +4421,7 @@ class PlayerManager {
         );
       },
     );
+    _activePlaybackOperation = tracked;
     return result;
   }
 

@@ -7,3 +7,6 @@ include: package:flutter_lints/flutter.yaml
 linter:
   rules:
     prefer_const_constructors: true
+    cancel_subscriptions: true
+    close_sinks: true
+    unawaited_futures: true

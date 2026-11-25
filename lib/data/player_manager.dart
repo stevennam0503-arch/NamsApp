@@ -1108,7 +1108,7 @@ class PlayerManager {
     }
   }
 
-  Future<void> _applyVoiceSpeed(
+  void _applyVoiceSpeed(
     SoundHandle handle, {
     AudioSource? source,
     SpatialFilterPlan? filterPlan,
@@ -1161,7 +1161,6 @@ class PlayerManager {
         );
       }
     }
-    return Future<void>.value();
   }
 
   bool _syncVoiceFilterPlanInPlace(
@@ -5297,6 +5296,8 @@ class PlayerManager {
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     await _releaseAudioResources();
+    await _currentSourceEventSubscription?.cancel();
+    _currentSourceEventSubscription = null;
     await _adapterEventSubscription?.cancel();
     _adapterEventSubscription = null;
     await _adapter?.dispose();

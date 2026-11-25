@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:isolate';
 import 'dart:io';
@@ -33,7 +34,7 @@ class LyricsRepository {
     try {
       return await Isolate.run(() => _loadLyricsFromFile(path));
     } on Object {
-      _cache.remove(key);
+      unawaited(_cache.remove(key));
       rethrow;
     }
   }

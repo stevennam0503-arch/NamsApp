@@ -313,8 +313,9 @@ class OceanSceneHost extends StatefulWidget {
     this.modalOpen = false,
     this.eventDrivenIdle = false,
     this.scrollListenable,
+    this.onTickFrame,
     this.onTelemetryChanged,
-  })  : assert(ambientFps >= 8 && ambientFps <= 60);
+  }) : assert(ambientFps >= 8 && ambientFps <= 60);
 
   final String sceneId;
   final String sceneLabel;
@@ -357,6 +358,10 @@ class OceanSceneHost extends StatefulWidget {
 
   /// Optional list-scroll notifier: freezes scene at `0 fps` while scrolling.
   final ValueListenable<bool>? scrollListenable;
+
+  /// Invoked strictly inside the timer tick (outside Flutter's build/paint
+  /// phases) so physics sims and tethered overlay anchors can advance cleanly.
+  final ValueChanged<OceanSceneFrame>? onTickFrame;
 
   final ValueChanged<OceanSceneTelemetry>? onTelemetryChanged;
 
@@ -648,6 +653,7 @@ class _OceanSceneHostState extends State<OceanSceneHost>
     final nextState = _computeState();
     final nextTargetFps = _targetFpsFor(nextState);
     _publishFrame(deltaSeconds: dt, overrideState: nextState);
+    widget.onTickFrame?.call(_frameNotifier.value);
 
     if (nextTargetFps != _timerFps) {
       _syncEngine();

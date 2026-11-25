@@ -11,8 +11,8 @@ import '../ocean/ocean_design_system.dart';
 import '../ocean/ocean_scene_host.dart';
 import '../ocean/scenes/aerial_intertwining_seas_scene.dart';
 import '../ocean_route_lifecycle.dart';
-import '../widgets/dolphin_reef_scene.dart';
 import 'demo_now_playing_screen.dart';
+import 'demo_surface_screens.dart';
 import 'ocean_demo_telemetry_hud.dart';
 
 const List<DemoStudioSong> _demoLibrary = [
@@ -136,7 +136,6 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
   String? _simulatedError;
 
   DemoStudioSong get _currentSong => _demoLibrary[_currentIndex];
-  DemoStudioSong get _nextSong => _demoLibrary[_nextIndex];
 
   bool _handleScroll(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
@@ -218,30 +217,30 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
 
   void _openQueue() {
     _openDepth(
-      _DemoQueueScreen(
-        currentSong: _currentSong,
-        nextSong: _nextSong,
+      DemoQueueReefScreen(
+        songs: _demoLibrary,
+        initialCurrentIndex: _currentIndex,
+        initialNextIndex: _nextIndex,
         isPlaying: _isPlaying,
-        onPlayNext: () => setState(() {
-          _currentIndex = _nextIndex;
-          _nextIndex = (_currentIndex + 1) % _demoLibrary.length;
-        }),
-        onSwapNext: () => setState(() {
-          _nextIndex = (_nextIndex + 1) % _demoLibrary.length;
-          if (_nextIndex == _currentIndex) {
-            _nextIndex = (_nextIndex + 1) % _demoLibrary.length;
-          }
+        onQueueUpdated: (curIdx, nextIdx) => setState(() {
+          _currentIndex = curIdx;
+          _nextIndex = nextIdx;
         }),
       ),
     );
   }
 
   void _openLyrics([DemoStudioSong? song]) {
-    _openDepth(_DemoOceanSwellLyricsScreen(song: song ?? _currentSong));
+    _openDepth(DemoSwellLyricsScreen(song: song ?? _currentSong));
   }
 
-  void _openBreachingSurface(String title) {
-    _openDepth(_DemoBreachingSurfaceScreen(title: title));
+  void _openBreachingSurface({int initialTab = 0}) {
+    _openDepth(
+      DemoBreachingSurfaceHubScreen(
+        songs: _demoLibrary,
+        initialTab: initialTab,
+      ),
+    );
   }
 
   void _openAbyssal(String title) {
@@ -297,7 +296,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                   behavior: HitTestBehavior.opaque,
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: 6),
-                    child: OceanWordmark(subtitle: 'Biển đan xen · Chặng 2'),
+                    child: OceanWordmark(subtitle: 'Biển đan xen · Chặng 4'),
                   ),
                 ),
                 actions: [
@@ -347,9 +346,9 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         case 'lyrics':
                           _openLyrics();
                         case 'playlists':
-                          _openBreachingSurface('Danh sách phát');
+                          _openBreachingSurface(initialTab: 0);
                         case 'stats':
-                          _openBreachingSurface('Thống kê');
+                          _openBreachingSurface(initialTab: 1);
                         case 'settings':
                           _openAbyssal('Cài đặt');
                         case 'tags':
@@ -611,9 +610,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                               subtitle: 'Playlist · Thống kê',
                               icon: Icons.auto_awesome_rounded,
                               accent: const Color(0xFF93C5FD),
-                              onTap: () => _openBreachingSurface(
-                                'Playlist & Thống kê',
-                              ),
+                              onTap: () => _openBreachingSurface(initialTab: 0),
                             ),
                             _DepthPortalCard(
                               key: const Key('portal-tier4-abyss'),
@@ -1050,325 +1047,6 @@ class _DemoSongRow extends StatelessWidget {
   }
 }
 
-/// Tầng 3 — Hàng đợi Cá Heo (upgraded to full painterly quality in Chặng 3).
-class _DemoQueueScreen extends StatelessWidget {
-  const _DemoQueueScreen({
-    required this.currentSong,
-    required this.nextSong,
-    required this.isPlaying,
-    required this.onPlayNext,
-    required this.onSwapNext,
-  });
-
-  final DemoStudioSong currentSong;
-  final DemoStudioSong nextSong;
-  final bool isPlaying;
-  final VoidCallback onPlayNext;
-  final VoidCallback onSwapNext;
-
-  @override
-  Widget build(BuildContext context) {
-    final audit = context.watch<AuditModeController>();
-    final cleanNextArtist = formatOceanArtist(nextSong.artist);
-    final subtitle = audit.isAuditVisible
-        ? [
-            if (cleanNextArtist != null) cleanNextArtist,
-            '${nextSong.playCount} lượt nghe · LeastPlayed',
-          ].join(' · ')
-        : (cleanNextArtist ?? 'Sẵn sàng phát tiếp theo');
-
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      backgroundColor: OceanPalette.trenchInk,
-      appBar: AppBar(
-        centerTitle: true,
-        title: const OceanTripleTapZone(
-          behavior: HitTestBehavior.opaque,
-          child: Text(
-            'HÀNG ĐỢI',
-            style: TextStyle(
-              color: OceanPalette.foamPrimary,
-              fontSize: 14,
-              letterSpacing: 2.6,
-            ),
-          ),
-        ),
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned.fill(
-            child: DolphinReefScene(
-              animate: !audit.reducedMotion,
-              hasDolphinSong: true,
-              badgeLabel: 'Bài tiếp theo',
-              songTitle: nextSong.title,
-              songSubtitle: subtitle,
-              tapHint: 'Chạm cá heo để phát ngay',
-              onDolphinTap: onPlayNext,
-            ),
-          ),
-          Positioned(
-            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 4,
-            left: 0,
-            right: 0,
-            child: const OceanDemoTelemetryHud(),
-          ),
-          Positioned(
-            left: 18,
-            right: 18,
-            bottom: 24,
-            child: SafeArea(
-              top: false,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  OceanGlassPill(
-                    icon: Icons.play_arrow_rounded,
-                    label: 'Phát ngay',
-                    primary: true,
-                    onTap: onPlayNext,
-                  ),
-                  const SizedBox(width: 12),
-                  OceanGlassPill(
-                    icon: Icons.shuffle_rounded,
-                    label: 'Đổi bài khác',
-                    onTap: onSwapNext,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Tầng 1A — Mặt biển sóng lớn (full Gerstner swells in Chặng 4).
-class _DemoOceanSwellLyricsScreen extends StatefulWidget {
-  const _DemoOceanSwellLyricsScreen({required this.song});
-
-  final DemoStudioSong song;
-
-  @override
-  State<_DemoOceanSwellLyricsScreen> createState() =>
-      _DemoOceanSwellLyricsScreenState();
-}
-
-class _DemoOceanSwellLyricsScreenState
-    extends State<_DemoOceanSwellLyricsScreen> {
-  final OceanSceneController _controller = OceanSceneController();
-
-  @override
-  Widget build(BuildContext context) {
-    final audit = context.watch<AuditModeController>();
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned.fill(
-          child: OceanSceneHost(
-            sceneId: 'tier1a-lyrics-swells',
-            sceneLabel: 'Mặt biển sóng lớn (Lyrics)',
-            depthTier: 'Tầng 1A',
-            hibernatedColor: const Color(0xFF031122),
-            controller: _controller,
-            revealDuration: const Duration(milliseconds: 3500),
-            ambientFps: 20,
-            reducedMotion: audit.reducedMotion,
-            staticBackdropBuilder: (_, __) => const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xFF071C36),
-                    Color(0xFF041326),
-                    Color(0xFF020B17),
-                  ],
-                ),
-              ),
-            ),
-            animatedLayerBuilder: (_, __, frame) => CustomPaint(
-              painter: _SwellPreviewPainter(frameListenable: frame),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-        const Positioned.fill(
-          child: OceanTripleTapZone(child: SizedBox.expand()),
-        ),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            centerTitle: true,
-            title: const OceanTripleTapZone(
-              behavior: HitTestBehavior.opaque,
-              child: Text('LỜI BÀI HÁT'),
-            ),
-          ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                OceanDemoTelemetryHud(activeController: _controller),
-                Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            widget.song.title,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(color: OceanPalette.biolumAqua),
-                          ),
-                          const SizedBox(height: 18),
-                          Text(
-                            widget.song.sampleLyric,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineSmall
-                                ?.copyWith(
-                                  color: OceanPalette.foamPrimary,
-                                  height: 1.5,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                          ),
-                          const SizedBox(height: 14),
-                          Text(
-                            'Khung thử nghiệm Tầng 1A · Sóng lớn chi tiết hoàn thiện ở Chặng 4',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: OceanPalette.subtleTertiary),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Tầng 1B — Mặt biển cá nhảy & bọt nước vật lý (full physics in Chặng 4).
-class _DemoBreachingSurfaceScreen extends StatefulWidget {
-  const _DemoBreachingSurfaceScreen({required this.title});
-
-  final String title;
-
-  @override
-  State<_DemoBreachingSurfaceScreen> createState() =>
-      _DemoBreachingSurfaceScreenState();
-}
-
-class _DemoBreachingSurfaceScreenState
-    extends State<_DemoBreachingSurfaceScreen> {
-  final OceanSceneController _controller = OceanSceneController();
-
-  @override
-  Widget build(BuildContext context) {
-    final audit = context.watch<AuditModeController>();
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned.fill(
-          child: OceanSceneHost(
-            sceneId: 'tier1b-breaching-surface',
-            sceneLabel: 'Mặt biển cá nhảy',
-            depthTier: 'Tầng 1B',
-            hibernatedColor: const Color(0xFF041428),
-            controller: _controller,
-            revealDuration: const Duration(milliseconds: 4000),
-            ambientFps: 20,
-            reducedMotion: audit.reducedMotion,
-            staticBackdropBuilder: (_, __) => const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xFF092542),
-                    Color(0xFF05182F),
-                    Color(0xFF030E1D),
-                  ],
-                ),
-              ),
-            ),
-            animatedLayerBuilder: (_, __, frame) => CustomPaint(
-              painter: _SwellPreviewPainter(
-                frameListenable: frame,
-                accentColor: const Color(0xFF7DE8F5),
-              ),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-        Positioned.fill(
-          child: OceanTripleTapZone(
-            onSingleTap: (_) => _controller.requestInteractiveBoost(
-              const Duration(milliseconds: 1800),
-              fps: 30,
-            ),
-            child: const SizedBox.expand(),
-          ),
-        ),
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            title: OceanTripleTapZone(
-              behavior: HitTestBehavior.opaque,
-              child: Text(widget.title),
-            ),
-          ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                OceanDemoTelemetryHud(activeController: _controller),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: OceanGlassSurface(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Tầng 1B · Mặt biển cá nhảy & bọt nước vật lý',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.copyWith(color: OceanPalette.biolumAqua),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Chạm mặt biển để thử boost 30 fps trong 1.8s rồi tự hạ về 20 fps. Hiệu ứng cá phóng & bọt nước vật lý sẽ hoàn thiện ở Chặng 4.',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(color: OceanPalette.mistSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// Tầng 4 — Đáy đại dương đen ngòm chạm phát sáng lộ tàu đắm (full abyssal
 /// shipwreck & idle bioluminescent life in Chặng 5).
 class _DemoAbyssalShipwreckScreen extends StatefulWidget {
@@ -1517,63 +1195,6 @@ class _DemoAbyssalShipwreckScreenState
       },
     );
   }
-}
-
-class _SwellPreviewPainter extends CustomPainter {
-  _SwellPreviewPainter({
-    required this.frameListenable,
-    this.accentColor = OceanPalette.biolumAqua,
-  }) : super(repaint: frameListenable);
-
-  final ValueListenable<OceanSceneFrame> frameListenable;
-  final Color accentColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final frame = frameListenable.value;
-    final t = frame.elapsedSeconds;
-    final p = frame.progress;
-    if (p.atmosphere <= 0.01) return;
-
-    for (var layer = 0; layer < 4; layer++) {
-      final layerProgress = layer < 2 ? p.atmosphere : p.structure;
-      if (layerProgress <= 0.01) continue;
-      final baseY = size.height * (0.56 + layer * 0.105);
-      final amp = (14.0 + layer * 6.0) * layerProgress;
-      final path = Path()..moveTo(0, size.height);
-      for (var x = 0.0; x <= size.width + 20; x += 20) {
-        final nx = x / math.max(1.0, size.width);
-        final y = baseY +
-            math.sin(
-                  nx * math.pi * (2.2 + layer * 0.5) -
-                      t * (0.9 + layer * 0.25) +
-                      layer,
-                ) *
-                amp;
-        path.lineTo(x, y);
-      }
-      path.lineTo(size.width, size.height);
-      path.close();
-
-      final fill = Paint()
-        ..color = Color.lerp(
-          const Color(0xFF0A2F4F),
-          OceanPalette.abyssBlack,
-          layer / 4.2,
-        )!
-            .withValues(alpha: 0.55 * layerProgress);
-      canvas.drawPath(path, fill);
-
-      final crest = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = accentColor.withValues(alpha: (0.28 - layer * 0.05) * p.life);
-      canvas.drawPath(path, crest);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _SwellPreviewPainter oldDelegate) => false;
 }
 
 class _AbyssalPreviewPainter extends CustomPainter {

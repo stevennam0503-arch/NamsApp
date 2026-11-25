@@ -1,9 +1,13 @@
 import 'package:eight_d_pulse_player/ocean_studio_demo_main.dart';
 import 'package:eight_d_pulse_player/presentation/demo/demo_now_playing_screen.dart';
+import 'package:eight_d_pulse_player/presentation/demo/demo_surface_screens.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/audit_mode_controller.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_design_system.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_scene_host.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/aerial_intertwining_seas_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/breaching_fish_surface_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/ocean_swell_surface_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/painterly_dolphin_reef_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean_waves.dart'
     show oceanWaveRouteObserver;
 import 'package:flutter/material.dart';
@@ -354,6 +358,103 @@ void main() {
         find.byKey(const ValueKey('ocean-scene-active-tier0-home-aerial')),
         findsOneWidget,
       );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets(
+        'Milestone 3 & 4: PainterlyDolphinReef (Tier 3), OceanSwells Lyrics (Tier 1A), and BreachingFish Physics (Tier 1B) animate cleanly and hibernate Home',
+        (tester) async {
+      await tester.pumpWidget(const OceanStudioDemoApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // 1. Dive into Tier 3 (Painterly Dolphin Reef Queue)
+      await tester.tap(find.byKey(const Key('portal-tier3-dolphin')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(DemoQueueReefScreen), findsOneWidget);
+      expect(find.byType(PainterlyDolphinReefScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('painterly-reef-frame0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('painterly-reef-animated')), findsOneWidget);
+      expect(find.byKey(const Key('painterly-dolphin-crest')), findsOneWidget);
+      expect(find.text('Dạo Này'), findsOneWidget);
+      expect(find.text('Unknown artist'), findsNothing);
+      expect(
+        find.byKey(
+          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+
+      // Swap upcoming song live on the Dolphin!
+      await tester.tap(find.byKey(const Key('demo-queue-swap-next')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      expect(find.text('Vòng Suy Nghĩ (feat. Mai Âm Nhạc)'), findsOneWidget);
+
+      // Return to Home
+      Navigator.of(tester.element(find.byType(DemoQueueReefScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      // 2. Dive into Tier 1A (Ocean Swell Surface Lyrics)
+      final swellsPortal = find.byKey(const Key('portal-tier1a-swells'));
+      await tester.scrollUntilVisible(
+        swellsPortal,
+        120,
+        scrollable: find.byType(Scrollable).at(1),
+      );
+      await tester.tap(swellsPortal);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(DemoSwellLyricsScreen), findsOneWidget);
+      expect(find.byType(OceanSwellSurfaceScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('ocean-swells-frame0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ocean-swells-animated')), findsOneWidget);
+      expect(OceanSceneRegistry.instance.activeTickingCount, lessThanOrEqualTo(1));
+
+      Navigator.of(tester.element(find.byType(DemoSwellLyricsScreen))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      // 3. Dive into Tier 1B (Breaching Fish & Splash Droplet Physics)
+      final breachPortal = find.byKey(const Key('portal-tier1b-breach'));
+      await tester.scrollUntilVisible(
+        breachPortal,
+        120,
+        scrollable: find.byType(Scrollable).at(1),
+      );
+      await tester.tap(breachPortal);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(DemoBreachingSurfaceHubScreen), findsOneWidget);
+      expect(find.byType(BreachingFishSurfaceScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('breaching-surface-frame0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('breaching-surface-animated')), findsOneWidget);
+
+      // Summon breaching fish by tapping the open sea horizon!
+      final surfaceState = tester.state<BreachingFishSurfaceSceneState>(
+        find.byType(BreachingFishSurfaceScene),
+      );
+      await tester.tap(find.byKey(const Key('breach-summon-water-window')));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(surfaceState.activeBreachCount, greaterThanOrEqualTo(1));
+      expect(surfaceState.activeDropletCount, greaterThan(0));
+      expect(
+        OceanSceneRegistry.instance.entries['tier1b-breaching-surface']?.targetFps,
+        30,
+      );
+
+      // Switch cleanly from Playlists -> Statistics tab!
+      await tester.tap(find.byKey(const Key('surface-tab-stats')));
+      await tester.pump();
+      expect(find.byKey(const Key('demo-stats-weekly-card')), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NamsApp — Tải APK qua Wi-Fi</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07131e;
+      --card: #0d2233;
+      --border: #1e425e;
+      --accent: #38bdf8;
+      --accent-2: #22d3ee;
+      --text: #e6f2ff;
+      --muted: #8ab4d0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #0f2c44 0%, var(--bg) 65%);
+      color: var(--text);
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      letter-spacing: 0.2px;
+    }
+    .sub {
+      margin: 0 0 20px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .item {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .item:last-of-type { margin-bottom: 0; }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .name {
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .size {
+      font-size: 13px;
+      color: var(--accent-2);
+      font-weight: 600;
+    }
+    .meta {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 14px;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      text-align: center;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #031522;
+    }
+    .btn.secondary {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+    .hidden { display: none; }
+    .hint {
+      margin-top: 16px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>NamsApp Wi-Fi Installer</h1>
+    <p class="sub">Tải trực tiếp từ laptop qua Wi-Fi nội bộ — không cần cáp USB-C.</p>
+
+    <section id="card-main" class="item">
+      <div class="row">
+        <span class="name">nam.apk (Bản chính)</span>
+        <span id="size-main" class="size">Đang kiểm tra…</span>
+      </div>
+      <div id="time-main" class="meta">Đang đọc giờ build…</div>
+      <a class="btn" href="/nam.apk" download="nam.apk">Tải &amp; Cài nam.apk</a>
+    </section>
+
+    <section id="card-lab" class="item hidden">
+      <div class="row">
+        <span class="name">nam_lab.apk (Bản thử nghiệm)</span>
+        <span id="size-lab" class="size"></span>
+      </div>
+      <div id="time-lab" class="meta"></div>
+      <a class="btn secondary" href="/nam_lab.apk" download="nam_lab.apk">Tải nam_lab.apk</a>
+    </section>
+
+    <p class="hint">
+      Bookmark trang này trên điện thoại.<br />
+      Mỗi lần có bản mới, chỉ cần tải lại trang và bấm <b>Tải &amp; Cài</b>.
+    </p>
+  </main>
+
+  <script>
+    async function inspectApk(url, cardId, sizeId, timeId, hideIfMissing) {
+      try {
+        const res = await fetch(url + '?t=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
+        if (!res.ok) {
+          if (hideIfMissing) document.getElementById(cardId).classList.add('hidden');
+          else document.getElementById(timeId).textContent = 'Chưa tìm thấy file APK.';
+          return;
+        }
+        document.getElementById(cardId).classList.remove('hidden');
+        const bytes = Number(res.headers.get('content-length') || 0);
+        const mb = bytes > 0 ? (bytes / (1024 * 1024)).toFixed(1) + ' MB' : '';
+        document.getElementById(sizeId).textContent = mb;
+        const lm = res.headers.get('last-modified');
+        document.getElementById(timeId).textContent = lm
+          ? 'Cập nhật: ' + new Date(lm).toLocaleString('vi-VN')
+          : 'Sẵn sàng tải';
+      } catch (_) {
+        if (!hideIfMissing) {
+          document.getElementById(timeId).textContent = 'Không đọc được thông tin file.';
+        }
+      }
+    }
+    inspectApk('/nam.apk', 'card-main', 'size-main', 'time-main', false);
+    inspectApk('/nam_lab.apk', 'card-lab', 'size-lab', 'time-lab', true);
+  </script>
+</body>
+</html>

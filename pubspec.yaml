@@ -44,6 +44,7 @@ flutter:
     - assets/videos/ocean_eye_demo.mp4
   shaders:
     - shaders/aerial_intertwining_seas.frag
+    - shaders/abyssal_shipwreck.frag
 
 flutter_launcher_icons:
   android: true

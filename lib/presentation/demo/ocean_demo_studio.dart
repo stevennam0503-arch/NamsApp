@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:provider/provider.dart';
@@ -11,6 +9,7 @@ import '../ocean/ocean_design_system.dart';
 import '../ocean/ocean_scene_host.dart';
 import '../ocean/scenes/aerial_intertwining_seas_scene.dart';
 import '../ocean_route_lifecycle.dart';
+import 'demo_abyssal_screens.dart';
 import 'demo_now_playing_screen.dart';
 import 'demo_surface_screens.dart';
 import 'ocean_demo_telemetry_hud.dart';
@@ -210,7 +209,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
         onPlayingChanged: (playing) => setState(() => _isPlaying = playing),
         onOpenQueue: _openQueue,
         onOpenLyrics: _openLyrics,
-        onOpenNamsIdea: () => _openAbyssal('NamsIdea · Phòng Không Gian'),
+        onOpenNamsIdea: () => _openAbyssal(DemoAbyssalSection.namsIdea),
       ),
     );
   }
@@ -243,8 +242,15 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
     );
   }
 
-  void _openAbyssal(String title) {
-    _openDepth(_DemoAbyssalShipwreckScreen(title: title));
+  void _openAbyssal([
+    DemoAbyssalSection section = DemoAbyssalSection.settings,
+  ]) {
+    _openDepth(
+      DemoAbyssalExplorerScreen(
+        songs: _demoLibrary,
+        initialSection: section,
+      ),
+    );
   }
 
   @override
@@ -296,7 +302,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                   behavior: HitTestBehavior.opaque,
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: 6),
-                    child: OceanWordmark(subtitle: 'Biển đan xen · Chặng 4'),
+                    child: OceanWordmark(subtitle: 'Ocean Studio · Đủ 6 tầng'),
                   ),
                 ),
                 actions: [
@@ -350,11 +356,11 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         case 'stats':
                           _openBreachingSurface(initialTab: 1);
                         case 'settings':
-                          _openAbyssal('Cài đặt');
+                          _openAbyssal(DemoAbyssalSection.settings);
                         case 'tags':
-                          _openAbyssal('Quản lý Tag');
+                          _openAbyssal(DemoAbyssalSection.tags);
                         case 'least_played_audit':
-                          _openAbyssal('Soát lỗi Nghe ít nhất');
+                          _openAbyssal(DemoAbyssalSection.leastPlayedAudit);
                       }
                     },
                     itemBuilder: (_) => [
@@ -506,8 +512,9 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                                 compact: true,
                                 icon: Icons.tune_rounded,
                                 label: 'Media3 · 972 bài',
-                                onTap: () =>
-                                    _openAbyssal('Soát lỗi Nghe ít nhất'),
+                                onTap: () => _openAbyssal(
+                                  DemoAbyssalSection.leastPlayedAudit,
+                                ),
                               ),
                             ],
                           ),
@@ -619,7 +626,8 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                               subtitle: 'Cài đặt · Soát lỗi',
                               icon: Icons.flashlight_on_rounded,
                               accent: OceanPalette.warmAmber,
-                              onTap: () => _openAbyssal('Cài đặt · Đáy Vực'),
+                              onTap: () =>
+                                  _openAbyssal(DemoAbyssalSection.settings),
                             ),
                           ],
                         ),
@@ -1045,226 +1053,6 @@ class _DemoSongRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Tầng 4 — Đáy đại dương đen ngòm chạm phát sáng lộ tàu đắm (full abyssal
-/// shipwreck & idle bioluminescent life in Chặng 5).
-class _DemoAbyssalShipwreckScreen extends StatefulWidget {
-  const _DemoAbyssalShipwreckScreen({required this.title});
-
-  final String title;
-
-  @override
-  State<_DemoAbyssalShipwreckScreen> createState() =>
-      _DemoAbyssalShipwreckScreenState();
-}
-
-class _DemoAbyssalShipwreckScreenState
-    extends State<_DemoAbyssalShipwreckScreen> {
-  final OceanSceneController _controller = OceanSceneController();
-  final List<({Offset normPos, double bornAt})> _lanterns = [];
-  Timer? _idleCreatureTimer;
-  double _lastElapsed = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _scheduleNextAbyssalCreature();
-  }
-
-  void _scheduleNextAbyssalCreature() {
-    _idleCreatureTimer?.cancel();
-    final delaySec = 7 + math.Random().nextInt(8);
-    _idleCreatureTimer = Timer(Duration(seconds: delaySec), () {
-      if (!mounted) return;
-      _lanterns.add((
-        normPos: Offset(0.2 + math.Random().nextDouble() * 0.6, 0.58),
-        bornAt: _lastElapsed,
-      ));
-      if (_lanterns.length > 4) _lanterns.removeAt(0);
-      _controller.wakeForAmbientEvent(
-        const Duration(milliseconds: 3000),
-        fps: 22,
-      );
-      _scheduleNextAbyssalCreature();
-    });
-  }
-
-  void _igniteLantern(TapUpDetails details, Size size) {
-    if (size.isEmpty) return;
-    final nx = (details.localPosition.dx / size.width).clamp(0.0, 1.0);
-    final ny = (details.localPosition.dy / size.height).clamp(0.0, 1.0);
-    _lanterns.add((normPos: Offset(nx, ny), bornAt: _lastElapsed));
-    if (_lanterns.length > 4) _lanterns.removeAt(0);
-    HapticFeedback.selectionClick();
-    _controller.requestInteractiveBoost(
-      const Duration(milliseconds: 3000),
-      fps: 30,
-    );
-  }
-
-  @override
-  void dispose() {
-    _idleCreatureTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final audit = context.watch<AuditModeController>();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.biggest;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: OceanSceneHost(
-                sceneId: 'tier4-abyssal-shipwreck',
-                sceneLabel: 'Đáy tàu đắm (Vực thẳm)',
-                depthTier: 'Tầng 4',
-                hibernatedColor: OceanPalette.abyssBlack,
-                controller: _controller,
-                revealDuration: const Duration(milliseconds: 2600),
-                ambientFps: 22,
-                eventDrivenIdle: true,
-                reducedMotion: audit.reducedMotion,
-                staticBackdropBuilder: (_, __) =>
-                    const ColoredBox(color: OceanPalette.abyssBlack),
-                animatedLayerBuilder: (_, __, frame) => CustomPaint(
-                  painter: _AbyssalPreviewPainter(
-                    frameListenable: frame,
-                    lanterns: _lanterns,
-                    onElapsed: (t) => _lastElapsed = t,
-                  ),
-                  child: const SizedBox.expand(),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: OceanTripleTapZone(
-                key: const Key('abyssal-touch-lantern-zone'),
-                onSingleTap: (d) => _igniteLantern(d, size),
-                child: const SizedBox.expand(),
-              ),
-            ),
-            Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: AppBar(
-                title: OceanTripleTapZone(
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(widget.title),
-                ),
-              ),
-              body: SafeArea(
-                child: Column(
-                  children: [
-                    OceanDemoTelemetryHud(activeController: _controller),
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: OceanGlassSurface(
-                        deep: true,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Tầng 4 · Đáy đại dương đen ngòm',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
-                                  ?.copyWith(color: OceanPalette.lanternGlow),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Chạm nền đen để soi đèn phát quang lộ bóng tàu đắm (30 fps trong 3s rồi ngủ 0 fps; 7–14s có sinh vật phát quang tự lướt qua). Bản tàu đắm chi tiết hoàn thiện ở Chặng 5.',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: OceanPalette.mistSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _AbyssalPreviewPainter extends CustomPainter {
-  _AbyssalPreviewPainter({
-    required this.frameListenable,
-    required this.lanterns,
-    required this.onElapsed,
-  }) : super(repaint: frameListenable);
-
-  final ValueListenable<OceanSceneFrame> frameListenable;
-  final List<({Offset normPos, double bornAt})> lanterns;
-  final ValueChanged<double> onElapsed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final frame = frameListenable.value;
-    onElapsed(frame.elapsedSeconds);
-    final t = frame.elapsedSeconds;
-
-    for (final lantern in lanterns) {
-      final age = t - lantern.bornAt;
-      if (age < 0 || age > 3.0) continue;
-      final life = math.sin((age / 3.0).clamp(0.0, 1.0) * math.pi);
-      final center = Offset(
-        lantern.normPos.dx * size.width,
-        lantern.normPos.dy * size.height,
-      );
-      final radius = 95 + life * 90;
-
-      canvas.save();
-      canvas.clipPath(
-        Path()..addOval(Rect.fromCircle(center: center, radius: radius)),
-      );
-      final glow = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            OceanPalette.lanternGlow.withValues(alpha: 0.30 * life),
-            const Color(0xFF0B3F52).withValues(alpha: 0.16 * life),
-            Colors.transparent,
-          ],
-        ).createShader(Rect.fromCircle(center: center, radius: radius));
-      canvas.drawCircle(center, radius, glow);
-
-      final hull = Path()
-        ..moveTo(size.width * 0.14, size.height * 0.66)
-        ..quadraticBezierTo(
-          size.width * 0.48,
-          size.height * 0.78,
-          size.width * 0.86,
-          size.height * 0.61,
-        )
-        ..lineTo(size.width * 0.78, size.height * 0.79)
-        ..lineTo(size.width * 0.22, size.height * 0.80)
-        ..close();
-      final shipPaint = Paint()
-        ..color = const Color(0xFF288B96).withValues(alpha: 0.42 * life)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0;
-      canvas.drawPath(hull, shipPaint);
-      canvas.drawLine(
-        Offset(size.width * 0.48, size.height * 0.68),
-        Offset(size.width * 0.56, size.height * 0.44),
-        shipPaint,
-      );
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _AbyssalPreviewPainter oldDelegate) => false;
 }
 
 String _formatDuration(Duration duration) =>

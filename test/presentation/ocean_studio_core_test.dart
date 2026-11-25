@@ -1,9 +1,11 @@
 import 'package:eight_d_pulse_player/ocean_studio_demo_main.dart';
+import 'package:eight_d_pulse_player/presentation/demo/demo_abyssal_screens.dart';
 import 'package:eight_d_pulse_player/presentation/demo/demo_now_playing_screen.dart';
 import 'package:eight_d_pulse_player/presentation/demo/demo_surface_screens.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/audit_mode_controller.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_design_system.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_scene_host.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/abyssal_shipwreck_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/aerial_intertwining_seas_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/breaching_fish_surface_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/ocean_swell_surface_scene.dart';
@@ -455,6 +457,95 @@ void main() {
       await tester.tap(find.byKey(const Key('surface-tab-stats')));
       await tester.pump();
       expect(find.byKey(const Key('demo-stats-weekly-card')), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets(
+        'Milestone 5: AbyssalShipwreckScene ignites lantern & sonar at 45 fps, spawns idle creature, switches Settings/Tags/NamsIdea/Audit tabs, and hibernates Home',
+        (tester) async {
+      await tester.pumpWidget(const OceanStudioDemoApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      final abyssPortal = find.byKey(const Key('portal-tier4-abyss'));
+      await tester.scrollUntilVisible(
+        abyssPortal,
+        120,
+        scrollable: find.byType(Scrollable).at(1),
+      );
+      await tester.tap(abyssPortal);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(find.byType(DemoAbyssalExplorerScreen), findsOneWidget);
+      expect(find.byType(AbyssalShipwreckScene), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('abyssal-shipwreck-frame0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('abyssal-shipwreck-animated')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+      // Diagnostics card is hidden in Pure Art Mode.
+      expect(
+        find.byKey(const Key('abyssal-audit-diagnostics-card')),
+        findsNothing,
+      );
+
+      // Welcoming idle creature wakes cleanly after ~900ms!
+      final abyssState = tester.state<AbyssalShipwreckSceneState>(
+        find.byType(AbyssalShipwreckScene),
+      );
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(abyssState.creatureSpawnCount, greaterThanOrEqualTo(1));
+
+      // Trigger sonar sweep -> 0ms instant lantern + 45 fps interactive boost!
+      await tester.tap(find.byKey(const Key('abyssal-sonar-button')));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(abyssState.sonarTriggerCount, greaterThanOrEqualTo(1));
+      expect(
+        OceanSceneRegistry.instance.entries['tier4-abyssal-shipwreck']?.targetFps,
+        45,
+      );
+
+      // Switch cleanly across Tags, NamsIdea, and LeastPlayed Audit tabs!
+      await tester.tap(find.byKey(const Key('abyss-tab-tags')));
+      await tester.pump();
+      expect(find.byKey(const Key('abyssal-tags-card')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('abyss-tab-namsidea')));
+      await tester.pump();
+      expect(find.byKey(const Key('abyssal-namsidea-card')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('abyss-tab-audit')));
+      await tester.pump();
+      expect(find.byKey(const Key('abyssal-least-played-card')), findsOneWidget);
+
+      // Return to Settings & triple-tap title -> reveals diagnostics card!
+      await tester.tap(find.byKey(const Key('abyss-tab-settings')));
+      await tester.pump();
+      final titleTrigger = find.byKey(const Key('abyssal-title-triple-tap'));
+      await tester.tap(titleTrigger);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(titleTrigger);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tap(titleTrigger);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+      expect(
+        find.byKey(const Key('abyssal-audit-diagnostics-card')),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

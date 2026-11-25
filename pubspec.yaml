@@ -42,6 +42,8 @@ flutter:
     - assets/images/ocean_eye_demo.png
     - assets/videos/fish_swirl.mp4
     - assets/videos/ocean_eye_demo.mp4
+  shaders:
+    - shaders/aerial_intertwining_seas.frag
 
 flutter_launcher_icons:
   android: true

@@ -1,7 +1,9 @@
 import 'package:eight_d_pulse_player/ocean_studio_demo_main.dart';
+import 'package:eight_d_pulse_player/presentation/demo/demo_now_playing_screen.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/audit_mode_controller.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_design_system.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_scene_host.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/aerial_intertwining_seas_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean_waves.dart'
     show oceanWaveRouteObserver;
 import 'package:flutter/material.dart';
@@ -250,6 +252,108 @@ void main() {
         findsOneWidget,
       );
       expect(OceanSceneRegistry.instance.activeTickingCount, lessThanOrEqualTo(1));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets(
+        'Milestone 2: AerialIntertwiningSeasScene boosts on touch eddy, search & folders work, and Ocean Eye NowPlaying supports swipe track + triple-tap audit + pop wakeup',
+        (tester) async {
+      final originalOnError = FlutterError.onError;
+      FlutterError.onError = (details) {
+        if (details.library == 'ocean eye demo background') return;
+        originalOnError?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = originalOnError);
+
+      await tester.pumpWidget(const OceanStudioDemoApp());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // Tầng 0 Aerial Intertwining Seas scene is live with Frame 0 + animated layer.
+      expect(find.byType(AerialIntertwiningSeasScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('aerial-seas-frame0')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('aerial-seas-animated')),
+        findsOneWidget,
+      );
+
+      // Expandable translucent search filters cleanly.
+      await tester.tap(find.byKey(const Key('home-search-toggle-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+      expect(find.byKey(const Key('home-search-field')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('home-search-field')),
+        'JaceL',
+      );
+      await tester.pump();
+      expect(find.text('Ngủ Quên'), findsOneWidget);
+      expect(find.text('Hoa Vô Sắc'), findsNothing);
+      await tester.tap(find.byKey(const Key('home-search-toggle-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+
+      // Dive into Tầng 2 (Ocean Eye NowPlaying).
+      await tester.tap(find.byKey(const Key('portal-tier2-eye')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+
+      expect(find.byType(DemoNowPlayingScreen), findsOneWidget);
+      // Home's Tầng 0 scene MUST be hibernated behind NowPlaying!
+      expect(
+        find.byKey(
+          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+      // Pure Art Mode hides 0.0427% probability & exception chip, shows clear 8D & Live Space pills.
+      expect(find.byKey(const Key('now-playing-audit-stats')), findsNothing);
+      expect(find.byKey(const Key('now-playing-8d-pill')), findsOneWidget);
+      expect(
+        find.byKey(const Key('now-playing-livespace-pill')),
+        findsOneWidget,
+      );
+
+      // Swipe left on track title stage switches cleanly from song 1 -> song 2 ("Dạo Này").
+      expect(find.text('Một Ngày Mãi Mãi'), findsOneWidget);
+      await tester.fling(
+        find.byKey(const Key('now-playing-swipe-track-stage')),
+        const Offset(-280, 0),
+        900,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Dạo Này'), findsOneWidget);
+      // "Dạo Này" has "Unknown artist" -> cleanly omitted!
+      expect(find.text('Unknown artist'), findsNothing);
+
+      // Triple-tap "ĐANG PHÁT" title reveals play count, 0.xxxx% probability & exception chip.
+      final titleTrigger = find.byKey(const Key('now-playing-title-triple-tap'));
+      await tester.tap(titleTrigger);
+      await tester.pump(const Duration(milliseconds: 90));
+      await tester.tap(titleTrigger);
+      await tester.pump(const Duration(milliseconds: 90));
+      await tester.tap(titleTrigger);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 420));
+
+      expect(find.byKey(const Key('now-playing-audit-stats')), findsOneWidget);
+      expect(
+        find.byKey(const Key('now-playing-audit-exception-chip')),
+        findsOneWidget,
+      );
+
+      // Pop back to Home -> wakes Tầng 0 Aerial Intertwining Seas cleanly!
+      await tester.tap(find.byKey(const Key('now-playing-back-button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(
+        find.byKey(const ValueKey('ocean-scene-active-tier0-home-aerial')),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

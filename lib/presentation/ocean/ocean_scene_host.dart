@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 
 import '../ocean_waves.dart' show oceanWaveRouteObserver;
 
@@ -169,6 +170,7 @@ class OceanSceneRegistry extends ChangeNotifier {
   static final OceanSceneRegistry instance = OceanSceneRegistry._();
 
   final Map<String, OceanSceneTelemetry> _entries = <String, OceanSceneTelemetry>{};
+  bool _notifyScheduled = false;
 
   UnmodifiableMapView<String, OceanSceneTelemetry> get entries =>
       UnmodifiableMapView(_entries);
@@ -177,6 +179,21 @@ class OceanSceneRegistry extends ChangeNotifier {
 
   int get activeTickingCount =>
       _entries.values.where((entry) => entry.isTicking).length;
+
+  void _notifySafe() {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_notifyScheduled) return;
+      _notifyScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _notifyScheduled = false;
+        notifyListeners();
+      });
+      return;
+    }
+    notifyListeners();
+  }
 
   void _report(OceanSceneTelemetry telemetry) {
     final prev = _entries[telemetry.sceneId];
@@ -189,18 +206,19 @@ class OceanSceneRegistry extends ChangeNotifier {
       return;
     }
     _entries[telemetry.sceneId] = telemetry;
-    notifyListeners();
+    _notifySafe();
   }
 
   void _unregister(String sceneId) {
     if (_entries.remove(sceneId) != null) {
-      notifyListeners();
+      _notifySafe();
     }
   }
 
   @visibleForTesting
   void clearForTest() {
     _entries.clear();
+    _notifyScheduled = false;
     notifyListeners();
   }
 }

@@ -7,13 +7,13 @@ import 'package:provider/provider.dart';
 import '../ocean/audit_mode_controller.dart';
 import '../ocean/ocean_design_system.dart';
 import '../ocean/ocean_scene_host.dart';
-import '../ocean/scenes/breaching_fish_surface_scene.dart';
-import '../ocean/scenes/ocean_swell_surface_scene.dart';
-import '../ocean/scenes/painterly_dolphin_reef_scene.dart';
+import '../ocean/scenes/bioluminescent_tide_scene.dart';
+import '../ocean/scenes/pelagic_solitary_scene.dart';
+import '../ocean/scenes/underwater_rain_scene.dart';
 import 'demo_now_playing_screen.dart';
 import 'ocean_demo_telemetry_hud.dart';
 
-/// Tầng 3 — Hàng đợi Cá Heo (Milestone 3 Painterly Coral Reef & Dolphin).
+/// Tầng 3 — Hàng đợi 1 bài (*52Hz Solitary Call* — Cá Heo Đơn Độc Trong Sương Nắng).
 class DemoQueueReefScreen extends StatefulWidget {
   const DemoQueueReefScreen({
     super.key,
@@ -93,7 +93,7 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Text(
-              'HÀNG ĐỢI',
+              'TIẾNG GỌI 52HZ',
               style: TextStyle(
                 color: OceanPalette.foamPrimary,
                 fontSize: 13.5,
@@ -108,13 +108,13 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
         fit: StackFit.expand,
         children: [
           Positioned.fill(
-            child: PainterlyDolphinReefScene(
+            child: PelagicSolitaryScene(
               controller: _sceneController,
-              hasDolphinSong: true,
-              badgeLabel: 'Bài tiếp theo',
+              hasUpcomingSong: true,
+              badgeLabel: 'Bài tiếp theo · Nạp sẵn duy nhất',
               songTitle: _nextSong.title,
               songSubtitle: subtitle,
-              tapHint: 'Chạm cá heo để phát ngay',
+              tapHint: 'Chạm cá heo để phát ngay · Chạm nước gửi sóng 52Hz',
               reducedMotion: audit.reducedMotion,
               paused: !widget.isPlaying,
               onDolphinTap: _playNextNow,
@@ -175,7 +175,7 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
   }
 }
 
-/// Tầng 1A — Lời bài hát trên Mặt Biển Sóng Lớn (Milestone 4).
+/// Tầng 1A — Lời bài hát (*Looking Up Through Rain* — Ngước Lên Mặt Biển Mưa).
 class DemoSwellLyricsScreen extends StatefulWidget {
   const DemoSwellLyricsScreen({
     super.key,
@@ -189,22 +189,22 @@ class DemoSwellLyricsScreen extends StatefulWidget {
 }
 
 class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
-  final GlobalKey<OceanSwellSurfaceSceneState> _swellsKey =
-      GlobalKey<OceanSwellSurfaceSceneState>();
+  final GlobalKey<UnderwaterRainSceneState> _rainKey =
+      GlobalKey<UnderwaterRainSceneState>();
   final OceanSceneController _sceneController = OceanSceneController();
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
   Timer? _scrollResumeTimer;
   int _activeLine = 2;
 
   static const List<String> _sampleLines = [
-    'Đêm buông nhẹ trên mặt nước bao la',
-    'Nghe tiếng sóng cuộn sâu từ phương xa',
-    'Ánh trăng tan thành vệt bạc lung linh',
+    'Ngước nhìn lên mặt nước giữa đêm mưa',
+    'Từng giọt rơi vỡ sáng như nhịp thở xưa',
+    'Cửa sổ trời ngân lên ngàn vòng sóng bạc',
     'Mang theo khúc nhạc cũ về bên mình',
-    'Hai dòng biển gặp nhau chẳng vội vã',
-    'Gió mang hơi muối dịu mát làn da',
+    'Dưới làn nước sâu mọi ồn ào chợt lặng',
+    'Chỉ còn thanh âm trong trẻo ngân vang',
     'Nếu ngoài kia còn muôn ngàn bộn bề',
-    'Hãy thả trôi theo từng nhịp sóng vỗ về',
+    'Hãy thả trôi theo từng vòng mưa dịu êm',
     'Mắt đại dương khẽ chớp giữa đêm thâu',
     'Gói trọn âm thanh lắng đọng đáy sâu',
   ];
@@ -242,38 +242,18 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: OceanSwellSurfaceScene(
-                key: _swellsKey,
+              child: UnderwaterRainScene(
+                key: _rainKey,
                 controller: _sceneController,
                 scrollListenable: _scrolling,
                 reducedMotion: audit.reducedMotion,
               ),
             ),
-            // Gentle reading-corridor scrim so lyrics always stay crisp over swells
-            const Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0.0, 0.25, 0.72, 1.0],
-                      colors: [
-                        Color(0x52020B17),
-                        Color(0x28020B17),
-                        Color(0x40020B17),
-                        Color(0x9A020812),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
             Positioned.fill(
               child: OceanTripleTapZone(
                 key: const Key('lyrics-backdrop-triple-tap'),
-                onSingleTap: (d) => _swellsKey.currentState
-                    ?.triggerWaveTouch(d.localPosition, viewportSize),
+                onSingleTap: (d) => _rainKey.currentState
+                    ?.triggerRaindrop(d.localPosition, viewportSize),
                 child: const SizedBox.expand(),
               ),
             ),
@@ -303,32 +283,41 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                 child: Column(
                   children: [
                     OceanDemoTelemetryHud(activeController: _sceneController),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 2, 24, 12),
-                      child: Column(
-                        children: [
-                          Text(
-                            widget.song.title,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                  color: OceanPalette.biolumAqua,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          if (cleanArtist != null) ...[
-                            const SizedBox(height: 2),
+                    // Open top Snell's Window raindrop stage: tap to drop a ring!
+                    GestureDetector(
+                      key: const Key('lyrics-rain-ceiling-tap'),
+                      behavior: HitTestBehavior.translucent,
+                      onTapUp: (d) => _rainKey.currentState
+                          ?.triggerRaindrop(d.globalPosition, viewportSize),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 58, 24, 10),
+                        child: Column(
+                          children: [
                             Text(
-                              cleanArtist,
+                              widget.song.title,
+                              textAlign: TextAlign.center,
                               style: Theme.of(context)
                                   .textTheme
-                                  .bodySmall
-                                  ?.copyWith(color: OceanPalette.mistSecondary),
+                                  .titleMedium
+                                  ?.copyWith(
+                                    color: OceanPalette.foamPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                             ),
+                            if (cleanArtist != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                cleanArtist,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: OceanPalette.mistSecondary,
+                                    ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                     Expanded(
@@ -336,7 +325,7 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                         onNotification: _handleScroll,
                         child: ListView.builder(
                           key: const Key('demo-lyrics-list'),
-                          padding: const EdgeInsets.fromLTRB(26, 20, 26, 90),
+                          padding: const EdgeInsets.fromLTRB(26, 16, 26, 90),
                           itemCount: _sampleLines.length,
                           itemBuilder: (context, index) {
                             final isActive = index == _activeLine;
@@ -344,6 +333,13 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                               onTap: () {
                                 setState(() => _activeLine = index);
                                 HapticFeedback.selectionClick();
+                                _rainKey.currentState?.triggerRaindrop(
+                                  Offset(
+                                    viewportSize.width * (0.35 + (index % 4) * 0.10),
+                                    viewportSize.height * 0.24,
+                                  ),
+                                  viewportSize,
+                                );
                               },
                               child: AnimatedPadding(
                                 duration: const Duration(milliseconds: 260),
@@ -363,7 +359,7 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                                     color: isActive
                                         ? OceanPalette.foamPrimary
                                         : OceanPalette.mistSecondary
-                                            .withValues(alpha: 0.45),
+                                            .withValues(alpha: 0.48),
                                     fontWeight: isActive
                                         ? FontWeight.w600
                                         : FontWeight.w400,
@@ -371,7 +367,7 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                                     shadows: isActive
                                         ? [
                                             Shadow(
-                                              color: OceanPalette.biolumAqua
+                                              color: OceanPalette.sunlitCyan
                                                   .withValues(alpha: 0.42),
                                               blurRadius: 16,
                                             ),
@@ -400,8 +396,7 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
   }
 }
 
-/// Tầng 1B — Danh sách phát & Thống kê trên Mặt Biển Cá Nhảy Bọt Nước Vật Lý
-/// (Milestone 4).
+/// Tầng 1B — Danh sách phát & Thống kê (*Sea of Stars* — Bãi Biển Tảo Phát Quang).
 class DemoBreachingSurfaceHubScreen extends StatefulWidget {
   const DemoBreachingSurfaceHubScreen({
     super.key,
@@ -419,8 +414,8 @@ class DemoBreachingSurfaceHubScreen extends StatefulWidget {
 
 class _DemoBreachingSurfaceHubScreenState
     extends State<DemoBreachingSurfaceHubScreen> {
-  final GlobalKey<BreachingFishSurfaceSceneState> _surfaceKey =
-      GlobalKey<BreachingFishSurfaceSceneState>();
+  final GlobalKey<BioluminescentTideSceneState> _tideKey =
+      GlobalKey<BioluminescentTideSceneState>();
   final OceanSceneController _sceneController = OceanSceneController();
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
   Timer? _scrollResumeTimer;
@@ -428,7 +423,7 @@ class _DemoBreachingSurfaceHubScreenState
 
   static const _demoPlaylists = [
     (name: 'Đêm khuya ngoài khơi', count: 24, duration: '1 giờ 32 phút'),
-    (name: 'Lofi & Mưa nhẹ', count: 41, duration: '2 giờ 18 phút'),
+    (name: 'Lofi & Mưa trên mặt biển', count: 41, duration: '2 giờ 18 phút'),
     (name: 'Không gian 8D tuyển chọn', count: 16, duration: '58 phút'),
   ];
 
@@ -478,345 +473,363 @@ class _DemoBreachingSurfaceHubScreenState
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportSize = constraints.biggest;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: BreachingFishSurfaceScene(
-                key: _surfaceKey,
-                controller: _sceneController,
-                scrollListenable: _scrolling,
-                reducedMotion: audit.reducedMotion,
-                waterlineFraction: 0.36,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (e) =>
+              _tideKey.currentState?.ignitePlankton(e.localPosition, viewportSize),
+          onPointerMove: (e) =>
+              _tideKey.currentState?.dragPlankton(e.localPosition, viewportSize),
+          onPointerUp: (_) => _tideKey.currentState?.releasePlankton(),
+          onPointerCancel: (_) => _tideKey.currentState?.releasePlankton(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: BioluminescentTideScene(
+                  key: _tideKey,
+                  controller: _sceneController,
+                  scrollListenable: _scrolling,
+                  reducedMotion: audit.reducedMotion,
+                ),
               ),
-            ),
-            Positioned.fill(
-              child: OceanTripleTapZone(
-                key: const Key('breach-backdrop-triple-tap'),
-                onSingleTap: (d) => _surfaceKey.currentState
-                    ?.triggerBreachAt(d.localPosition, viewportSize),
-                child: const SizedBox.expand(),
+              const Positioned.fill(
+                child: OceanTripleTapZone(
+                  key: Key('breach-backdrop-triple-tap'),
+                  child: SizedBox.expand(),
+                ),
               ),
-            ),
-            Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: AppBar(
-                centerTitle: true,
-                title: OceanTripleTapZone(
-                  key: const Key('breach-title-triple-tap'),
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    child: Text(
-                      _tab == 0 ? 'DANH SÁCH PHÁT' : 'THỐNG KÊ',
-                      style: const TextStyle(
-                        color: OceanPalette.foamPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 3.0,
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: AppBar(
+                  centerTitle: true,
+                  title: OceanTripleTapZone(
+                    key: const Key('breach-title-triple-tap'),
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      child: Text(
+                        _tab == 0 ? 'DANH SÁCH PHÁT' : 'THỐNG KÊ',
+                        style: const TextStyle(
+                          color: OceanPalette.foamPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 3.0,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              body: SafeArea(
-                top: false,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _handleScroll,
-                  child: ListView(
-                    key: const Key('demo-breach-list'),
-                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 36),
-                    children: [
-                      OceanDemoTelemetryHud(activeController: _sceneController),
-                      // Open sea horizon window: tap anywhere here to summon a
-                      // breaching fish with real splash droplet physics!
-                      GestureDetector(
-                        key: const Key('breach-summon-water-window'),
-                        behavior: HitTestBehavior.translucent,
-                        onTapUp: (d) => _surfaceKey.currentState
-                            ?.triggerBreachAt(d.globalPosition, viewportSize),
-                        child: SizedBox(
-                          height: 175,
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: OceanGlassPill(
-                                compact: true,
-                                icon: Icons.touch_app_outlined,
-                                label: 'Chạm mặt biển để gọi cá nhảy & bọt nước',
-                                onTap: () => _surfaceKey.currentState
-                                    ?.triggerBreachAt(
-                                  Offset(
-                                    viewportSize.width * 0.5,
-                                    viewportSize.height * 0.36,
+                body: SafeArea(
+                  top: false,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _handleScroll,
+                    child: ListView(
+                      key: const Key('demo-breach-list'),
+                      padding: const EdgeInsets.fromLTRB(0, 4, 0, 36),
+                      children: [
+                        OceanDemoTelemetryHud(
+                          activeController: _sceneController,
+                        ),
+                        // Open volcanic shoreline window: touch or sweep finger
+                        // to stir electric-blue bioluminescent plankton stars!
+                        GestureDetector(
+                          key: const Key('sea-of-stars-shore-window'),
+                          behavior: HitTestBehavior.translucent,
+                          onTapUp: (d) => _tideKey.currentState
+                              ?.ignitePlankton(d.globalPosition, viewportSize),
+                          child: SizedBox(
+                            height: (viewportSize.height * 0.24)
+                                .clamp(132.0, 210.0)
+                                .toDouble(),
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: OceanGlassPill(
+                                  compact: true,
+                                  accent: OceanPalette.bioElectric,
+                                  icon: Icons.auto_awesome_rounded,
+                                  label:
+                                      'Chạm hoặc vuốt bờ biển để khuấy tảo phát quang',
+                                  onTap: () =>
+                                      _tideKey.currentState?.ignitePlankton(
+                                    Offset(
+                                      viewportSize.width * 0.52,
+                                      viewportSize.height * 0.48,
+                                    ),
+                                    viewportSize,
                                   ),
-                                  viewportSize,
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      // Clean ocean-glass segmented toggle between Playlists & Statistics
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            OceanGlassPill(
-                              key: const Key('surface-tab-playlists'),
-                              primary: _tab == 0,
-                              icon: Icons.queue_music_rounded,
-                              label: 'Danh sách phát',
-                              onTap: () => setState(() => _tab = 0),
-                            ),
-                            const SizedBox(width: 10),
-                            OceanGlassPill(
-                              key: const Key('surface-tab-stats'),
-                              primary: _tab == 1,
-                              icon: Icons.bar_chart_rounded,
-                              label: 'Thống kê',
-                              onTap: () => setState(() => _tab = 1),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_tab == 0) ...[
-                        for (final pl in _demoPlaylists)
-                          OceanGlassSurface(
-                            margin: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 5,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            borderRadius: 20,
-                            onTap: () {
-                              _surfaceKey.currentState?.triggerBreachAt(
-                                Offset(
-                                  viewportSize.width * 0.45,
-                                  viewportSize.height * 0.36,
-                                ),
-                                viewportSize,
-                              );
-                            },
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(14),
-                                    color: OceanPalette.biolumAqua
-                                        .withValues(alpha: 0.14),
-                                    border: Border.all(
-                                      color: OceanPalette.biolumAqua
-                                          .withValues(alpha: 0.36),
-                                    ),
-                                  ),
-                                  child: const Icon(
-                                    Icons.waves_rounded,
-                                    color: OceanPalette.biolumAqua,
-                                    size: 20,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        pl.name,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleSmall
-                                            ?.copyWith(
-                                              color: OceanPalette.foamPrimary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${pl.count} bài hát · ${pl.duration}',
-                                        style: oceanTabularStyle(
-                                          Theme.of(context).textTheme.bodySmall,
-                                          color: OceanPalette.mistSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Icon(
-                                  Icons.chevron_right_rounded,
-                                  color: OceanPalette.subtleTertiary,
-                                ),
-                              ],
-                            ),
-                          ),
-                      ] else ...[
-                        OceanGlassSurface(
-                          key: const Key('demo-stats-weekly-card'),
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 5,
-                          ),
-                          padding: const EdgeInsets.all(18),
-                          borderRadius: 22,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Text(
-                                'THỜI LƯỢNG NGHE 7 NGÀY QUA',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelSmall
-                                    ?.copyWith(
-                                      color: OceanPalette.biolumAqua,
-                                      letterSpacing: 1.6,
-                                      fontWeight: FontWeight.w700,
-                                    ),
+                              OceanGlassPill(
+                                key: const Key('surface-tab-playlists'),
+                                primary: _tab == 0,
+                                accent: OceanPalette.bioElectric,
+                                icon: Icons.queue_music_rounded,
+                                label: 'Danh sách phát',
+                                onTap: () => setState(() => _tab = 0),
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '6 giờ 11 phút',
-                                style: oceanTabularStyle(
-                                  Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                  color: OceanPalette.foamPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              SizedBox(
-                                height: 92,
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    for (final item in _dailyMinutes)
-                                      Expanded(
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.end,
-                                          children: [
-                                            Container(
-                                              width: 18,
-                                              height:
-                                                  (item.mins / 84.0 * 64.0)
-                                                      .clamp(8.0, 64.0),
-                                              decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                gradient: const LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [
-                                                    OceanPalette.lanternGlow,
-                                                    OceanPalette.currentTeal,
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              item.day,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .labelSmall
-                                                  ?.copyWith(
-                                                    color: OceanPalette
-                                                        .subtleTertiary,
-                                                    fontSize: 10.5,
-                                                  ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
+                              const SizedBox(width: 10),
+                              OceanGlassPill(
+                                key: const Key('surface-tab-stats'),
+                                primary: _tab == 1,
+                                accent: OceanPalette.bioElectric,
+                                icon: Icons.bar_chart_rounded,
+                                label: 'Thống kê',
+                                onTap: () => setState(() => _tab = 1),
                               ),
                             ],
                           ),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
-                          child: Text(
-                            'NGHE NHIỀU NHẤT',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: OceanPalette.mistSecondary,
-                                  letterSpacing: 1.7,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ),
-                        for (var i = 0; i < 4 && i < sortedTop.length; i++)
-                          OceanGlassSurface(
-                            margin: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 11,
-                            ),
-                            borderRadius: 18,
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 24,
-                                  child: Text(
-                                    '#${i + 1}',
-                                    style: oceanTabularStyle(
-                                      Theme.of(context)
-                                          .textTheme
-                                          .labelMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                      color: OceanPalette.biolumAqua,
+                        if (_tab == 0) ...[
+                          for (final pl in _demoPlaylists)
+                            OceanGlassSurface(
+                              margin: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 5,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              borderRadius: 20,
+                              onTap: () {
+                                _tideKey.currentState?.ignitePlankton(
+                                  Offset(
+                                    viewportSize.width * 0.48,
+                                    viewportSize.height * 0.48,
+                                  ),
+                                  viewportSize,
+                                );
+                              },
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(14),
+                                      color: OceanPalette.bioElectric
+                                          .withValues(alpha: 0.14),
+                                      border: Border.all(
+                                        color: OceanPalette.bioElectric
+                                            .withValues(alpha: 0.36),
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.auto_awesome_rounded,
+                                      color: OceanPalette.bioElectric,
+                                      size: 19,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    sortedTop[i].title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: OceanPalette.foamPrimary,
-                                          fontWeight: FontWeight.w500,
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          pl.name,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall
+                                              ?.copyWith(
+                                                color: OceanPalette.foamPrimary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
                                         ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${pl.count} bài hát · ${pl.duration}',
+                                          style: oceanTabularStyle(
+                                            Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                            color: OceanPalette.mistSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: OceanPalette.subtleTertiary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ] else ...[
+                          OceanGlassSurface(
+                            key: const Key('demo-stats-weekly-card'),
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 5,
+                            ),
+                            padding: const EdgeInsets.all(18),
+                            borderRadius: 22,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'THỜI LƯỢNG NGHE 7 NGÀY QUA',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelSmall
+                                      ?.copyWith(
+                                        color: OceanPalette.bioElectric,
+                                        letterSpacing: 1.6,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '6 giờ 11 phút',
+                                  style: oceanTabularStyle(
+                                    Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                    color: OceanPalette.foamPrimary,
                                   ),
                                 ),
-                                Text(
-                                  '${sortedTop[i].playCount} lượt',
-                                  style: oceanTabularStyle(
-                                    Theme.of(context).textTheme.labelSmall,
-                                    color: OceanPalette.mistSecondary,
+                                const SizedBox(height: 16),
+                                SizedBox(
+                                  height: 92,
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      for (final item in _dailyMinutes)
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.end,
+                                            children: [
+                                              Container(
+                                                width: 18,
+                                                height:
+                                                    (item.mins / 84.0 * 64.0)
+                                                        .clamp(8.0, 64.0),
+                                                decoration: BoxDecoration(
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                    999,
+                                                  ),
+                                                  gradient:
+                                                      const LinearGradient(
+                                                    begin: Alignment.topCenter,
+                                                    end: Alignment.bottomCenter,
+                                                    colors: [
+                                                      OceanPalette.sunlitCyan,
+                                                      OceanPalette.bioElectric,
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                item.day,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      color: OceanPalette
+                                                          .subtleTertiary,
+                                                      fontSize: 10.5,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+                            child: Text(
+                              'NGHE NHIỀU NHẤT',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: OceanPalette.mistSecondary,
+                                    letterSpacing: 1.7,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          for (var i = 0; i < 4 && i < sortedTop.length; i++)
+                            OceanGlassSurface(
+                              margin: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              borderRadius: 18,
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 24,
+                                    child: Text(
+                                      '#${i + 1}',
+                                      style: oceanTabularStyle(
+                                        Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                        color: OceanPalette.bioElectric,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      sortedTop[i].title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            color: OceanPalette.foamPrimary,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${sortedTop[i].playCount} lượt',
+                                    style: oceanTabularStyle(
+                                      Theme.of(context).textTheme.labelSmall,
+                                      color: OceanPalette.mistSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );

@@ -7,7 +7,7 @@ import 'package:provider/provider.dart';
 import '../ocean/audit_mode_controller.dart';
 import '../ocean/ocean_design_system.dart';
 import '../ocean/ocean_scene_host.dart';
-import '../ocean/scenes/aerial_intertwining_seas_scene.dart';
+import '../ocean/scenes/great_blue_hole_scene.dart';
 import '../ocean_route_lifecycle.dart';
 import 'demo_abyssal_screens.dart';
 import 'demo_now_playing_screen.dart';
@@ -47,7 +47,7 @@ const List<DemoStudioSong> _demoLibrary = [
     playCount: 1,
     probabilityPct: 0.1428,
     tags: [],
-    sampleLyric: '“Trôi theo hai dòng hải lưu đan vào nhau không dứt…”',
+    sampleLyric: '“Nhìn mưa rơi vỡ sáng trên mặt biển đêm nay…”',
   ),
   DemoStudioSong(
     id: 4,
@@ -96,19 +96,18 @@ const List<DemoStudioSong> _demoLibrary = [
   ),
 ];
 
-/// Interactive multi-depth Demo Studio root (Tầng 0: Trên Cao — Biển Đan Xen).
+/// Interactive multi-depth Demo Studio root — Tầng 0: *The Great Blue Hole*
+/// (Hố Xanh Đại Dương nhìn từ trên cao, *The Acoustic Abyss*).
 ///
-/// Milestone 2 upgrades:
-/// - Live GLSL FragmentShader (`AerialIntertwiningSeasScene`) with 3-stage
-///   0 -> 4.2s progressive draw-in + finger eddy interaction.
-/// - Editorial open-sea breathing header with `N A M S A P P` wordmark
-///   (replaces the old empty 160px hero box!).
-/// - Minimal 3-button AppBar + smooth expandable translucent search field.
-/// - Real working 4-tab switcher (Tất cả / Nghe nhiều / Mood / Thư mục).
-/// - Friendly dismissible error banner in Pure Art Mode vs full technical
-///   exception details in Triple-Tap Audit Mode.
-/// - Clean floating glass mini-player with generous bottom clearance (0 text
-///   overlap) and swipe-up gesture to dive into the Ocean Eye.
+/// Design highlights:
+/// - Real nadir aerial photography (`great_blue_hole.webp`) + physical-optics
+///   GPU GLSL shader (`great_blue_hole.frag`) with sunlit coral-shelf caustics,
+///   progressive `0 -> 4.5s` arrival, and interactive water-surface ripples.
+/// - Airy editorial gallery layout: generous open-water breathing stage framing
+///   the Great Blue Hole beneath `N A M S A P P`, borderless minimalist track
+///   rows floating smoothly over the dark deep-ocean water without heavy slabs.
+/// - Strict single-active-scene hibernation (`0 fps` when diving into deeper
+///   tiers) and Triple-Tap Audit Mode for all management/debug tools.
 class OceanDemoStudioHome extends StatefulWidget {
   const OceanDemoStudioHome({super.key});
 
@@ -117,8 +116,8 @@ class OceanDemoStudioHome extends StatefulWidget {
 }
 
 class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
-  final GlobalKey<AerialIntertwiningSeasSceneState> _aerialKey =
-      GlobalKey<AerialIntertwiningSeasSceneState>();
+  final GlobalKey<GreatBlueHoleSceneState> _blueHoleKey =
+      GlobalKey<GreatBlueHoleSceneState>();
   final OceanSceneController _sceneController = OceanSceneController();
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
   final TextEditingController _searchController = TextEditingController();
@@ -191,8 +190,10 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
   }
 
   void _openDepth(Widget screen) {
-    Navigator.of(context).push(
-      OceanDepthPageRoute<void>(builder: (_) => screen),
+    unawaited(
+      Navigator.of(context).push(
+        OceanDepthPageRoute<void>(builder: (_) => screen),
+      ),
     );
   }
 
@@ -233,7 +234,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
     _openDepth(DemoSwellLyricsScreen(song: song ?? _currentSong));
   }
 
-  void _openBreachingSurface({int initialTab = 0}) {
+  void _openSeaOfStars({int initialTab = 0}) {
     _openDepth(
       DemoBreachingSurfaceHubScreen(
         songs: _demoLibrary,
@@ -273,22 +274,22 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
         return Stack(
           fit: StackFit.expand,
           children: [
-            // Tầng 0: Real GLSL FragmentShader Aerial Intertwining Seas
+            // Tầng 0: The Great Blue Hole (Aerial Photography + GPU Caustics Shader)
             Positioned.fill(
-              child: AerialIntertwiningSeasScene(
-                key: _aerialKey,
+              child: GreatBlueHoleScene(
+                key: _blueHoleKey,
                 controller: _sceneController,
                 scrollListenable: _scrolling,
                 reducedMotion: audit.reducedMotion,
                 paused: !_isPlaying,
               ),
             ),
-            // Empty-backdrop triple-tap + single-tap water eddy trigger
+            // Empty-backdrop triple-tap + single-tap water ripple trigger
             Positioned.fill(
               child: OceanTripleTapZone(
                 key: const Key('home-backdrop-triple-tap'),
-                onSingleTap: (d) => _aerialKey.currentState
-                    ?.triggerWaterEddy(d.localPosition, viewportSize),
+                onSingleTap: (d) => _blueHoleKey.currentState
+                    ?.triggerWaterRipple(d.localPosition, viewportSize),
                 child: const SizedBox.expand(),
               ),
             ),
@@ -302,7 +303,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                   behavior: HitTestBehavior.opaque,
                   child: Padding(
                     padding: EdgeInsets.symmetric(vertical: 6),
-                    child: OceanWordmark(subtitle: 'Ocean Studio · Đủ 6 tầng'),
+                    child: OceanWordmark(subtitle: 'The Acoustic Abyss · 6 tầng'),
                   ),
                 ),
                 actions: [
@@ -339,7 +340,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Hàng đợi Cá Heo',
+                    tooltip: 'Hàng đợi · Tiếng gọi 52Hz',
                     onPressed: _openQueue,
                     icon: const Icon(Icons.queue_music_rounded),
                   ),
@@ -352,9 +353,9 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         case 'lyrics':
                           _openLyrics();
                         case 'playlists':
-                          _openBreachingSurface(initialTab: 0);
+                          _openSeaOfStars(initialTab: 0);
                         case 'stats':
-                          _openBreachingSurface(initialTab: 1);
+                          _openSeaOfStars(initialTab: 1);
                         case 'settings':
                           _openAbyssal(DemoAbyssalSection.settings);
                         case 'tags':
@@ -366,19 +367,19 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                     itemBuilder: (_) => [
                       const PopupMenuItem(
                         value: 'lyrics',
-                        child: Text('Lời bài hát · Sóng lớn'),
+                        child: Text('Lời bài hát · Mưa trên mặt biển'),
                       ),
                       const PopupMenuItem(
                         value: 'playlists',
-                        child: Text('Danh sách phát · Cá nhảy'),
+                        child: Text('Danh sách phát · Tảo phát quang'),
                       ),
                       const PopupMenuItem(
                         value: 'stats',
-                        child: Text('Thống kê · Cá nhảy'),
+                        child: Text('Thống kê · Tảo phát quang'),
                       ),
                       const PopupMenuItem(
                         value: 'settings',
-                        child: Text('Cài đặt · Đáy tàu đắm'),
+                        child: Text('Cài đặt · Xác tàu đắm'),
                       ),
                       if (audit.isAuditVisible) ...[
                         const PopupMenuDivider(),
@@ -401,9 +402,9 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                   onNotification: _handleScroll,
                   child: ListView(
                     key: const Key('demo-home-list'),
-                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 188),
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 192),
                     children: [
-                      // Expandable translucent search field (zero clutter when closed)
+                      // Expandable translucent search field
                       AnimatedSize(
                         duration: const Duration(milliseconds: 240),
                         curve: Curves.easeOutCubic,
@@ -432,7 +433,6 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                               )
                             : const SizedBox.shrink(),
                       ),
-                      // Friendly dismissible error card (technical detail hidden unless Audit active)
                       if (_simulatedError != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -476,7 +476,6 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                           ),
                         ),
                       OceanDemoTelemetryHud(activeController: _sceneController),
-                      // Audit-only management controls
                       AuditRevealSection(
                         visible: audit.isAuditVisible,
                         child: Padding(
@@ -520,41 +519,45 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                           ),
                         ),
                       ),
-                      // Open-sea breathing space: directly appreciate the two
-                      // intertwining seas & tap to stir water eddies!
+                      // Generous responsive gallery window framing The Great Blue Hole!
                       GestureDetector(
+                        key: const Key('home-blue-hole-window'),
                         behavior: HitTestBehavior.translucent,
-                        onTapUp: (d) => _aerialKey.currentState
-                            ?.triggerWaterEddy(d.globalPosition, viewportSize),
+                        onTapUp: (d) => _blueHoleKey.currentState
+                            ?.triggerWaterRipple(d.globalPosition, viewportSize),
                         child: SizedBox(
-                          height: _searchExpanded ? 32 : 84,
+                          height: _searchExpanded
+                              ? 44.0
+                              : (viewportSize.height * 0.22)
+                                  .clamp(96.0, 200.0)
+                                  .toDouble(),
                           child: Align(
                             alignment: Alignment.bottomLeft,
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                               child: Text(
-                                'Hai dòng biển gặp nhau · Chạm mặt nước để khuấy sóng',
+                                'Hố Xanh Đại Dương · Chạm mặt nước để tạo sóng khúc xạ',
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
                                     ?.copyWith(
                                       color: OceanPalette.mistSecondary
-                                          .withValues(alpha: 0.72),
-                                      letterSpacing: 0.3,
+                                          .withValues(alpha: 0.78),
+                                      letterSpacing: 0.25,
                                     ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      // Depth-journey portal strip for quick evaluation across all 6 tiers
+                      // Airy depth-journey portal strip across all 6 Acoustic Abyss tiers
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        padding: const EdgeInsets.fromLTRB(18, 2, 18, 8),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'HÀNH TRÌNH 6 TẦNG ĐẠI DƯƠNG',
+                              'THE ACOUSTIC ABYSS · 6 TẦNG',
                               style: Theme.of(context)
                                   .textTheme
                                   .labelSmall
@@ -578,11 +581,21 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         ),
                       ),
                       SizedBox(
-                        height: 90,
+                        height: 84,
                         child: ListView(
                           scrollDirection: Axis.horizontal,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           children: [
+                            _DepthPortalCard(
+                              key: const Key('portal-tier4-abyss'),
+                              tier: 'Tầng 4',
+                              title: 'Xác tàu đắm',
+                              subtitle: 'Đèn pin thợ lặn · Cài đặt',
+                              icon: Icons.flashlight_on_rounded,
+                              accent: OceanPalette.diverBeam,
+                              onTap: () =>
+                                  _openAbyssal(DemoAbyssalSection.settings),
+                            ),
                             _DepthPortalCard(
                               key: const Key('portal-tier2-eye'),
                               tier: 'Tầng 2',
@@ -595,8 +608,8 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                             _DepthPortalCard(
                               key: const Key('portal-tier3-dolphin'),
                               tier: 'Tầng 3',
-                              title: 'San hô & Cá heo',
-                              subtitle: 'Hàng đợi 1 bài',
+                              title: 'Tiếng gọi 52Hz',
+                              subtitle: 'Cá heo sương nắng · 1 bài',
                               icon: Icons.water_rounded,
                               accent: OceanPalette.sunlitCyan,
                               onTap: _openQueue,
@@ -604,30 +617,20 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                             _DepthPortalCard(
                               key: const Key('portal-tier1a-swells'),
                               tier: 'Tầng 1A',
-                              title: 'Mặt biển sóng lớn',
-                              subtitle: 'Lời bài hát',
-                              icon: Icons.waves_rounded,
-                              accent: const Color(0xFF7DD3FC),
+                              title: 'Mưa trên mặt biển',
+                              subtitle: 'Snell Window · Lời bài hát',
+                              icon: Icons.grain_rounded,
+                              accent: const Color(0xFF93C5FD),
                               onTap: _openLyrics,
                             ),
                             _DepthPortalCard(
                               key: const Key('portal-tier1b-breach'),
                               tier: 'Tầng 1B',
-                              title: 'Cá nhảy bọt nước',
-                              subtitle: 'Playlist · Thống kê',
+                              title: 'Tảo phát quang',
+                              subtitle: 'Sea of Stars · Playlist',
                               icon: Icons.auto_awesome_rounded,
-                              accent: const Color(0xFF93C5FD),
-                              onTap: () => _openBreachingSurface(initialTab: 0),
-                            ),
-                            _DepthPortalCard(
-                              key: const Key('portal-tier4-abyss'),
-                              tier: 'Tầng 4',
-                              title: 'Đáy tàu đắm',
-                              subtitle: 'Cài đặt · Soát lỗi',
-                              icon: Icons.flashlight_on_rounded,
-                              accent: OceanPalette.warmAmber,
-                              onTap: () =>
-                                  _openAbyssal(DemoAbyssalSection.settings),
+                              accent: OceanPalette.bioElectric,
+                              onTap: () => _openSeaOfStars(initialTab: 0),
                             ),
                           ],
                         ),
@@ -668,7 +671,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         ),
                       ],
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                        padding: const EdgeInsets.fromLTRB(18, 18, 18, 6),
                         child: Text(
                           switch (_homeTab) {
                             1 => 'NGHE NHIỀU NHẤT',
@@ -676,7 +679,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                                 ? 'THEO MOOD'
                                 : 'MOOD · ${_selectedMood!.toUpperCase()}',
                             3 => 'THƯ MỤC NHẠC',
-                            _ => 'TẤT CẢ BÀI HÁT',
+                            _ => 'THƯ VIỆN',
                           },
                           style:
                               Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -689,56 +692,10 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                       if (_homeTab == 3)
                         for (final entry
                             in _folderGroups(visibleSongs).entries)
-                          OceanGlassSurface(
-                            margin: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            borderRadius: 18,
+                          _AiryFolderRow(
+                            name: entry.key,
+                            count: entry.value.length,
                             onTap: () => setState(() => _homeTab = 0),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.folder_outlined,
-                                  color: OceanPalette.biolumAqua,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        entry.key,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleSmall
-                                            ?.copyWith(
-                                              color: OceanPalette.foamPrimary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                      ),
-                                      Text(
-                                        '${entry.value.length} bài hát',
-                                        style: oceanTabularStyle(
-                                          Theme.of(context).textTheme.bodySmall,
-                                          color: OceanPalette.mistSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Icon(
-                                  Icons.chevron_right_rounded,
-                                  color: OceanPalette.subtleTertiary,
-                                ),
-                              ],
-                            ),
                           )
                       else
                         for (final song in visibleSongs)
@@ -764,8 +721,6 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
               bottomNavigationBar: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Floating glass mini-player completely separated from list
-                  // content; tap or swipe up to dive into the Ocean Eye!
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
                     child: GestureDetector(
@@ -787,15 +742,15 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         child: Row(
                           children: [
                             Container(
-                              width: 40,
-                              height: 40,
+                              width: 38,
+                              height: 38,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: OceanPalette.biolumAqua
                                     .withValues(alpha: 0.14),
                                 border: Border.all(
                                   color: OceanPalette.biolumAqua
-                                      .withValues(alpha: 0.48),
+                                      .withValues(alpha: 0.45),
                                 ),
                               ),
                               child: Icon(
@@ -803,7 +758,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                                     ? Icons.graphic_eq_rounded
                                     : Icons.music_note_rounded,
                                 color: OceanPalette.biolumAqua,
-                                size: 20,
+                                size: 19,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -914,62 +869,152 @@ class _DepthPortalCard extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(right: 10),
         child: SizedBox(
-          width: 158,
-          child: OceanGlassSurface(
-            borderRadius: 18,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            onTap: onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(icon, size: 15, color: accent),
-                    const SizedBox(width: 6),
-                    Text(
-                      tier.toUpperCase(),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                            color: accent,
-                            letterSpacing: 1.1,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 10,
-                          ),
-                    ),
-                  ],
+          width: 162,
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(18),
+              onTap: onTap,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: const Color(0x5E031020),
+                  border: Border.all(
+                    color: accent.withValues(alpha: 0.30),
+                    width: 0.85,
+                  ),
                 ),
-                Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                            color: OceanPalette.foamPrimary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
-                          ),
+                    Row(
+                      children: [
+                        Icon(icon, size: 14, color: accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          tier.toUpperCase(),
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: accent,
+                                    letterSpacing: 1.1,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 10,
+                                  ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: OceanPalette.subtleTertiary,
-                            fontSize: 11,
-                          ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.labelLarge?.copyWith(
+                                    color: OceanPalette.foamPrimary,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12.5,
+                                  ),
+                        ),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: OceanPalette.subtleTertiary,
+                                    fontSize: 10.5,
+                                  ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
       );
 }
 
+class _AiryFolderRow extends StatelessWidget {
+  const _AiryFolderRow({
+    required this.name,
+    required this.count,
+    required this.onTap,
+  });
+
+  final String name;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.07),
+                    width: 0.7,
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.folder_outlined,
+                    color: OceanPalette.biolumAqua,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    color: OceanPalette.foamPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                        ),
+                        Text(
+                          '$count bài hát',
+                          style: oceanTabularStyle(
+                            Theme.of(context).textTheme.bodySmall,
+                            color: OceanPalette.mistSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: OceanPalette.subtleTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Airy borderless gallery song row so The Great Blue Hole breathes right
+/// behind the library without chunky dark boxes covering the ocean.
 class _DemoSongRow extends StatelessWidget {
   const _DemoSongRow({
     required this.song,
@@ -987,69 +1032,95 @@ class _DemoSongRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cleanArtist = formatOceanArtist(song.artist);
     final durationLabel = _formatDuration(song.duration);
-    return OceanGlassSurface(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      borderRadius: 18,
-      highlighted: isCurrent,
-      onTap: onTap,
-      child: Row(
-        children: [
-          Icon(
-            isCurrent ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
-            size: 19,
-            color: isCurrent
-                ? OceanPalette.biolumAqua
-                : OceanPalette.subtleTertiary,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  song.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: isCurrent
-                            ? OceanPalette.biolumAqua
-                            : OceanPalette.foamPrimary,
-                        fontWeight:
-                            isCurrent ? FontWeight.w600 : FontWeight.w500,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            decoration: isCurrent
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    color: const Color(0x4A062036),
+                    border: Border.all(
+                      color: OceanPalette.biolumAqua.withValues(alpha: 0.42),
+                      width: 0.9,
+                    ),
+                  )
+                : BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        width: 0.7,
                       ),
-                ),
-                if (cleanArtist != null || showAuditMeta) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    [
-                      if (cleanArtist != null) cleanArtist,
-                      if (showAuditMeta) '${song.playCount} lượt nghe',
-                      if (showAuditMeta)
-                        '${song.probabilityPct.toStringAsFixed(4)}%',
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: oceanTabularStyle(
-                      Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontSize: 11.5,
-                          ),
-                      color: OceanPalette.mistSecondary,
                     ),
                   ),
-                ],
+            child: Row(
+              children: [
+                Icon(
+                  isCurrent
+                      ? Icons.graphic_eq_rounded
+                      : Icons.music_note_rounded,
+                  size: 18,
+                  color: isCurrent
+                      ? OceanPalette.biolumAqua
+                      : OceanPalette.subtleTertiary,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: isCurrent
+                                  ? OceanPalette.biolumAqua
+                                  : OceanPalette.foamPrimary,
+                              fontWeight:
+                                  isCurrent ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                      ),
+                      if (cleanArtist != null || showAuditMeta) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (cleanArtist != null) cleanArtist,
+                            if (showAuditMeta) '${song.playCount} lượt nghe',
+                            if (showAuditMeta)
+                              '${song.probabilityPct.toStringAsFixed(4)}%',
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: oceanTabularStyle(
+                            Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  fontSize: 11.5,
+                                ),
+                            color: OceanPalette.mistSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  durationLabel,
+                  style: oceanTabularStyle(
+                    Theme.of(context).textTheme.labelSmall,
+                    color: OceanPalette.subtleTertiary,
+                  ),
+                ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Text(
-            durationLabel,
-            style: oceanTabularStyle(
-              Theme.of(context).textTheme.labelSmall,
-              color: OceanPalette.subtleTertiary,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

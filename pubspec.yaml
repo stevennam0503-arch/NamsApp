@@ -42,9 +42,18 @@ flutter:
     - assets/images/ocean_eye_demo.png
     - assets/videos/fish_swirl.mp4
     - assets/videos/ocean_eye_demo.mp4
+    - assets/ocean/abyssal_wreck.webp
+    - assets/ocean/great_blue_hole.webp
+    - assets/ocean/pelagic_sunbeams.webp
+    - assets/ocean/solitary_dolphin.webp
+    - assets/ocean/underwater_rain_sky.webp
+    - assets/ocean/bioluminescent_shore.webp
   shaders:
-    - shaders/aerial_intertwining_seas.frag
     - shaders/abyssal_shipwreck.frag
+    - shaders/great_blue_hole.frag
+    - shaders/pelagic_sunbeams.frag
+    - shaders/underwater_rain.frag
+    - shaders/bioluminescent_tide.frag
 
 flutter_launcher_icons:
   android: true

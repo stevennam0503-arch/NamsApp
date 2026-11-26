@@ -308,13 +308,13 @@ class _DemoNowPlayingScreenState extends State<DemoNowPlayingScreen>
                   actions: [
                     IconButton(
                       key: const Key('now-playing-lyrics-button'),
-                      tooltip: 'Lời bài hát · Sóng lớn',
+                      tooltip: 'Lời bài hát · Mưa trên mặt biển',
                       onPressed: () => widget.onOpenLyrics(_song),
                       icon: const Icon(Icons.lyrics_outlined),
                     ),
                     IconButton(
                       key: const Key('now-playing-queue-button'),
-                      tooltip: 'Hàng đợi Cá Heo',
+                      tooltip: 'Hàng đợi · Tiếng gọi 52Hz',
                       onPressed: widget.onOpenQueue,
                       icon: const Icon(Icons.queue_music_rounded),
                     ),

@@ -150,12 +150,12 @@ class _DemoAbyssalExplorerScreenState extends State<DemoAbyssalExplorerScreen> {
                   actions: [
                     IconButton(
                       key: const Key('abyssal-sonar-button'),
-                      tooltip: 'Quét Sonar toàn thân tàu đắm',
+                      tooltip: 'Quét đèn pha toàn thân xác tàu đắm',
                       onPressed: () =>
                           _abyssKey.currentState?.triggerSonarSweep(),
                       icon: const Icon(
-                        Icons.radar_rounded,
-                        color: OceanPalette.lanternGlow,
+                        Icons.flashlight_on_rounded,
+                        color: OceanPalette.diverBeam,
                       ),
                     ),
                   ],
@@ -221,9 +221,37 @@ class _DemoAbyssalExplorerScreenState extends State<DemoAbyssalExplorerScreen> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 12),
+                        // Open murky deep-sea exploration window right over the
+                        // rusted steel hull so the user can drag their diver's
+                        // flashlight immediately before scrolling into settings!
+                        SizedBox(
+                          height: (viewportSize.height * 0.16)
+                              .clamp(84.0, 148.0)
+                              .toDouble(),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(
+                                'Chạm hoặc rê tay để soi đèn pin thợ lặn vào xác tàu đắm',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(
+                                      color: OceanPalette.diverBeam
+                                          .withValues(alpha: 0.70),
+                                      letterSpacing: 0.3,
+                                      fontSize: 11,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ),
                         // Main content cards rendered with ultra-translucent
-                        // abyssal hairline glass so the shipwreck shines behind!
+                        // abyssal hairline glass so the diver flashlight reveals
+                        // rusted hull & barnacles right behind the cards!
                         switch (_section) {
                           DemoAbyssalSection.settings =>
                             _buildSettingsContent(context, audit),
@@ -234,19 +262,18 @@ class _DemoAbyssalExplorerScreenState extends State<DemoAbyssalExplorerScreen> {
                           DemoAbyssalSection.leastPlayedAudit =>
                             _buildLeastPlayedAuditContent(context),
                         },
-                        // Open pitch-black exploration trench at bottom so user
-                        // can drag their finger directly across the sunken hull!
-                        const SizedBox(height: 150),
+                        // Open pitch-black exploration trench at bottom
+                        const SizedBox(height: 170),
                         Center(
                           child: Text(
-                            'Chạm hoặc kéo tay khắp nền đen để soi đèn & quét sonar tàu đắm',
+                            'Mặc định ngủ 0 fps · Nhấn biểu tượng đèn pha góc phải để quét toàn thân tàu',
                             textAlign: TextAlign.center,
                             style: Theme.of(context)
                                 .textTheme
                                 .labelSmall
                                 ?.copyWith(
                                   color: OceanPalette.subtleTertiary
-                                      .withValues(alpha: 0.7),
+                                      .withValues(alpha: 0.62),
                                   fontSize: 10.5,
                                 ),
                           ),
@@ -606,14 +633,14 @@ class _SectionChip extends StatelessWidget {
       );
 }
 
-/// Ultra-translucent abyssal hairline container letting the glowing shipwreck
-/// shine right through behind Settings / Tags / NamsIdea cards.
+/// Ultra-translucent abyssal hairline container letting the diver's flashlight
+/// and rusted shipwreck details shine right through behind Settings / Tags / NamsIdea.
 class _AbyssalHairlineCard extends StatelessWidget {
   const _AbyssalHairlineCard({
     super.key,
     required this.title,
     required this.child,
-    this.accent = OceanPalette.biolumAqua,
+    this.accent = OceanPalette.diverBeam,
   });
 
   final String title;
@@ -626,8 +653,8 @@ class _AbyssalHairlineCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
-          color: const Color(0x8C020A16),
-          border: Border.all(color: accent.withValues(alpha: 0.24), width: 0.9),
+          color: const Color(0x40020810),
+          border: Border.all(color: accent.withValues(alpha: 0.22), width: 0.85),
         ),
         child: Material(
           type: MaterialType.transparency,

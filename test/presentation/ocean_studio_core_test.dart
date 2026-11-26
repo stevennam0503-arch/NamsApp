@@ -3,13 +3,14 @@ import 'package:eight_d_pulse_player/presentation/demo/demo_abyssal_screens.dart
 import 'package:eight_d_pulse_player/presentation/demo/demo_now_playing_screen.dart';
 import 'package:eight_d_pulse_player/presentation/demo/demo_surface_screens.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/audit_mode_controller.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/ocean_art_plate_loader.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_design_system.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_scene_host.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/abyssal_shipwreck_scene.dart';
-import 'package:eight_d_pulse_player/presentation/ocean/scenes/aerial_intertwining_seas_scene.dart';
-import 'package:eight_d_pulse_player/presentation/ocean/scenes/breaching_fish_surface_scene.dart';
-import 'package:eight_d_pulse_player/presentation/ocean/scenes/ocean_swell_surface_scene.dart';
-import 'package:eight_d_pulse_player/presentation/ocean/scenes/painterly_dolphin_reef_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/bioluminescent_tide_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/great_blue_hole_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/pelagic_solitary_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/underwater_rain_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean_waves.dart'
     show oceanWaveRouteObserver;
 import 'package:flutter/material.dart';
@@ -20,7 +21,7 @@ void main() {
     OceanSceneRegistry.instance.clearForTest();
   });
 
-  group('OceanDesignSystem & TripleTapSequenceTracker', () {
+  group('OceanDesignSystem, Cover UV Math & TripleTapSequenceTracker', () {
     test('formatOceanArtist hides placeholder artists and keeps real ones', () {
       expect(formatOceanArtist(null), isNull);
       expect(formatOceanArtist(''), isNull);
@@ -30,6 +31,31 @@ void main() {
       expect(formatOceanArtist('<unknown>'), isNull);
       expect(formatOceanArtist('Nghệ sĩ không xác định'), isNull);
       expect(formatOceanArtist('  JaceL  '), 'JaceL');
+    });
+
+    test('computeCoverUvRect preserves aspect ratio without stretching', () {
+      // Narrow tall phone (20:9 = 0.45) displaying a 9:16 (0.5625) portrait plate
+      final tallPhone = OceanArtAssets.computeCoverUvRect(
+        const Size(1080, 2400),
+        900,
+        1600,
+      );
+      expect(tallPhone.sy, closeTo(1.0, 1e-6));
+      expect(tallPhone.oy, closeTo(0.0, 1e-6));
+      expect(tallPhone.sx, closeTo(0.8, 1e-4));
+      expect(tallPhone.ox, closeTo(0.1, 1e-4));
+
+      // Wide viewport (800x600) displaying a 9:16 plate with upward vertical bias
+      final wideTop = OceanArtAssets.computeCoverUvRect(
+        const Size(800, 600),
+        900,
+        1600,
+        verticalBias: -1.0,
+      );
+      expect(wideTop.sx, closeTo(1.0, 1e-6));
+      expect(wideTop.ox, closeTo(0.0, 1e-6));
+      expect(wideTop.sy, closeTo(0.421875, 1e-4));
+      expect(wideTop.oy, closeTo(0.0, 1e-6));
     });
 
     test('OceanDrawProgress stages advance monotonically from 0 to 1', () {
@@ -115,14 +141,12 @@ void main() {
       );
       await tester.pump();
 
-      // Halfway through 1s reveal -> progressiveReveal.
       await tester.pump(const Duration(milliseconds: 450));
       final mid = controller.telemetry!;
       expect(mid.state, OceanSceneLifecycleState.progressiveReveal);
       expect(mid.progress.overall, greaterThan(0.2));
       expect(mid.progress.overall, lessThan(1.0));
 
-      // Scroll freezes ticking to 0 immediately.
       scrolling.value = true;
       await tester.pump();
       final frozenTicks = controller.telemetry!.tickCount;
@@ -130,7 +154,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(controller.telemetry!.tickCount, frozenTicks);
 
-      // Resume scroll -> finishes reveal and drops into 0-fps idleSleep!
       scrolling.value = false;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 900));
@@ -140,7 +163,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(controller.telemetry!.tickCount, sleepTicks);
 
-      // Touch boost wakes at 30 fps then returns to idleSleep automatically.
       controller.requestInteractiveBoost(
         const Duration(milliseconds: 300),
         fps: 30,
@@ -187,26 +209,25 @@ void main() {
     });
   });
 
-  group('OceanStudioDemoApp Pure Art Mode, Triple-Tap & Route Hibernation', () {
+  group('The Acoustic Abyss DemoUI — All 6 Tiers, Pure Art & Hibernation', () {
     testWidgets(
-        'boots in Pure Art Mode, hides Unknown artist & audit UI, reveals cleanly on triple-tap, and hibernates Home when diving deeper',
+        'boots on Tier 0 Great Blue Hole in Pure Art Mode, reveals Audit on triple-tap, and hibernates Home when diving into Tier 4 Sunken Wreck',
         (tester) async {
       await tester.pumpWidget(const OceanStudioDemoApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      // Pure Art Mode assertions: NAMSAPP visible, Unknown artist & audit UI hidden!
       expect(find.text('NAMSAPP'), findsOneWidget);
       expect(find.text('Unknown artist'), findsNothing);
       expect(find.byKey(const Key('demo-telemetry-hud')), findsNothing);
       expect(find.byKey(const Key('home-audit-scan-button')), findsNothing);
       expect(find.byKey(const Key('home-audit-untagged-filter')), findsNothing);
       expect(
-        find.byKey(const ValueKey('ocean-scene-active-tier0-home-aerial')),
+        find.byKey(const ValueKey('ocean-scene-active-tier0-great-blue-hole')),
         findsOneWidget,
       );
 
-      // Triple-tap NAMSAPP wordmark -> smoothly reveals Audit Mode & Telemetry HUD!
+      // Triple-tap NAMSAPP wordmark -> smoothly reveals Audit Mode & Telemetry HUD.
       final wordmark = find.byKey(const Key('home-wordmark-triple-tap'));
       await tester.tap(wordmark);
       await tester.pump(const Duration(milliseconds: 90));
@@ -223,7 +244,7 @@ void main() {
         findsOneWidget,
       );
 
-      // Triple-tap again -> cleanly hides Audit Mode back to Pure Art Mode!
+      // Triple-tap again -> cleanly returns to Pure Art Mode.
       await tester.tap(wordmark);
       await tester.pump(const Duration(milliseconds: 90));
       await tester.tap(wordmark);
@@ -235,20 +256,14 @@ void main() {
       expect(find.byKey(const Key('demo-telemetry-hud')), findsNothing);
       expect(find.byKey(const Key('home-audit-scan-button')), findsNothing);
 
-      // Dive into Tầng 4 (Abyssal Shipwreck) -> Home MUST hibernate at 0 fps!
-      final abyssPortal = find.byKey(const Key('portal-tier4-abyss'));
-      await tester.scrollUntilVisible(
-        abyssPortal,
-        120,
-        scrollable: find.byType(Scrollable).at(1),
-      );
-      await tester.tap(abyssPortal);
+      // Dive into Tier 4 (Sunken Wreck) -> Home MUST hibernate at 0 fps!
+      await tester.tap(find.byKey(const Key('portal-tier4-abyss')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
       expect(
         find.byKey(
-          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          const ValueKey('ocean-scene-hibernated-tier0-great-blue-hole'),
           skipOffstage: false,
         ),
         findsOneWidget,
@@ -264,7 +279,7 @@ void main() {
     });
 
     testWidgets(
-        'Milestone 2: AerialIntertwiningSeasScene boosts on touch eddy, search & folders work, and Ocean Eye NowPlaying supports swipe track + triple-tap audit + pop wakeup',
+        'Tier 0 GreatBlueHole ripples on water tap, search works, and Tier 2 Ocean Eye supports swipe track + triple-tap audit + pop wakeup',
         (tester) async {
       final originalOnError = FlutterError.onError;
       FlutterError.onError = (details) {
@@ -277,13 +292,20 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      // Tầng 0 Aerial Intertwining Seas scene is live with Frame 0 + animated layer.
-      expect(find.byType(AerialIntertwiningSeasScene), findsOneWidget);
-      expect(find.byKey(const ValueKey('aerial-seas-frame0')), findsOneWidget);
+      expect(find.byType(GreatBlueHoleScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('great-blue-hole-frame0')), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('aerial-seas-animated')),
+        find.byKey(const ValueKey('great-blue-hole-animated')),
         findsOneWidget,
       );
+
+      // Tapping the Great Blue Hole gallery window emits an optical water ripple.
+      final holeState = tester.state<GreatBlueHoleSceneState>(
+        find.byType(GreatBlueHoleScene),
+      );
+      await tester.tap(find.byKey(const Key('home-blue-hole-window')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(holeState.rippleCount, greaterThanOrEqualTo(1));
 
       // Expandable translucent search filters cleanly.
       await tester.tap(find.byKey(const Key('home-search-toggle-button')));
@@ -301,21 +323,19 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 260));
 
-      // Dive into Tầng 2 (Ocean Eye NowPlaying).
+      // Dive into Tier 2 (Ocean Eye NowPlaying).
       await tester.tap(find.byKey(const Key('portal-tier2-eye')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
       expect(find.byType(DemoNowPlayingScreen), findsOneWidget);
-      // Home's Tầng 0 scene MUST be hibernated behind NowPlaying!
       expect(
         find.byKey(
-          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          const ValueKey('ocean-scene-hibernated-tier0-great-blue-hole'),
           skipOffstage: false,
         ),
         findsOneWidget,
       );
-      // Pure Art Mode hides 0.0427% probability & exception chip, shows clear 8D & Live Space pills.
       expect(find.byKey(const Key('now-playing-audit-stats')), findsNothing);
       expect(find.byKey(const Key('now-playing-8d-pill')), findsOneWidget);
       expect(
@@ -323,7 +343,7 @@ void main() {
         findsOneWidget,
       );
 
-      // Swipe left on track title stage switches cleanly from song 1 -> song 2 ("Dạo Này").
+      // Swipe left switches song 1 -> song 2 ("Dạo Này") with no "Unknown artist".
       expect(find.text('Một Ngày Mãi Mãi'), findsOneWidget);
       await tester.fling(
         find.byKey(const Key('now-playing-swipe-track-stage')),
@@ -333,10 +353,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('Dạo Này'), findsOneWidget);
-      // "Dạo Này" has "Unknown artist" -> cleanly omitted!
       expect(find.text('Unknown artist'), findsNothing);
 
-      // Triple-tap "ĐANG PHÁT" title reveals play count, 0.xxxx% probability & exception chip.
+      // Triple-tap reveals play count, 0.xxxx% probability & exception chip.
       final titleTrigger = find.byKey(const Key('now-playing-title-triple-tap'));
       await tester.tap(titleTrigger);
       await tester.pump(const Duration(milliseconds: 90));
@@ -352,12 +371,12 @@ void main() {
         findsOneWidget,
       );
 
-      // Pop back to Home -> wakes Tầng 0 Aerial Intertwining Seas cleanly!
+      // Pop back to Home -> wakes Tier 0 Great Blue Hole cleanly.
       await tester.tap(find.byKey(const Key('now-playing-back-button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
       expect(
-        find.byKey(const ValueKey('ocean-scene-active-tier0-home-aerial')),
+        find.byKey(const ValueKey('ocean-scene-active-tier0-great-blue-hole')),
         findsOneWidget,
       );
 
@@ -366,94 +385,116 @@ void main() {
     });
 
     testWidgets(
-        'Milestone 3 & 4: PainterlyDolphinReef (Tier 3), OceanSwells Lyrics (Tier 1A), and BreachingFish Physics (Tier 1B) animate cleanly and hibernate Home',
+        'Tier 3 (52Hz Pelagic), Tier 1A (Underwater Rain), and Tier 1B (Sea of Stars) animate cleanly, respond to touch, and hibernate Home',
         (tester) async {
       await tester.pumpWidget(const OceanStudioDemoApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      // 1. Dive into Tier 3 (Painterly Dolphin Reef Queue)
-      await tester.tap(find.byKey(const Key('portal-tier3-dolphin')));
+      // 1. Tier 3 — 52Hz Pelagic Solitary Dolphin Queue (1 preloaded track)
+      final pelagicPortal = find.byKey(const Key('portal-tier3-dolphin'));
+      await tester.scrollUntilVisible(
+        pelagicPortal,
+        120,
+        scrollable: find.byType(Scrollable).at(1),
+      );
+      await tester.tap(pelagicPortal);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byType(DemoQueueReefScreen), findsOneWidget);
-      expect(find.byType(PainterlyDolphinReefScene), findsOneWidget);
-      expect(find.byKey(const ValueKey('painterly-reef-frame0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('painterly-reef-animated')), findsOneWidget);
-      expect(find.byKey(const Key('painterly-dolphin-crest')), findsOneWidget);
+      expect(find.byType(PelagicSolitaryScene), findsOneWidget);
+      expect(find.byKey(const ValueKey('pelagic-52hz-frame0')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('pelagic-52hz-animated')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('pelagic-solitary-song-card')), findsOneWidget);
       expect(find.text('Dạo Này'), findsOneWidget);
       expect(find.text('Unknown artist'), findsNothing);
       expect(
         find.byKey(
-          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          const ValueKey('ocean-scene-hibernated-tier0-great-blue-hole'),
           skipOffstage: false,
         ),
         findsOneWidget,
       );
 
-      // Swap upcoming song live on the Dolphin!
       await tester.tap(find.byKey(const Key('demo-queue-swap-next')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 420));
       expect(find.text('Vòng Suy Nghĩ (feat. Mai Âm Nhạc)'), findsOneWidget);
 
-      // Return to Home
       Navigator.of(tester.element(find.byType(DemoQueueReefScreen))).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
-      // 2. Dive into Tier 1A (Ocean Swell Surface Lyrics)
-      final swellsPortal = find.byKey(const Key('portal-tier1a-swells'));
+      // 2. Tier 1A — Looking Up Through Rain (Snell's Window Lyrics)
+      final rainPortal = find.byKey(const Key('portal-tier1a-swells'));
       await tester.scrollUntilVisible(
-        swellsPortal,
+        rainPortal,
         120,
         scrollable: find.byType(Scrollable).at(1),
       );
-      await tester.tap(swellsPortal);
+      await tester.tap(rainPortal);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byType(DemoSwellLyricsScreen), findsOneWidget);
-      expect(find.byType(OceanSwellSurfaceScene), findsOneWidget);
-      expect(find.byKey(const ValueKey('ocean-swells-frame0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('ocean-swells-animated')), findsOneWidget);
+      expect(find.byType(UnderwaterRainScene), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('underwater-rain-frame0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('underwater-rain-animated')),
+        findsOneWidget,
+      );
+      final rainState = tester.state<UnderwaterRainSceneState>(
+        find.byType(UnderwaterRainScene),
+      );
+      await tester.tap(find.byKey(const Key('lyrics-rain-ceiling-tap')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(rainState.dropTriggerCount, greaterThanOrEqualTo(1));
       expect(OceanSceneRegistry.instance.activeTickingCount, lessThanOrEqualTo(1));
 
       Navigator.of(tester.element(find.byType(DemoSwellLyricsScreen))).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
-      // 3. Dive into Tier 1B (Breaching Fish & Splash Droplet Physics)
-      final breachPortal = find.byKey(const Key('portal-tier1b-breach'));
+      // 3. Tier 1B — Sea of Stars (Bioluminescent Volcanic Shore Playlists & Stats)
+      final starsPortal = find.byKey(const Key('portal-tier1b-breach'));
       await tester.scrollUntilVisible(
-        breachPortal,
+        starsPortal,
         120,
         scrollable: find.byType(Scrollable).at(1),
       );
-      await tester.tap(breachPortal);
+      await tester.tap(starsPortal);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byType(DemoBreachingSurfaceHubScreen), findsOneWidget);
-      expect(find.byType(BreachingFishSurfaceScene), findsOneWidget);
-      expect(find.byKey(const ValueKey('breaching-surface-frame0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('breaching-surface-animated')), findsOneWidget);
-
-      // Summon breaching fish by tapping the open sea horizon!
-      final surfaceState = tester.state<BreachingFishSurfaceSceneState>(
-        find.byType(BreachingFishSurfaceScene),
-      );
-      await tester.tap(find.byKey(const Key('breach-summon-water-window')));
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(surfaceState.activeBreachCount, greaterThanOrEqualTo(1));
-      expect(surfaceState.activeDropletCount, greaterThan(0));
+      expect(find.byType(BioluminescentTideScene), findsOneWidget);
       expect(
-        OceanSceneRegistry.instance.entries['tier1b-breaching-surface']?.targetFps,
+        find.byKey(const ValueKey('bioluminescent-tide-frame0')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('bioluminescent-tide-animated')),
+        findsOneWidget,
+      );
+
+      final tideState = tester.state<BioluminescentTideSceneState>(
+        find.byType(BioluminescentTideScene),
+      );
+      await tester.tap(find.byKey(const Key('sea-of-stars-shore-window')));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tideState.planktonIgnitionCount, greaterThanOrEqualTo(1));
+      expect(
+        OceanSceneRegistry.instance.entries['tier1b-sea-of-stars']?.targetFps,
         30,
       );
 
-      // Switch cleanly from Playlists -> Statistics tab!
       await tester.tap(find.byKey(const Key('surface-tab-stats')));
       await tester.pump();
       expect(find.byKey(const Key('demo-stats-weekly-card')), findsOneWidget);
@@ -463,19 +504,13 @@ void main() {
     });
 
     testWidgets(
-        'Milestone 5: AbyssalShipwreckScene ignites lantern & sonar at 45 fps, spawns idle creature, switches Settings/Tags/NamsIdea/Audit tabs, and hibernates Home',
+        'Tier 4 Sunken Wreck ignites diver flashlight & headlamp sweep at 45 fps, wakes subtle ambient drift, switches Settings/Tags/NamsIdea/Audit tabs, and hibernates Home',
         (tester) async {
       await tester.pumpWidget(const OceanStudioDemoApp());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      final abyssPortal = find.byKey(const Key('portal-tier4-abyss'));
-      await tester.scrollUntilVisible(
-        abyssPortal,
-        120,
-        scrollable: find.byType(Scrollable).at(1),
-      );
-      await tester.tap(abyssPortal);
+      await tester.tap(find.byKey(const Key('portal-tier4-abyss')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
@@ -491,25 +526,22 @@ void main() {
       );
       expect(
         find.byKey(
-          const ValueKey('ocean-scene-hibernated-tier0-home-aerial'),
+          const ValueKey('ocean-scene-hibernated-tier0-great-blue-hole'),
           skipOffstage: false,
         ),
         findsOneWidget,
       );
-      // Diagnostics card is hidden in Pure Art Mode.
       expect(
         find.byKey(const Key('abyssal-audit-diagnostics-card')),
         findsNothing,
       );
 
-      // Welcoming idle creature wakes cleanly after ~900ms!
       final abyssState = tester.state<AbyssalShipwreckSceneState>(
         find.byType(AbyssalShipwreckScene),
       );
-      await tester.pump(const Duration(milliseconds: 1000));
-      expect(abyssState.creatureSpawnCount, greaterThanOrEqualTo(1));
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(abyssState.ambientEventCount, greaterThanOrEqualTo(1));
 
-      // Trigger sonar sweep -> 0ms instant lantern + 45 fps interactive boost!
       await tester.tap(find.byKey(const Key('abyssal-sonar-button')));
       await tester.pump(const Duration(milliseconds: 60));
       expect(abyssState.sonarTriggerCount, greaterThanOrEqualTo(1));
@@ -518,7 +550,6 @@ void main() {
         45,
       );
 
-      // Switch cleanly across Tags, NamsIdea, and LeastPlayed Audit tabs!
       await tester.tap(find.byKey(const Key('abyss-tab-tags')));
       await tester.pump();
       expect(find.byKey(const Key('abyssal-tags-card')), findsOneWidget);
@@ -531,7 +562,6 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('abyssal-least-played-card')), findsOneWidget);
 
-      // Return to Settings & triple-tap title -> reveals diagnostics card!
       await tester.tap(find.byKey(const Key('abyss-tab-settings')));
       await tester.pump();
       final titleTrigger = find.byKey(const Key('abyssal-title-triple-tap'));

@@ -14,17 +14,19 @@ abstract final class OceanPalette {
   // Bioluminescent & atmospheric accents
   static const Color biolumAqua = Color(0xFF4BE6DA);
   static const Color sunlitCyan = Color(0xFF67E8F9);
+  static const Color diverBeam = Color(0xFF9CCEDB);
+  static const Color bioElectric = Color(0xFF38BDF8);
   static const Color deepIndigoCurrent = Color(0xFF1D4D8F);
   static const Color lanternGlow = Color(0xFF7AFBF0);
   static const Color warmAmber = Color(0xFFFFD166);
 
-  // Typography & glass surfaces
-  static const Color foamPrimary = Color(0xF2EFFAFF);
-  static const Color mistSecondary = Color(0xB8B8DCF0);
-  static const Color subtleTertiary = Color(0x8087B2CA);
-  static const Color glassFill = Color(0xCC061A30);
-  static const Color glassFillDeep = Color(0xDB041325);
-  static const Color glassBorder = Color(0x3866EEEC);
+  // Typography & airy translucent glass surfaces (never heavy opaque slabs)
+  static const Color foamPrimary = Color(0xF5EFFAFF);
+  static const Color mistSecondary = Color(0xC2B8DCF0);
+  static const Color subtleTertiary = Color(0x8A87B2CA);
+  static const Color glassFill = Color(0x7A041326);
+  static const Color glassFillDeep = Color(0xA6030E1D);
+  static const Color glassBorder = Color(0x3266EEEC);
   static const Color glassBorderActive = Color(0x8867F3EA);
 }
 

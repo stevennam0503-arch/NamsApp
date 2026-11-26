@@ -1,9 +1,9 @@
 #include <flutter/runtime_effect.glsl>
 
-// Tầng 3 — Tiếng Gọi 52Hz (Pelagic Sunbeams & Deep Haze).
-// Samples vast open-ocean pelagic photography (`pelagic_sunbeams.webp`) and
-// adds gently swaying volumetric diagonal cathedral sunbeams, drifting pelagic
-// plankton specks, and haunting 52Hz acoustic water ripples on touch.
+// Tầng 3 — Tiếng Gọi 52Hz (Pelagic Cathedral v2 — Avatar × Makoto Shinkai).
+// Samples `pelagic_sunbeams.webp` v2 and radiates softly swaying golden-cyan
+// volumetric god-rays directly from the real painted sun at (0.84, 0.03),
+// paired with luminous plankton dust and 52Hz acoustic refraction ripples.
 
 uniform vec2 uSize;        // [0..1]
 uniform vec4 uUvRect;      // [2..5] BoxFit.cover (ox, oy, sx, sy)
@@ -23,17 +23,6 @@ float hash21(vec2 p) {
   return fract(p.x * p.y);
 }
 
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
-
 float pelagicDust(vec2 uv, float scale, vec2 drift, float seed) {
   vec2 p = uv * scale + drift;
   vec2 cell = floor(p);
@@ -42,7 +31,7 @@ float pelagicDust(vec2 uv, float scale, vec2 drift, float seed) {
   float h2 = hash21(cell * 1.41 + seed + 13.7);
   vec2 c = vec2(0.2 + 0.6 * h1, 0.2 + 0.6 * h2);
   float d = length(f - c);
-  float r = 0.025 + 0.04 * hash21(cell + seed + 3.9);
+  float r = 0.024 + 0.038 * hash21(cell + seed + 3.9);
   return smoothstep(r, r * 0.2, d) * step(0.68, hash21(cell + seed + 29.1));
 }
 
@@ -51,54 +40,56 @@ void main() {
   vec2 uv = frag / max(uSize, vec2(1.0));
   float aspect = uSize.x / max(uSize.y, 1.0);
 
-  float sAtmo = smoothstep(0.0, 0.40, uReveal);
-  float sBeams = smoothstep(0.22, 0.78, uReveal);
-  float sLife = smoothstep(0.50, 1.00, uReveal);
+  float sAtmo = smoothstep(0.0, 0.38, uReveal);
+  float sBeams = smoothstep(0.20, 0.74, uReveal);
+  float sLife = smoothstep(0.46, 1.00, uReveal);
 
-  // Slow open-ocean underwater swell distortion
-  float swayX = sin(uv.y * 7.5 + uTime * 0.42) * 0.0024 * sBeams;
-  float swayY = cos(uv.x * 6.0 - uTime * 0.34) * 0.0016 * sBeams;
+  // Subtle liquid underwater swell breathing (stronger near sunlit surface ceiling)
+  float surfaceBias = smoothstep(0.75, 0.0, uv.y);
+  float swayX = sin(uv.y * 8.5 + uTime * 0.48) * 0.0022 * (0.4 + 0.6 * surfaceBias) * sBeams;
+  float swayY = cos(uv.x * 7.0 - uTime * 0.36) * 0.0014 * (0.4 + 0.6 * surfaceBias) * sBeams;
 
-  // 52Hz sonar/acoustic refraction wave on tap
+  // 52Hz sonar/acoustic refraction ripple on tap
   vec2 pulseWarp = vec2(0.0);
   float pulseRing = 0.0;
   if (uPulsePower > 0.005 && uPulseAge < 1.0) {
     vec2 dP = vec2((uv.x - uPulsePos.x) * aspect, uv.y - uPulsePos.y);
     float distP = length(dP);
-    float radius = uPulseAge * 0.62;
+    float radius = uPulseAge * 0.64;
     float edge = distP - radius;
-    float env = exp(-edge * edge * 210.0) * (1.0 - uPulseAge) * uPulsePower;
-    pulseWarp = (dP / max(distP, 0.004)) * sin(edge * 65.0) * env * 0.009;
-    pulseRing = env * 0.26;
+    float env = exp(-edge * edge * 200.0) * (1.0 - uPulseAge) * uPulsePower;
+    pulseWarp = (dP / max(distP, 0.004)) * sin(edge * 62.0) * env * 0.009;
+    pulseRing = env * 0.28;
   }
 
   vec2 sampleUv = uUvRect.xy + (uv + vec2(swayX, swayY) + pulseWarp) * uUvRect.zw;
   vec3 photo = texture(uPelagicTex, clamp(sampleUv, 0.001, 0.999)).rgb;
 
   vec3 pelagicDeep = mix(
-    vec3(0.014, 0.056, 0.105),
-    vec3(0.006, 0.020, 0.044),
+    vec3(0.016, 0.072, 0.145),
+    vec3(0.006, 0.022, 0.052),
     uv.y
   );
 
-  vec3 col = mix(pelagicDeep, photo, mix(sAtmo * 0.6, 1.0, sBeams));
+  vec3 col = mix(pelagicDeep, photo, mix(sAtmo * 0.62, 1.0, sBeams));
 
-  // Softly swaying diagonal pelagic god-rays matching the photo's real light angle (~24 deg from upper-right)
-  float diag = uv.x * 1.15 + uv.y * 0.42;
-  float beam1 = pow(0.5 + 0.5 * sin(diag * 15.0 + uTime * 0.36 + noise(vec2(diag * 3.0, uTime * 0.14)) * 1.8), 3.0);
-  float beam2 = pow(0.5 + 0.5 * sin(diag * 25.0 - uTime * 0.28 + 1.7), 4.0);
-  float depthAtten = smoothstep(0.92, 0.08, uv.y) * smoothstep(0.02, 0.16, uv.y);
-  float sunShafts = (beam1 * 0.65 + beam2 * 0.35) * depthAtten * sBeams;
-  col += vec3(0.32, 0.68, 0.80) * sunShafts * 0.16;
+  // Volumetric sunbeams radiating directly from the real painted sun at upper-right (0.84, 0.03)
+  vec2 fromSun = vec2((uv.x - 0.84) * aspect, uv.y - 0.03);
+  float sunAngle = atan(fromSun.y, -fromSun.x);
+  float sunDist = length(fromSun);
+  float rayA = pow(0.5 + 0.5 * sin(sunAngle * 14.0 + uTime * 0.42), 3.0);
+  float rayB = pow(0.5 + 0.5 * sin(sunAngle * 23.0 - uTime * 0.31 + 1.4), 4.0);
+  float rayAtten = smoothstep(0.95, 0.08, uv.y) * exp(-sunDist * 1.15);
+  vec3 rayColor = mix(vec3(0.32, 0.84, 0.96), vec3(0.96, 0.94, 0.78), smoothstep(0.55, 0.08, sunDist));
+  col += rayColor * (rayA * 0.60 + rayB * 0.40) * rayAtten * 0.15 * sBeams;
 
-  // Microscopic illuminated plankton dust drifting serenely in the water column
-  float d1 = pelagicDust(vec2(uv.x * aspect, uv.y), 20.0, vec2(-uTime * 0.032, -uTime * 0.020), 2.3);
-  float d2 = pelagicDust(vec2(uv.x * aspect, uv.y), 36.0, vec2(uTime * 0.018, -uTime * 0.034), 11.1);
-  float dustLit = (0.35 + 0.65 * depthAtten) * sLife;
-  col += vec3(0.68, 0.90, 0.96) * (d1 * 0.55 + d2 * 0.42) * dustLit * 0.32;
+  // Floating sunlit plankton motes catching the golden-cyan cathedral rays
+  float d1 = pelagicDust(vec2(uv.x * aspect, uv.y), 20.0, vec2(-uTime * 0.030, -uTime * 0.022), 2.3);
+  float d2 = pelagicDust(vec2(uv.x * aspect, uv.y), 35.0, vec2(uTime * 0.018, -uTime * 0.036), 11.1);
+  float dustLit = (0.30 + 0.70 * smoothstep(0.88, 0.12, uv.y)) * sLife;
+  col += vec3(0.76, 0.96, 1.00) * (d1 * 0.55 + d2 * 0.42) * dustLit * 0.30;
 
-  // Quiet 52Hz sonar glow halo
-  col += vec3(0.42, 0.86, 0.95) * pulseRing;
+  col += vec3(0.46, 0.90, 0.98) * pulseRing;
 
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

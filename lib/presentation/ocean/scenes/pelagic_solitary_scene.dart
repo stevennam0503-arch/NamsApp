@@ -384,16 +384,19 @@ class _PelagicSolitaryPainter extends CustomPainter {
       }
     }
 
-    // Solitary backlit photographic dolphin silhouette melting softly into water haze
+    // 3D sunlit photographic dolphin gliding through the cathedral sunbeams,
+    // dynamically eating brighter sunlit aquamarine glow when swimming into the
+    // right-hand sunbeam column (matching Ocean Eye's Avatar lighting!).
     final dolphin = dolphinPlate;
     final pose = readPose();
-    final dolphinOpacity = (0.18 + 0.56 * pose.reveal).clamp(0.0, 0.74);
+    final sunCatch = ((pose.normalizedPos.dx - 0.32) / 0.36).clamp(0.0, 1.0);
+    final dolphinOpacity = (0.28 + 0.66 * pose.reveal).clamp(0.0, 0.94);
     if (dolphin != null && dolphinOpacity > 0.01) {
       final center = Offset(
         pose.normalizedPos.dx * size.width,
         pose.normalizedPos.dy * size.height,
       );
-      final targetW = (size.shortestSide * 0.56).clamp(185.0, 265.0);
+      final targetW = (size.shortestSide * 0.58).clamp(192.0, 276.0);
       final targetH = targetW * (dolphin.height / math.max(dolphin.width, 1));
       final src = Rect.fromLTWH(
         0,
@@ -410,27 +413,31 @@ class _PelagicSolitaryPainter extends CustomPainter {
       canvas.save();
       canvas.translate(center.dx, center.dy);
       canvas.rotate(pose.tiltRadians);
-      // Gentle underwater breathing scale (1.0 +- 1.5%)
-      final breathe = 1.0 + math.sin(frame.elapsedSeconds * 0.9) * 0.015;
+      final breathe = 1.0 + math.sin(frame.elapsedSeconds * 0.9) * 0.016;
       canvas.scale(breathe, breathe);
 
-      // Soft diffused sunlight back-scatter aura behind the solitary silhouette
-      final haloRadius = targetW * 0.55;
+      // Sunlit golden-aquamarine volumetric scatter intensifying inside sunbeams
+      final haloRadius = targetW * 0.56;
       canvas.drawCircle(
-        const Offset(8, -14),
+        const Offset(14, -18),
         haloRadius,
         Paint()
           ..shader = ui.Gradient.radial(
-            const Offset(8, -14),
+            const Offset(14, -18),
             haloRadius,
             [
-              Color.fromRGBO(110, 206, 228, 0.14 * pose.reveal),
+              Color.fromRGBO(
+                130,
+                228,
+                245,
+                (0.14 + 0.14 * sunCatch) * pose.reveal,
+              ),
               const Color(0x00000000),
             ],
           ),
       );
 
-      // Draw authentic photographic backlit dolphin silhouette
+      // Draw authentic 3D sunlit aquamarine/sapphire dolphin
       canvas.drawImageRect(
         dolphin,
         src,
@@ -439,6 +446,20 @@ class _PelagicSolitaryPainter extends CustomPainter {
           ..filterQuality = FilterQuality.high
           ..color = Color.fromRGBO(255, 255, 255, dolphinOpacity),
       );
+
+      // Subtle trailing sunlit micro-bubbles slipping off the tail fluke
+      if (lifeAlpha > 0.15) {
+        final bPaint = Paint()
+          ..color = Color.fromRGBO(178, 240, 255, 0.34 * lifeAlpha)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.9;
+        for (var i = 0; i < 4; i++) {
+          final p = (frame.elapsedSeconds * 0.55 + i * 0.25) % 1.0;
+          final bx = -targetW * 0.44 - p * 34.0;
+          final by = targetH * 0.22 - p * 26.0 + math.sin(p * 8.0 + i) * 4.0;
+          canvas.drawCircle(Offset(bx, by), 1.3 + (1.0 - p) * 1.5, bPaint);
+        }
+      }
       canvas.restore();
     }
   }

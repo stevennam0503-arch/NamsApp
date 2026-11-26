@@ -1,10 +1,9 @@
 #include <flutter/runtime_effect.glsl>
 
-// Tầng 0 — Hố Xanh Đại Dương (The Great Blue Hole).
-// Samples high-resolution nadir aerial photography (`great_blue_hole.webp`) and
-// overlays physical surface refraction ripples, sunlit underwater caustics
-// masked strictly to the shallow turquoise coral shelf, ultra-slow abyssal
-// current drift around the circular drop-off, and touch water ripples.
+// Tầng 0 — Hố Xanh Đại Dương (The Great Blue Hole v2 — Luminous Avatar Lagoon).
+// Samples seamlessly framed `great_blue_hole.webp` with sunlit caustics dancing
+// strictly across the glowing aquamarine coral ring, calm velvet sapphire depth
+// inside the circular abyss, and optical water-surface refraction ripples on tap.
 
 uniform vec2 uSize;         // [0..1]
 uniform vec4 uUvRect;       // [2..5] BoxFit.cover (ox, oy, sx, sy)
@@ -35,12 +34,11 @@ float noise(vec2 p) {
   );
 }
 
-// Delicate solar caustics web over shallow coral ledges.
 float shallowCaustics(vec2 uv, float t) {
-  float n1 = noise(uv * 13.0 + vec2(t * 0.24, t * 0.16));
-  float n2 = noise(uv * 19.0 - vec2(t * 0.18, -t * 0.21) + vec2(n1 * 1.25));
+  float n1 = noise(uv * 13.5 + vec2(t * 0.24, t * 0.16));
+  float n2 = noise(uv * 19.5 - vec2(t * 0.18, -t * 0.21) + vec2(n1 * 1.25));
   float ridge = 1.0 - abs(n2 * 2.0 - 1.0);
-  return pow(clamp(ridge, 0.0, 1.0), 3.4);
+  return pow(clamp(ridge, 0.0, 1.0), 3.3);
 }
 
 void main() {
@@ -48,78 +46,70 @@ void main() {
   vec2 uv = frag / max(uSize, vec2(1.0));
   float aspect = uSize.x / max(uSize.y, 1.0);
 
-  // Staged progressive reveal (0..1):
-  // Stage 1: abyssal water settles -> Stage 2: turquoise coral shelf blooms -> Stage 3: caustics & motion
-  float sAtmo = smoothstep(0.0, 0.38, uReveal);
-  float sShelf = smoothstep(0.20, 0.72, uReveal);
-  float sLife = smoothstep(0.50, 1.00, uReveal);
+  float sAtmo = smoothstep(0.0, 0.36, uReveal);
+  float sShelf = smoothstep(0.18, 0.70, uReveal);
+  float sLife = smoothstep(0.48, 1.00, uReveal);
 
-  // Center of the circular Blue Hole sinkhole in the 9:16 photo (~0.50, 0.37)
-  vec2 holeCenter = vec2(0.50, 0.37);
+  // Center of the Great Blue Hole in repositioned v2 plate (~0.50, 0.395)
+  vec2 holeCenter = vec2(0.50, 0.395);
   vec2 dHole = vec2((uv.x - holeCenter.x) * aspect, uv.y - holeCenter.y);
   float distHole = length(dHole);
 
-  // Ultra-subtle rotational ocean current breathing around the circular rim
-  float rimBand = exp(-pow((distHole - 0.22) * 5.2, 2.0));
+  // Slow organic circular current breathing along the luminous reef drop-off
+  float rimBand = exp(-pow((distHole - 0.23) * 5.0, 2.0));
   vec2 tangent = vec2(-dHole.y, dHole.x) / max(distHole, 0.04);
-  vec2 currentDrift = tangent * rimBand * sin(uTime * 0.45 + distHole * 12.0) * 0.0022 * sLife;
+  vec2 currentDrift = tangent * rimBand * sin(uTime * 0.44 + distHole * 11.5) * 0.0020 * sLife;
 
-  // Fine ocean surface wind ripple micro-refraction
-  float breezeX = sin(uv.y * 22.0 + uTime * 0.68 + uv.x * 6.0) * 0.0014 * sLife;
-  float breezeY = cos(uv.x * 19.0 - uTime * 0.52 + uv.y * 5.0) * 0.0012 * sLife;
+  // Fine sunlit liquid surface shimmer
+  float breezeX = sin(uv.y * 22.0 + uTime * 0.66 + uv.x * 5.5) * 0.0014 * sLife;
+  float breezeY = cos(uv.x * 19.0 - uTime * 0.50 + uv.y * 5.0) * 0.0012 * sLife;
 
-  // Interactive concentric touch water ripple (real optical UV refraction + silver glint)
+  // Interactive optical concentric water ripple
   vec2 touchWarp = vec2(0.0);
   float touchGlint = 0.0;
   if (uRipplePower > 0.005 && uRippleAge < 1.0) {
     vec2 dR = vec2((uv.x - uRipplePos.x) * aspect, uv.y - uRipplePos.y);
     float distR = length(dR);
-    float ringRadius = uRippleAge * 0.46;
+    float ringRadius = uRippleAge * 0.48;
     float delta = distR - ringRadius;
-    float env = exp(-delta * delta * 260.0) * (1.0 - uRippleAge) * uRipplePower;
-    float wave = sin(delta * 85.0 - uRippleAge * 10.0) * env;
+    float env = exp(-delta * delta * 250.0) * (1.0 - uRippleAge) * uRipplePower;
+    float wave = sin(delta * 84.0 - uRippleAge * 10.0) * env;
     vec2 dirR = dR / max(distR, 0.004);
     touchWarp = dirR * wave * 0.011;
-    touchGlint = max(0.0, wave) * 0.42;
+    touchGlint = max(0.0, wave) * 0.45;
   }
 
   vec2 sampleUv = uUvRect.xy + (uv + currentDrift + vec2(breezeX, breezeY) + touchWarp) * uUvRect.zw;
   vec3 photo = texture(uHoleTex, clamp(sampleUv, 0.001, 0.999)).rgb;
 
-  // Identify the shallow turquoise coral ring directly from the photo's natural teal brightness
+  // Detect the glowing aquamarine reef shelf from the image's natural luminance & cyan richness
   float photoLum = dot(photo, vec3(0.299, 0.587, 0.114));
-  float tealRichness = clamp((photo.g + photo.b * 0.65 - photo.r * 0.35), 0.0, 1.0);
-  float shallowMask = smoothstep(0.14, 0.42, tealRichness) * smoothstep(0.09, 0.32, photoLum);
+  float aquaRichness = clamp(photo.g * 0.72 + photo.b * 0.52 - photo.r * 0.25, 0.0, 1.0);
+  float shallowMask = smoothstep(0.18, 0.52, aquaRichness) * smoothstep(0.14, 0.42, photoLum);
 
-  // Dark deep-ocean base for Stage 1 progressive arrival
   vec3 deepInk = mix(
-    vec3(0.008, 0.028, 0.056),
-    vec3(0.005, 0.016, 0.034),
+    vec3(0.008, 0.032, 0.068),
+    vec3(0.005, 0.018, 0.042),
     uv.y
   );
 
-  // Blend in the real Great Blue Hole photography smoothly as reveal advances
-  float photoReveal = mix(sAtmo * 0.55, 1.0, sShelf);
-  vec3 col = mix(deepInk, photo, photoReveal);
+  vec3 col = mix(deepInk, photo, mix(sAtmo * 0.58, 1.0, sShelf));
 
-  // Sunlit caustics dancing gently ONLY across the shallow turquoise coral shelf
+  // Jewel-like solar caustics shimmering strictly over the shallow turquoise reef ring
   float caust = shallowCaustics(vec2(uv.x * aspect, uv.y), uTime);
-  vec3 causticColor = vec3(0.45, 0.90, 0.94);
-  col += causticColor * caust * shallowMask * 0.17 * sLife;
+  col += vec3(0.46, 0.94, 0.98) * caust * shallowMask * 0.18 * sLife;
 
-  // Subtle living dark pulse inside the central Blue Hole abyss (eerie depth breath)
-  float abyssCoreMask = 1.0 - smoothstep(0.08, 0.21, distHole);
-  float breath = 0.5 + 0.5 * sin(uTime * 0.42);
-  col *= 1.0 - abyssCoreMask * (0.14 + 0.08 * breath) * sLife;
+  // Subtle living abyssal breath inside the bottomless central sapphire circle
+  float abyssCoreMask = 1.0 - smoothstep(0.08, 0.20, distHole);
+  float breath = 0.5 + 0.5 * sin(uTime * 0.40);
+  col *= 1.0 - abyssCoreMask * (0.12 + 0.07 * breath) * sLife;
 
-  // Crisp water-surface sunlight glint from finger ripple
-  col += vec3(0.68, 0.94, 0.98) * touchGlint;
+  col += vec3(0.72, 0.96, 1.0) * touchGlint;
 
-  // Gentle editorial legibility veil at the very top AppBar & lower song list zone
-  // (keeps the Great Blue Hole circle 100% crisp and unobstructed!)
-  float topVeil = (1.0 - smoothstep(0.0, 0.13, uv.y)) * 0.34;
-  float bottomVeil = smoothstep(0.56, 0.95, uv.y) * 0.48;
-  col = mix(col, vec3(0.006, 0.018, 0.036), clamp(topVeil + bottomVeil, 0.0, 0.65));
+  // Subtle protective vignette ONLY at extreme AppBar & lower library zone
+  float topVeil = (1.0 - smoothstep(0.0, 0.12, uv.y)) * 0.30;
+  float bottomVeil = smoothstep(0.60, 0.96, uv.y) * 0.40;
+  col = mix(col, vec3(0.006, 0.020, 0.044), clamp(topVeil + bottomVeil, 0.0, 0.58));
 
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

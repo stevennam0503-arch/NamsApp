@@ -8,13 +8,11 @@ import '../ocean_art_plate_loader.dart';
 import '../ocean_design_system.dart';
 import '../ocean_scene_host.dart';
 
-/// Tầng 0 — *The Great Blue Hole* (Hố Xanh Đại Dương nhìn từ trên cao).
+/// Tầng 0 — *The Great Blue Hole* (Hố Xanh Đại Dương — Đa Sóng Khúc Xạ Mượt).
 ///
-/// Combines nadir aerial photography (`assets/ocean/great_blue_hole.webp`) with
-/// a lightweight physical-optics GLSL FragmentShader (`shaders/great_blue_hole.frag`)
-/// adding sunlit caustics strictly over the shallow turquoise coral reef ring,
-/// ultra-slow abyssal drop-off current motion, `0 -> 4.5s` progressive arrival,
-/// and concentric optical water ripples on touch.
+/// Uses a **6-slot independent wave superposition buffer** so tapping rapidly
+/// anywhere on the ocean surface spawns multiple overlapping concentric optical
+/// refraction rings that cross and interfere physically — ZERO snap or jitter!
 class GreatBlueHoleScene extends StatefulWidget {
   const GreatBlueHoleScene({
     super.key,
@@ -35,20 +33,36 @@ class GreatBlueHoleScene extends StatefulWidget {
   State<GreatBlueHoleScene> createState() => GreatBlueHoleSceneState();
 }
 
+class _WaterRippleSlot {
+  double x = 0.5;
+  double y = 0.4;
+  double age = 1.2;
+  double power = 0.0;
+
+  bool get isActive => age < 1.0 && power > 0.005;
+}
+
 class GreatBlueHoleSceneState extends State<GreatBlueHoleScene> {
+  static const int _maxRipples = 6;
+
   late final OceanSceneController _effectiveController =
       widget.controller ?? OceanSceneController();
 
   ui.FragmentProgram? _program;
   ui.Image? _holePlate;
 
-  Offset _ripplePos = const Offset(0.5, 0.37);
-  double _rippleAge = 1.2;
-  double _ripplePower = 0.0;
+  final List<_WaterRippleSlot> _ripples = List<_WaterRippleSlot>.generate(
+    _maxRipples,
+    (_) => _WaterRippleSlot(),
+  );
+  int _nextSlot = 0;
   int _rippleCount = 0;
 
-  /// Diagnostic counter for widget tests.
+  /// Total ripples triggered since mount (diagnostic / tests).
   int get rippleCount => _rippleCount;
+
+  /// Count of currently active simultaneously expanding ripples (proves zero overwrite!).
+  int get activeRippleCount => _ripples.where((r) => r.isActive).length;
 
   @override
   void initState() {
@@ -70,29 +84,43 @@ class GreatBlueHoleSceneState extends State<GreatBlueHoleScene> {
     });
   }
 
-  /// Emits an expanding concentric optical water ripple at [localPosition].
+  /// Spawns a new independent optical refraction ripple in the next free/oldest
+  /// slot so rapid taps create multiple intersecting waves with zero jitter.
   void triggerWaterRipple(Offset localPosition, Size viewportSize) {
     if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
-    _ripplePos = Offset(
-      (localPosition.dx / viewportSize.width).clamp(0.04, 0.96),
-      (localPosition.dy / viewportSize.height).clamp(0.04, 0.96),
-    );
-    _rippleAge = 0.001;
-    _ripplePower = 1.0;
+    // Prefer an inactive slot first; only recycle the oldest slot if all 6 are live.
+    var slotIndex = _ripples.indexWhere((r) => !r.isActive);
+    if (slotIndex < 0) {
+      slotIndex = _nextSlot;
+      _nextSlot = (_nextSlot + 1) % _maxRipples;
+    } else {
+      _nextSlot = (slotIndex + 1) % _maxRipples;
+    }
+
+    final slot = _ripples[slotIndex];
+    slot
+      ..x = (localPosition.dx / viewportSize.width).clamp(0.03, 0.97)
+      ..y = (localPosition.dy / viewportSize.height).clamp(0.03, 0.97)
+      ..age = 0.001
+      ..power = 1.0;
+
     _rippleCount++;
     _effectiveController.requestInteractiveBoost(
-      const Duration(milliseconds: 2200),
+      const Duration(milliseconds: 2600),
       fps: 30,
     );
   }
 
   void _stepPhysics(OceanSceneFrame frame) {
     final dt = frame.deltaSeconds.clamp(0.0, 0.08);
-    if (_rippleAge < 1.0) {
-      _rippleAge = (_rippleAge + dt * 0.56).clamp(0.0, 1.05);
-      _ripplePower = (1.0 - _rippleAge).clamp(0.0, 1.0);
-    } else {
-      _ripplePower = 0.0;
+    if (dt <= 0) return;
+    for (final r in _ripples) {
+      if (r.age < 1.0) {
+        r.age = (r.age + dt * 0.44).clamp(0.0, 1.05);
+        r.power = (1.0 - r.age).clamp(0.0, 1.0);
+      } else {
+        r.power = 0.0;
+      }
     }
   }
 
@@ -128,10 +156,10 @@ class GreatBlueHoleSceneState extends State<GreatBlueHoleScene> {
                   end: Alignment.bottomCenter,
                   stops: [0.0, 0.14, 0.56, 1.0],
                   colors: [
-                    Color(0x55020A16),
+                    Color(0x50020A16),
                     Color(0x00020A16),
-                    Color(0x18020A16),
-                    Color(0x88020812),
+                    Color(0x16020A16),
+                    Color(0x80020812),
                   ],
                 ),
               ),
@@ -144,11 +172,7 @@ class GreatBlueHoleSceneState extends State<GreatBlueHoleScene> {
             frameListenable: frameListenable,
             program: _program,
             holePlate: _holePlate,
-            readRipple: () => (
-              pos: _ripplePos,
-              age: _rippleAge,
-              power: _ripplePower,
-            ),
+            ripples: _ripples,
           ),
           size: size,
         ),
@@ -160,13 +184,13 @@ class _GreatBlueHolePainter extends CustomPainter {
     required this.frameListenable,
     required this.program,
     required this.holePlate,
-    required this.readRipple,
+    required this.ripples,
   }) : super(repaint: frameListenable);
 
   final ValueListenable<OceanSceneFrame> frameListenable;
   final ui.FragmentProgram? program;
   final ui.Image? holePlate;
-  final ({Offset pos, double age, double power}) Function() readRipple;
+  final List<_WaterRippleSlot> ripples;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -176,7 +200,6 @@ class _GreatBlueHolePainter extends CustomPainter {
     if (prog == null || plate == null) return;
 
     final frame = frameListenable.value;
-    final ripple = readRipple();
     final uvRect = OceanArtAssets.computeCoverUvRect(
       size,
       plate.width,
@@ -193,12 +216,18 @@ class _GreatBlueHolePainter extends CustomPainter {
       ..setFloat(4, uvRect.sx)
       ..setFloat(5, uvRect.sy)
       ..setFloat(6, frame.elapsedSeconds)
-      ..setFloat(7, frame.progress.overall)
-      ..setFloat(8, ripple.pos.dx)
-      ..setFloat(9, ripple.pos.dy)
-      ..setFloat(10, ripple.age)
-      ..setFloat(11, ripple.power)
-      ..setImageSampler(0, plate);
+      ..setFloat(7, frame.progress.overall);
+
+    for (var i = 0; i < 6; i++) {
+      final base = 8 + i * 4;
+      final r = ripples[i];
+      shader
+        ..setFloat(base, r.x)
+        ..setFloat(base + 1, r.y)
+        ..setFloat(base + 2, r.age)
+        ..setFloat(base + 3, r.power);
+    }
+    shader.setImageSampler(0, plate);
 
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }

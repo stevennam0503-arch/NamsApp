@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -10,13 +9,12 @@ import '../ocean_art_plate_loader.dart';
 import '../ocean_design_system.dart';
 import '../ocean_scene_host.dart';
 
-/// Tầng 1B — *Sea of Stars* (Bãi Biển Tảo Phát Quang · Bioluminescent Tide).
+/// Tầng 1B — *Sea of Stars* (Bãi Biển Tảo Phát Quang Dịu Mắt + Vệt Chạm 6 Tầng).
 ///
-/// Combines nocturnal black volcanic shoreline photography
-/// (`assets/ocean/bioluminescent_shore.webp`) with `shaders/bioluminescent_tide.frag`,
-/// rolling calm midnight surf across the wet black sand and igniting thousands
-/// of crisp electric-blue bioluminescent plankton stars right along the breaking
-/// waterline and wherever the user touches or glides their finger.
+/// Preserves the exact beloved electric-cobalt & aquamarine Pandora palette at a
+/// calmed, velvety brightness level and uses a **6-slot smooth bloom buffer** so
+/// rapid tapping or sweeping your finger across the night tide leaves a continuous
+/// trail of fading blue starlight with ZERO jump or jitter.
 class BioluminescentTideScene extends StatefulWidget {
   const BioluminescentTideScene({
     super.key,
@@ -35,23 +33,32 @@ class BioluminescentTideScene extends StatefulWidget {
   State<BioluminescentTideScene> createState() => BioluminescentTideSceneState();
 }
 
+class _PlanktonBloomSlot {
+  double x = 0.5;
+  double y = 0.5;
+  double age = 1.2;
+  double power = 0.0;
+
+  bool get isActive => age < 1.0 && power > 0.005;
+}
+
 class BioluminescentTideSceneState extends State<BioluminescentTideScene> {
+  static const int _maxBlooms = 6;
+
   late final OceanSceneController _effectiveController =
       widget.controller ?? OceanSceneController();
 
   ui.FragmentProgram? _program;
   ui.Image? _shorePlate;
 
-  Offset _touchPos = const Offset(0.50, 0.50);
-  double _touchPower = 0.0;
-  bool _pointerHeld = false;
-
-  Offset _trailPos = const Offset(0.50, 0.50);
-  double _trailPower = 0.0;
-
+  final List<_PlanktonBloomSlot> _blooms = List<_PlanktonBloomSlot>.generate(
+    _maxBlooms,
+    (_) => _PlanktonBloomSlot(),
+  );
+  int _nextSlot = 0;
+  Offset? _lastDragLocal;
   int _ignitionCount = 0;
 
-  /// Diagnostic counter for widget tests.
   int get planktonIgnitionCount => _ignitionCount;
 
   @override
@@ -76,55 +83,57 @@ class BioluminescentTideSceneState extends State<BioluminescentTideScene> {
     });
   }
 
-  /// Ignites a burst of electric-blue bioluminescent plankton at [localPosition].
-  void ignitePlankton(Offset localPosition, Size viewportSize) {
+  void _spawnBloom(Offset localPosition, Size viewportSize, double power) {
     if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
-    final nx = (localPosition.dx / viewportSize.width).clamp(0.02, 0.98);
-    final ny = (localPosition.dy / viewportSize.height).clamp(0.02, 0.98);
-    if (_touchPower > 0.20) {
-      _trailPos = _touchPos;
-      _trailPower = (_touchPower * 0.72).clamp(0.0, 0.9);
+    var slotIdx = _blooms.indexWhere((b) => !b.isActive);
+    if (slotIdx < 0) {
+      slotIdx = _nextSlot;
+      _nextSlot = (_nextSlot + 1) % _maxBlooms;
+    } else {
+      _nextSlot = (slotIdx + 1) % _maxBlooms;
     }
-    _touchPos = Offset(nx, ny);
-    _touchPower = 1.0;
-    _pointerHeld = true;
-    _ignitionCount++;
-    HapticFeedback.selectionClick();
+    _blooms[slotIdx]
+      ..x = (localPosition.dx / viewportSize.width).clamp(0.02, 0.98)
+      ..y = (localPosition.dy / viewportSize.height).clamp(0.02, 0.98)
+      ..age = 0.001
+      ..power = power;
+
     _effectiveController.requestInteractiveBoost(
-      const Duration(milliseconds: 2400),
+      const Duration(milliseconds: 2600),
       fps: 30,
     );
   }
 
-  /// Trails glowing bioluminescent plankton smoothly along the user's finger.
+  /// Ignites a new independent smooth-fading bioluminescent plankton bloom.
+  void ignitePlankton(Offset localPosition, Size viewportSize) {
+    _lastDragLocal = localPosition;
+    _spawnBloom(localPosition, viewportSize, 1.0);
+    _ignitionCount++;
+    HapticFeedback.selectionClick();
+  }
+
+  /// Drops continuous smooth glowing blooms along the user's finger trail.
   void dragPlankton(Offset localPosition, Size viewportSize) {
-    if (viewportSize.width <= 0 || viewportSize.height <= 0) return;
-    final nx = (localPosition.dx / viewportSize.width).clamp(0.02, 0.98);
-    final ny = (localPosition.dy / viewportSize.height).clamp(0.02, 0.98);
-    _trailPos = Offset.lerp(_trailPos, _touchPos, 0.25)!;
-    _trailPower = math.max(_trailPower, 0.68);
-    _touchPos = Offset(nx, ny);
-    _touchPower = 1.0;
-    _pointerHeld = true;
-    _effectiveController.requestInteractiveBoost(
-      const Duration(milliseconds: 2400),
-      fps: 30,
-    );
+    final last = _lastDragLocal;
+    if (last != null && (localPosition - last).distance < 28.0) return;
+    _lastDragLocal = localPosition;
+    _spawnBloom(localPosition, viewportSize, 0.78);
   }
 
   void releasePlankton() {
-    _pointerHeld = false;
+    _lastDragLocal = null;
   }
 
   void _stepPhysics(OceanSceneFrame frame) {
     final dt = frame.deltaSeconds.clamp(0.0, 0.08);
-    if (!_pointerHeld && _touchPower > 0) {
-      _touchPower = (_touchPower - dt * 0.45).clamp(0.0, 1.0);
-    }
-    if (_trailPower > 0) {
-      _trailPos = Offset.lerp(_trailPos, _touchPos, (dt * 2.5).clamp(0.0, 1.0))!;
-      _trailPower =
-          (_trailPower - dt * (_pointerHeld ? 0.28 : 0.55)).clamp(0.0, 1.0);
+    if (dt <= 0) return;
+    for (final b in _blooms) {
+      if (b.age < 1.0) {
+        b.age = (b.age + dt * 0.42).clamp(0.0, 1.05);
+        b.power = (1.0 - b.age).clamp(0.0, 1.0);
+      } else {
+        b.power = 0.0;
+      }
     }
   }
 
@@ -159,12 +168,7 @@ class BioluminescentTideSceneState extends State<BioluminescentTideScene> {
             frameListenable: frameListenable,
             program: _program,
             shorePlate: _shorePlate,
-            readTouch: () => (
-              pos: _touchPos,
-              power: _touchPower,
-              trailPos: _trailPos,
-              trailPower: _trailPower,
-            ),
+            blooms: _blooms,
           ),
           size: size,
         ),
@@ -176,18 +180,13 @@ class _BioluminescentTidePainter extends CustomPainter {
     required this.frameListenable,
     required this.program,
     required this.shorePlate,
-    required this.readTouch,
+    required this.blooms,
   }) : super(repaint: frameListenable);
 
   final ValueListenable<OceanSceneFrame> frameListenable;
   final ui.FragmentProgram? program;
   final ui.Image? shorePlate;
-  final ({
-    Offset pos,
-    double power,
-    Offset trailPos,
-    double trailPower,
-  }) Function() readTouch;
+  final List<_PlanktonBloomSlot> blooms;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -197,7 +196,6 @@ class _BioluminescentTidePainter extends CustomPainter {
     if (prog == null || plate == null) return;
 
     final frame = frameListenable.value;
-    final touch = readTouch();
     final uvRect = OceanArtAssets.computeCoverUvRect(
       size,
       plate.width,
@@ -213,14 +211,18 @@ class _BioluminescentTidePainter extends CustomPainter {
       ..setFloat(4, uvRect.sx)
       ..setFloat(5, uvRect.sy)
       ..setFloat(6, frame.elapsedSeconds)
-      ..setFloat(7, frame.progress.overall)
-      ..setFloat(8, touch.pos.dx)
-      ..setFloat(9, touch.pos.dy)
-      ..setFloat(10, touch.power)
-      ..setFloat(11, touch.trailPos.dx)
-      ..setFloat(12, touch.trailPos.dy)
-      ..setFloat(13, touch.trailPower)
-      ..setImageSampler(0, plate);
+      ..setFloat(7, frame.progress.overall);
+
+    for (var i = 0; i < 6; i++) {
+      final base = 8 + i * 4;
+      final b = blooms[i];
+      shader
+        ..setFloat(base, b.x)
+        ..setFloat(base + 1, b.y)
+        ..setFloat(base + 2, b.age)
+        ..setFloat(base + 3, b.power);
+    }
+    shader.setImageSampler(0, plate);
 
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }

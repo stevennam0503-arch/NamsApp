@@ -340,7 +340,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Hàng đợi · Tiếng gọi 52Hz',
+                    tooltip: 'Hàng đợi · Lòng biển cá heo',
                     onPressed: _openQueue,
                     icon: const Icon(Icons.queue_music_rounded),
                   ),
@@ -367,7 +367,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                     itemBuilder: (_) => [
                       const PopupMenuItem(
                         value: 'lyrics',
-                        child: Text('Lời bài hát · Mưa trên mặt biển'),
+                        child: Text('Lời bài hát · Vịnh lân tinh đêm'),
                       ),
                       const PopupMenuItem(
                         value: 'playlists',
@@ -520,11 +520,13 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                         ),
                       ),
                       // Generous responsive gallery window framing The Great Blue Hole!
-                      GestureDetector(
+                      // Uses Listener.onPointerDown for instant 0ms multi-ripple
+                      // superposition on rapid consecutive taps (zero jitter!).
+                      Listener(
                         key: const Key('home-blue-hole-window'),
                         behavior: HitTestBehavior.translucent,
-                        onTapUp: (d) => _blueHoleKey.currentState
-                            ?.triggerWaterRipple(d.globalPosition, viewportSize),
+                        onPointerDown: (e) => _blueHoleKey.currentState
+                            ?.triggerWaterRipple(e.position, viewportSize),
                         child: SizedBox(
                           height: _searchExpanded
                               ? 44.0
@@ -536,7 +538,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                             child: Padding(
                               padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
                               child: Text(
-                                'Hố Xanh Đại Dương · Chạm mặt nước để tạo sóng khúc xạ',
+                                'Hố Xanh Đại Dương · Chạm liên tục tạo nhiều vòng sóng giao thoa',
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
@@ -590,7 +592,7 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                               key: const Key('portal-tier4-abyss'),
                               tier: 'Tầng 4',
                               title: 'Xác tàu đắm',
-                              subtitle: 'Đèn pin thợ lặn · Cài đặt',
+                              subtitle: 'Đèn pin mờ · Cài đặt',
                               icon: Icons.flashlight_on_rounded,
                               accent: OceanPalette.diverBeam,
                               onTap: () =>
@@ -608,8 +610,8 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                             _DepthPortalCard(
                               key: const Key('portal-tier3-dolphin'),
                               tier: 'Tầng 3',
-                              title: 'Tiếng gọi 52Hz',
-                              subtitle: 'Cá heo sương nắng · 1 bài',
+                              title: 'Lòng biển cá heo',
+                              subtitle: 'Cá sặc sỡ · Cá heo 3D',
                               icon: Icons.water_rounded,
                               accent: OceanPalette.sunlitCyan,
                               onTap: _openQueue,
@@ -617,17 +619,17 @@ class _OceanDemoStudioHomeState extends State<OceanDemoStudioHome> {
                             _DepthPortalCard(
                               key: const Key('portal-tier1a-swells'),
                               tier: 'Tầng 1A',
-                              title: 'Mưa trên mặt biển',
-                              subtitle: 'Snell Window · Lời bài hát',
-                              icon: Icons.grain_rounded,
-                              accent: const Color(0xFF93C5FD),
+                              title: 'Vịnh lân tinh đêm',
+                              subtitle: 'Lời bài hát · Dịu mắt',
+                              icon: Icons.nights_stay_rounded,
+                              accent: const Color(0xFF60A5FA),
                               onTap: _openLyrics,
                             ),
                             _DepthPortalCard(
                               key: const Key('portal-tier1b-breach'),
                               tier: 'Tầng 1B',
                               title: 'Tảo phát quang',
-                              subtitle: 'Sea of Stars · Playlist',
+                              subtitle: 'Sea of Stars · Dịu mắt',
                               icon: Icons.auto_awesome_rounded,
                               accent: OceanPalette.bioElectric,
                               onTap: () => _openSeaOfStars(initialTab: 0),

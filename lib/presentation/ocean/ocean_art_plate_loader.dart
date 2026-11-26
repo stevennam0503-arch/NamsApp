@@ -17,15 +17,15 @@ abstract final class OceanArtAssets {
       'assets/ocean/pelagic_sunbeams.webp';
   static const String solitaryDolphinPlate =
       'assets/ocean/solitary_dolphin.webp';
-  static const String underwaterRainSkyPlate =
-      'assets/ocean/underwater_rain_sky.webp';
   static const String bioluminescentShorePlate =
       'assets/ocean/bioluminescent_shore.webp';
 
   static const String abyssalWreckShader = 'shaders/abyssal_shipwreck.frag';
   static const String greatBlueHoleShader = 'shaders/great_blue_hole.frag';
   static const String pelagicSunbeamsShader = 'shaders/pelagic_sunbeams.frag';
-  static const String underwaterRainShader = 'shaders/underwater_rain.frag';
+  static const String swimmingDolphinShader = 'shaders/swimming_dolphin.frag';
+  static const String bioluminescentLyricsShader =
+      'shaders/bioluminescent_lyrics.frag';
   static const String bioluminescentTideShader =
       'shaders/bioluminescent_tide.frag';
 

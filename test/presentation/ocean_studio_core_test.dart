@@ -7,10 +7,10 @@ import 'package:eight_d_pulse_player/presentation/ocean/ocean_art_plate_loader.d
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_design_system.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/ocean_scene_host.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/abyssal_shipwreck_scene.dart';
+import 'package:eight_d_pulse_player/presentation/ocean/scenes/bioluminescent_lyrics_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/bioluminescent_tide_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/great_blue_hole_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean/scenes/pelagic_solitary_scene.dart';
-import 'package:eight_d_pulse_player/presentation/ocean/scenes/underwater_rain_scene.dart';
 import 'package:eight_d_pulse_player/presentation/ocean_waves.dart'
     show oceanWaveRouteObserver;
 import 'package:flutter/material.dart';
@@ -299,13 +299,18 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping the Great Blue Hole gallery window emits an optical water ripple.
+      // Tapping the Great Blue Hole gallery window 4 times rapidly MUST spawn 4
+      // simultaneously active overlapping ripples (zero overwrite/jitter!).
       final holeState = tester.state<GreatBlueHoleSceneState>(
         find.byType(GreatBlueHoleScene),
       );
-      await tester.tap(find.byKey(const Key('home-blue-hole-window')));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(holeState.rippleCount, greaterThanOrEqualTo(1));
+      final blueWindow = find.byKey(const Key('home-blue-hole-window'));
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(blueWindow);
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(holeState.rippleCount, greaterThanOrEqualTo(4));
+      expect(holeState.activeRippleCount, greaterThanOrEqualTo(4));
 
       // Expandable translucent search filters cleanly.
       await tester.tap(find.byKey(const Key('home-search-toggle-button')));
@@ -404,6 +409,10 @@ void main() {
 
       expect(find.byType(DemoQueueReefScreen), findsOneWidget);
       expect(find.byType(PelagicSolitaryScene), findsOneWidget);
+      final pelagicState = tester.state<PelagicSolitarySceneState>(
+        find.byType(PelagicSolitaryScene),
+      );
+      expect(pelagicState.colorfulFishCount, greaterThanOrEqualTo(30));
       expect(find.byKey(const ValueKey('pelagic-52hz-frame0')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('pelagic-52hz-animated')),
@@ -429,33 +438,33 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
-      // 2. Tier 1A — Looking Up Through Rain (Snell's Window Lyrics)
-      final rainPortal = find.byKey(const Key('portal-tier1a-swells'));
+      // 2. Tier 1A — Vịnh Lân Tinh Đêm (Pandora Bioluminescent Lyrics)
+      final bioLyricsPortal = find.byKey(const Key('portal-tier1a-swells'));
       await tester.scrollUntilVisible(
-        rainPortal,
+        bioLyricsPortal,
         120,
         scrollable: find.byType(Scrollable).at(1),
       );
-      await tester.tap(rainPortal);
+      await tester.tap(bioLyricsPortal);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.byType(DemoSwellLyricsScreen), findsOneWidget);
-      expect(find.byType(UnderwaterRainScene), findsOneWidget);
+      expect(find.byType(BioluminescentLyricsScene), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('underwater-rain-frame0')),
+        find.byKey(const ValueKey('bio-lyrics-frame0')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('underwater-rain-animated')),
+        find.byKey(const ValueKey('bio-lyrics-animated')),
         findsOneWidget,
       );
-      final rainState = tester.state<UnderwaterRainSceneState>(
-        find.byType(UnderwaterRainScene),
+      final bioLyricsState = tester.state<BioluminescentLyricsSceneState>(
+        find.byType(BioluminescentLyricsScene),
       );
-      await tester.tap(find.byKey(const Key('lyrics-rain-ceiling-tap')));
+      await tester.tap(find.byKey(const Key('lyrics-bio-header')));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(rainState.dropTriggerCount, greaterThanOrEqualTo(1));
+      expect(bioLyricsState.rippleTriggerCount, greaterThanOrEqualTo(1));
       expect(OceanSceneRegistry.instance.activeTickingCount, lessThanOrEqualTo(1));
 
       Navigator.of(tester.element(find.byType(DemoSwellLyricsScreen))).pop();

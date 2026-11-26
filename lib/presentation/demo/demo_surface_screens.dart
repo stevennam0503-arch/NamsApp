@@ -7,9 +7,9 @@ import 'package:provider/provider.dart';
 import '../ocean/audit_mode_controller.dart';
 import '../ocean/ocean_design_system.dart';
 import '../ocean/ocean_scene_host.dart';
+import '../ocean/scenes/bioluminescent_lyrics_scene.dart';
 import '../ocean/scenes/bioluminescent_tide_scene.dart';
 import '../ocean/scenes/pelagic_solitary_scene.dart';
-import '../ocean/scenes/underwater_rain_scene.dart';
 import 'demo_now_playing_screen.dart';
 import 'ocean_demo_telemetry_hud.dart';
 
@@ -93,7 +93,7 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Text(
-              'TIẾNG GỌI 52HZ',
+              'LÒNG BIỂN CÁ HEO',
               style: TextStyle(
                 color: OceanPalette.foamPrimary,
                 fontSize: 13.5,
@@ -114,7 +114,7 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
               badgeLabel: 'Bài tiếp theo · Nạp sẵn duy nhất',
               songTitle: _nextSong.title,
               songSubtitle: subtitle,
-              tapHint: 'Chạm cá heo để phát ngay · Chạm nước gửi sóng 52Hz',
+              tapHint: 'Chạm cá heo phát ngay · Chạm nước gọi đàn cá lách sóng',
               reducedMotion: audit.reducedMotion,
               paused: !widget.isPlaying,
               onDolphinTap: _playNextNow,
@@ -175,7 +175,7 @@ class _DemoQueueReefScreenState extends State<DemoQueueReefScreen> {
   }
 }
 
-/// Tầng 1A — Lời bài hát (*Looking Up Through Rain* — Ngước Lên Mặt Biển Mưa).
+/// Tầng 1A — Lời bài hát (*Vịnh Lân Tinh Đêm* — Pandora Nocturnal Current).
 class DemoSwellLyricsScreen extends StatefulWidget {
   const DemoSwellLyricsScreen({
     super.key,
@@ -189,22 +189,22 @@ class DemoSwellLyricsScreen extends StatefulWidget {
 }
 
 class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
-  final GlobalKey<UnderwaterRainSceneState> _rainKey =
-      GlobalKey<UnderwaterRainSceneState>();
+  final GlobalKey<BioluminescentLyricsSceneState> _lyricsSceneKey =
+      GlobalKey<BioluminescentLyricsSceneState>();
   final OceanSceneController _sceneController = OceanSceneController();
   final ValueNotifier<bool> _scrolling = ValueNotifier<bool>(false);
   Timer? _scrollResumeTimer;
   int _activeLine = 2;
 
   static const List<String> _sampleLines = [
-    'Ngước nhìn lên mặt nước giữa đêm mưa',
-    'Từng giọt rơi vỡ sáng như nhịp thở xưa',
-    'Cửa sổ trời ngân lên ngàn vòng sóng bạc',
+    'Đêm buông nhẹ trên vịnh biển lân tinh',
+    'Dòng sáng xanh khẽ trôi giữa lặng thinh',
+    'Từng hạt bụi biếc ngân lên trong nước sâu',
     'Mang theo khúc nhạc cũ về bên mình',
-    'Dưới làn nước sâu mọi ồn ào chợt lặng',
+    'Dưới làn nước êm mọi ồn ào chợt lắng',
     'Chỉ còn thanh âm trong trẻo ngân vang',
     'Nếu ngoài kia còn muôn ngàn bộn bề',
-    'Hãy thả trôi theo từng vòng mưa dịu êm',
+    'Hãy thả trôi theo từng vệt sóng đêm về',
     'Mắt đại dương khẽ chớp giữa đêm thâu',
     'Gói trọn âm thanh lắng đọng đáy sâu',
   ];
@@ -238,59 +238,56 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewportSize = constraints.biggest;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: UnderwaterRainScene(
-                key: _rainKey,
-                controller: _sceneController,
-                scrollListenable: _scrolling,
-                reducedMotion: audit.reducedMotion,
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (e) => _lyricsSceneKey.currentState
+              ?.triggerLightRipple(e.localPosition, viewportSize),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: BioluminescentLyricsScene(
+                  key: _lyricsSceneKey,
+                  controller: _sceneController,
+                  scrollListenable: _scrolling,
+                  reducedMotion: audit.reducedMotion,
+                ),
               ),
-            ),
-            Positioned.fill(
-              child: OceanTripleTapZone(
-                key: const Key('lyrics-backdrop-triple-tap'),
-                onSingleTap: (d) => _rainKey.currentState
-                    ?.triggerRaindrop(d.localPosition, viewportSize),
-                child: const SizedBox.expand(),
+              const Positioned.fill(
+                child: OceanTripleTapZone(
+                  key: Key('lyrics-backdrop-triple-tap'),
+                  child: SizedBox.expand(),
+                ),
               ),
-            ),
-            Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: AppBar(
-                centerTitle: true,
-                title: const OceanTripleTapZone(
-                  key: Key('lyrics-title-triple-tap'),
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                    child: Text(
-                      'LỜI BÀI HÁT',
-                      style: TextStyle(
-                        color: OceanPalette.foamPrimary,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 3.0,
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: AppBar(
+                  centerTitle: true,
+                  title: const OceanTripleTapZone(
+                    key: Key('lyrics-title-triple-tap'),
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      child: Text(
+                        'LỜI BÀI HÁT',
+                        style: TextStyle(
+                          color: OceanPalette.foamPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 3.0,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              body: SafeArea(
-                top: false,
-                child: Column(
-                  children: [
-                    OceanDemoTelemetryHud(activeController: _sceneController),
-                    // Open top Snell's Window raindrop stage: tap to drop a ring!
-                    GestureDetector(
-                      key: const Key('lyrics-rain-ceiling-tap'),
-                      behavior: HitTestBehavior.translucent,
-                      onTapUp: (d) => _rainKey.currentState
-                          ?.triggerRaindrop(d.globalPosition, viewportSize),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(24, 58, 24, 10),
+                body: SafeArea(
+                  top: false,
+                  child: Column(
+                    children: [
+                      OceanDemoTelemetryHud(activeController: _sceneController),
+                      Padding(
+                        key: const Key('lyrics-bio-header'),
+                        padding: const EdgeInsets.fromLTRB(24, 18, 24, 10),
                         child: Column(
                           children: [
                             Text(
@@ -319,77 +316,70 @@ class _DemoSwellLyricsScreenState extends State<DemoSwellLyricsScreen> {
                           ],
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: _handleScroll,
-                        child: ListView.builder(
-                          key: const Key('demo-lyrics-list'),
-                          padding: const EdgeInsets.fromLTRB(26, 16, 26, 90),
-                          itemCount: _sampleLines.length,
-                          itemBuilder: (context, index) {
-                            final isActive = index == _activeLine;
-                            return GestureDetector(
-                              onTap: () {
-                                setState(() => _activeLine = index);
-                                HapticFeedback.selectionClick();
-                                _rainKey.currentState?.triggerRaindrop(
-                                  Offset(
-                                    viewportSize.width * (0.35 + (index % 4) * 0.10),
-                                    viewportSize.height * 0.24,
-                                  ),
-                                  viewportSize,
-                                );
-                              },
-                              child: AnimatedPadding(
-                                duration: const Duration(milliseconds: 260),
-                                padding: EdgeInsets.symmetric(
-                                  vertical: isActive ? 14 : 9,
-                                ),
-                                child: AnimatedDefaultTextStyle(
+                      Expanded(
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: _handleScroll,
+                          child: ListView.builder(
+                            key: const Key('demo-lyrics-list'),
+                            padding: const EdgeInsets.fromLTRB(26, 16, 26, 90),
+                            itemCount: _sampleLines.length,
+                            itemBuilder: (context, index) {
+                              final isActive = index == _activeLine;
+                              return GestureDetector(
+                                onTap: () {
+                                  setState(() => _activeLine = index);
+                                  HapticFeedback.selectionClick();
+                                },
+                                child: AnimatedPadding(
                                   duration: const Duration(milliseconds: 260),
-                                  style: (isActive
-                                          ? Theme.of(context)
-                                              .textTheme
-                                              .headlineSmall
-                                          : Theme.of(context)
-                                              .textTheme
-                                              .titleMedium)!
-                                      .copyWith(
-                                    color: isActive
-                                        ? OceanPalette.foamPrimary
-                                        : OceanPalette.mistSecondary
-                                            .withValues(alpha: 0.48),
-                                    fontWeight: isActive
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    height: 1.45,
-                                    shadows: isActive
-                                        ? [
-                                            Shadow(
-                                              color: OceanPalette.sunlitCyan
-                                                  .withValues(alpha: 0.42),
-                                              blurRadius: 16,
-                                            ),
-                                          ]
-                                        : null,
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: isActive ? 14 : 9,
                                   ),
-                                  child: Text(
-                                    _sampleLines[index],
-                                    textAlign: TextAlign.center,
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: const Duration(milliseconds: 260),
+                                    style: (isActive
+                                            ? Theme.of(context)
+                                                .textTheme
+                                                .headlineSmall
+                                            : Theme.of(context)
+                                                .textTheme
+                                                .titleMedium)!
+                                        .copyWith(
+                                      color: isActive
+                                          ? OceanPalette.foamPrimary
+                                          : OceanPalette.mistSecondary
+                                              .withValues(alpha: 0.48),
+                                      fontWeight: isActive
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      height: 1.45,
+                                      shadows: isActive
+                                          ? [
+                                              Shadow(
+                                                color: OceanPalette.bioElectric
+                                                    .withValues(alpha: 0.42),
+                                                blurRadius: 16,
+                                              ),
+                                            ]
+                                          : null,
+                                    ),
+                                    child: Text(
+                                      _sampleLines[index],
+                                      textAlign: TextAlign.center,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
     );

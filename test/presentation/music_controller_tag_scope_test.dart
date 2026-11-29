@@ -5,6 +5,7 @@ import 'package:eight_d_pulse_player/data/pulse_audio_handler.dart';
 import 'package:eight_d_pulse_player/data/song_database.dart';
 import 'package:eight_d_pulse_player/data/song_repository.dart';
 import 'package:eight_d_pulse_player/domain/app_settings.dart';
+import 'package:eight_d_pulse_player/domain/least_played_rules.dart';
 import 'package:eight_d_pulse_player/domain/player_state.dart';
 import 'package:eight_d_pulse_player/domain/repeat_mode.dart';
 import 'package:eight_d_pulse_player/domain/shuffle_mode.dart';
@@ -90,6 +91,101 @@ void main() {
     expect(saved[first.id]!.playCount, 12);
     expect(saved[first.id]!.tagOffsets[tagName], 0);
     expect(saved[first.id]!.effectivePlayCount({tagName}), 12);
+
+    controller.dispose();
+    await database.close();
+  });
+
+  test(
+      'multi-mood release and rescue isolate healthy single tags and support clean undo (CE-I10d & CE-I7)',
+      () async {
+    final database = SongDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    final repository = SongRepository(database, MediaScanner());
+    await database.synchronize([_song(1, 0), _song(2, 0), _song(3, 0)]);
+    final stored = await database.getSongs();
+    final a0 = stored[0];
+    final shared = stored[1];
+    final b1 = stored[2];
+    await database.setPlayCounts({a0.id: 0, shared.id: 50, b1.id: 50});
+    final tagAId = await database.createTag('TagA');
+    final tagBId = await database.createTag('TagB');
+    await database.setSongTags(a0.id, {tagAId});
+    await database.setSongTags(shared.id, {tagAId, tagBId});
+    await database.setSongTags(b1.id, {tagBId});
+    // Seed TagA=[0, 10] and TagB=[50, 50] (TagB 100% healthy).
+    await database.setSongTagOffsets({
+      a0.id: {'TagA': 0},
+      shared.id: {'TagA': -40, 'TagB': 0},
+      b1.id: {'TagB': 0},
+    });
+
+    final controller = MusicController(repository: repository);
+    await controller.initialize();
+
+    final prevRelease = await controller.releaseBlockedSongs(
+      {shared.id},
+      moods: const {'TagA', 'TagB'},
+    );
+    expect(prevRelease, {shared.id: 50});
+    var saved = {for (final s in await database.getSongs()) s.id: s};
+    // Shared song unblocked in {TagA, TagB} by adjusting ONLY TagA (10 -> 4);
+    // TagB remains 100% untouched at [50, 50]!
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagA'}), 4);
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagB'}), 50);
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagA', 'TagB'}), 4);
+    expect(
+      LeastPlayedRules(saved.values.toList(), moods: const {'TagB'})
+          .blockedSongs,
+      isEmpty,
+    );
+
+    await controller.restorePlayCounts(prevRelease);
+    saved = {for (final s in await database.getSongs()) s.id: s};
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagA'}), 10);
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagB'}), 50);
+
+    // Now test multi-mood rescue on TagA=[0 (shared), 20 (a0)], TagB=[100 (shared), 100 (b1)]:
+    await database.setPlayCounts({a0.id: 20, shared.id: 100, b1.id: 100});
+    await database.setSongTagOffsets({
+      a0.id: {'TagA': 0},
+      shared.id: {'TagA': -100, 'TagB': 0},
+      b1.id: {'TagB': 0},
+    });
+    await controller.initialize();
+
+    final prevRescue = await controller.rescueLowestSongs(
+      {shared.id},
+      moods: const {'TagA', 'TagB'},
+    );
+    expect(prevRescue, {shared.id: 100});
+    saved = {for (final s in await database.getSongs()) s.id: s};
+    // Rescue target is capped at remainingMin(20) + 4 = 24 (CE-I7), raising ONLY TagA (0 -> 24)
+    // and leaving TagB untouched at 100 (CE-I10d)!
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagA'}), 24);
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagB'}), 100);
+    expect(
+      LeastPlayedRules(saved.values.toList(), moods: const {'TagA'})
+          .blockedSongs,
+      isEmpty,
+    );
+    expect(
+      LeastPlayedRules(saved.values.toList(), moods: const {'TagB'})
+          .blockedSongs,
+      isEmpty,
+    );
+    expect(
+      LeastPlayedRules(saved.values.toList(), moods: const {'TagA', 'TagB'})
+          .soleImbalanceSong(),
+      isNull,
+    );
+
+    await controller.restorePlayCounts(prevRescue);
+    saved = {for (final s in await database.getSongs()) s.id: s};
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagA'}), 0);
+    expect(saved[shared.id]!.effectivePlayCount(const {'TagB'}), 100);
 
     controller.dispose();
     await database.close();

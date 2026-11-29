@@ -75,25 +75,27 @@ internal class FszMusicDirector {
         private const val SILENCE_RMS_THRESHOLD = 0.0045
         private const val SILENCE_EXIT_SECONDS = 0.65
 
-        private const val CORE_MIN_BREATHER_SEC = 4.6
-        private const val CORE_EMERGENCY_ABYSS_SEC = 2.6
+        // Biological Frisson Refractory: let goosebumps bloom smoothly (6..12s) and subside cleanly (11s+ CORE_6D)!
+        private const val CORE_INITIAL_BREATHER_SEC = 7.5
+        private const val CORE_MIN_BREATHER_SEC = 11.0
+        private const val CORE_EMERGENCY_ABYSS_SEC = 4.5
 
-        private const val WHISPER_MIN_SEC = 4.5
-        private const val WHISPER_MAX_SEC = 8.2
-        private const val HOLLOW_MIN_SEC = 4.2
-        private const val HOLLOW_MAX_SEC = 7.8
-        private const val ABYSS_MIN_SEC = 3.8
-        private const val ABYSS_MAX_SEC = 7.8
-        private const val UNDERWATER_MIN_SEC = 4.0
-        private const val UNDERWATER_MAX_SEC = 7.8
-        private const val GRAVITY_MIN_SEC = 4.5
-        private const val GRAVITY_MAX_SEC = 8.2
-        private const val BAND_MIN_SEC = 4.8
-        private const val BAND_MAX_SEC = 8.6
-        private const val STUDIO_MIN_SEC = 4.8
-        private const val STUDIO_MAX_SEC = 8.5
+        private const val WHISPER_MIN_SEC = 6.0
+        private const val WHISPER_MAX_SEC = 11.0
+        private const val HOLLOW_MIN_SEC = 6.5
+        private const val HOLLOW_MAX_SEC = 12.0
+        private const val ABYSS_MIN_SEC = 5.0
+        private const val ABYSS_MAX_SEC = 10.0
+        private const val UNDERWATER_MIN_SEC = 5.0
+        private const val UNDERWATER_MAX_SEC = 9.5
+        private const val GRAVITY_MIN_SEC = 6.5
+        private const val GRAVITY_MAX_SEC = 12.0
+        private const val BAND_MIN_SEC = 6.5
+        private const val BAND_MAX_SEC = 11.5
+        private const val STUDIO_MIN_SEC = 6.5
+        private const val STUDIO_MAX_SEC = 11.5
 
-        private const val STUNT_COOLDOWN_SEC = 18.0
+        private const val STUNT_COOLDOWN_SEC = 32.0
     }
 
     /** Optional user audition lock from Long-Press `fsz` Deck (`null` = Auto Director). */
@@ -206,12 +208,14 @@ internal class FszMusicDirector {
     private var cdBand: Double = 0.0
     private var cdStudio: Double = 0.0
     private var lastAutoFallbackIdx: Int = 0
-    private var storyboardRapCooldownSec: Double = 0.0
+    private var abortedHollowCueIdx: Int = -1
+    private var hasTriggeredAnyStunt: Boolean = false
 
     @Synchronized
     fun attachStoryboard(board: FszSongStoryboard?) {
         storyboard = board
         scanningStoryboard = false
+        abortedHollowCueIdx = -1
         if (board != null) {
             refreshLookaheadTelemetry(board, trackPositionSec.toFloat())
         } else {
@@ -229,7 +233,11 @@ internal class FszMusicDirector {
 
     @Synchronized
     fun setTrackPositionSeconds(posSec: Double) {
-        trackPositionSec = posSec.coerceAtLeast(0.0)
+        val nextPos = posSec.coerceAtLeast(0.0)
+        if (kotlin.math.abs(nextPos - trackPositionSec) > 0.75) {
+            abortedHollowCueIdx = -1
+        }
+        trackPositionSec = nextPos
         val board = storyboard
         if (board != null) {
             refreshLookaheadTelemetry(board, trackPositionSec.toFloat())
@@ -244,6 +252,23 @@ internal class FszMusicDirector {
         nextCueInSec = if (upcoming != null) max(0.0, (upcoming.startSec - posF).toDouble()) else -1.0
         val dropDt = board.secondsToNextDrop(posF, horizonSec = 10.0f)
         upcomingDropInSec = if (dropDt >= 0f) dropDt.toDouble() else -1.0
+    }
+
+    /**
+     * Returns whether the DSP should run the 8x-decimated YIN pitch tracker, 12-bin Chromagram,
+     * and pure-vowel buffer on the current audio block:
+     * - Active or blending `HOLLOW_TWIN` (`Hát bè`),
+     * - Manually locked to `HOLLOW_TWIN` (returns `false` when locked to any other scene!),
+     * - Storyboard reports `HOLLOW_TWIN` starting within [lookaheadSec] (default 6.0s so song key
+     *   & `ghostBuf` are 100% locked before the first harmony note enters),
+     * - No storyboard yet (`storyboard == null`) in Auto mode so live reactive triggers stay key-locked.
+     */
+    fun shouldRunHollowPitchTracker(lookaheadSec: Float = 6.0f): Boolean {
+        if (activeScene == FszScene.HOLLOW_TWIN || wHollowTwin > 1e-4) return true
+        val lock = lockedScene
+        if (lock != null) return lock == FszScene.HOLLOW_TWIN
+        val board = storyboard ?: return true
+        return board.hasSceneWithin(trackPositionSec.toFloat(), FszScene.HOLLOW_TWIN, lookaheadSec)
     }
 
     @Synchronized
@@ -319,6 +344,8 @@ internal class FszMusicDirector {
         confirmBand = 0.0
         confirmStudio = 0.0
         rapAbortSec = 0.0
+        abortedHollowCueIdx = -1
+        hasTriggeredAnyStunt = false
 
         cdWhisper = 0.0
         cdHollow = 0.0
@@ -327,7 +354,6 @@ internal class FszMusicDirector {
         cdGravity = 0.0
         cdBand = 0.0
         cdStudio = 0.0
-        storyboardRapCooldownSec = 0.0
     }
 
     /**
@@ -395,7 +421,6 @@ internal class FszMusicDirector {
         kickRefractory = max(0.0, kickRefractory - dt)
         vocRefractory = max(0.0, vocRefractory - dt)
         highRefractory = max(0.0, highRefractory - dt)
-        storyboardRapCooldownSec = max(0.0, storyboardRapCooldownSec - dt)
         dropPunchEnv *= exp(-dt / 1.5)
         beatPulse *= exp(-dt / 0.21)
 
@@ -527,20 +552,27 @@ internal class FszMusicDirector {
                 var fastDropSnap = cue.isDropImpact
 
                 // Live real-time safety guardrails STILL protect the listener even on pre-planned cues:
-                // 1) Live Rap Veto: if a live verse suddenly raps fast, never leave HOLLOW_TWIN on!
+                // 1) Per-Cue Live Rap Veto: once rapid rap cancels a HOLLOW_TWIN cue, abort THAT ENTIRE CUE
+                //    (abortedHollowCueIdx) cleanly until playback advances to the next cue — ZERO mid-cue flicker!
+                if (cueIdx != abortedHollowCueIdx) {
+                    abortedHollowCueIdx = -1
+                }
                 if (plannedScene == FszScene.HOLLOW_TWIN) {
-                    if (vocalOnsetRateHz > 3.9 || vocalSustain < 0.34) {
-                        rapAbortSec += dt
-                    } else {
-                        rapAbortSec = max(0.0, rapAbortSec - dt * 2.0)
-                    }
-                    if (rapAbortSec >= 0.35) {
-                        storyboardRapCooldownSec = 4.0
-                        rapAbortSec = 0.0
-                    }
-                    if (storyboardRapCooldownSec > 0.0) {
+                    if (cueIdx == abortedHollowCueIdx) {
                         plannedScene = FszScene.CORE_6D
                         fastDropSnap = true
+                    } else {
+                        if (vocalOnsetRateHz > 3.9 || vocalSustain < 0.34) {
+                            rapAbortSec += dt
+                        } else {
+                            rapAbortSec = max(0.0, rapAbortSec - dt * 2.0)
+                        }
+                        if (rapAbortSec >= 0.35) {
+                            abortedHollowCueIdx = cueIdx
+                            rapAbortSec = 0.0
+                            plannedScene = FszScene.CORE_6D
+                            fastDropSnap = true
+                        }
                     }
                 } else {
                     rapAbortSec = max(0.0, rapAbortSec - dt * 2.0)
@@ -684,7 +716,8 @@ internal class FszMusicDirector {
         }
 
         // 6. Currently in CORE_6D: accumulate confirmation hysteresis across all 7 signature scenes.
-        val steadyRelax = if (sceneElapsedSeconds > 12.0) 0.85 else 1.0
+        //    Only gently relax thresholds after 22s of completely steady music (no 9-10s over-seasoning!).
+        val steadyRelax = if (sceneElapsedSeconds > 22.0) 0.88 else 1.0
         val highRatio = medHigh / medFloor
 
         val abyssCond = !isHeavySubMoment &&
@@ -750,39 +783,38 @@ internal class FszMusicDirector {
             sceneElapsedSeconds >= CORE_EMERGENCY_ABYSS_SEC &&
             dropReleaseRemaining <= 0.0
 
-        val breatherDone = sceneElapsedSeconds >= CORE_MIN_BREATHER_SEC && dropReleaseRemaining <= 0.0
+        val reqBreatherSec = if (hasTriggeredAnyStunt) CORE_MIN_BREATHER_SEC else CORE_INITIAL_BREATHER_SEC
+        val breatherDone = sceneElapsedSeconds >= reqBreatherSec && dropReleaseRemaining <= 0.0
         if (urgentAbyss) {
             transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false)
         } else if (breatherDone) {
             val triggered = when {
-                confirmAbyss >= 0.70 -> { transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false); true }
-                confirmUnderwater >= 0.72 -> { transitionTo(FszScene.UNDERWATER_DIVE, isDropRelease = false); true }
-                confirmHollow >= 0.68 -> { transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false); true }
-                confirmWhisper >= 0.72 -> { transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false); true }
-                confirmBand >= 0.80 -> { transitionTo(FszScene.BAND_SURROUND, isDropRelease = false); true }
-                confirmGravity >= 0.65 -> { transitionTo(FszScene.BEAT_GRAVITY, isDropRelease = false); true }
-                confirmStudio >= 0.75 -> { transitionTo(FszScene.STUDIO_MONITORS, isDropRelease = false); true }
+                confirmAbyss >= 0.75 -> { transitionTo(FszScene.ABYSS_VACUUM, isDropRelease = false); true }
+                confirmUnderwater >= 0.78 -> { transitionTo(FszScene.UNDERWATER_DIVE, isDropRelease = false); true }
+                confirmHollow >= 0.74 -> { transitionTo(FszScene.HOLLOW_TWIN, isDropRelease = false); true }
+                confirmWhisper >= 0.78 -> { transitionTo(FszScene.WHISPER_RUSH, isDropRelease = false); true }
+                confirmBand >= 0.85 -> { transitionTo(FszScene.BAND_SURROUND, isDropRelease = false); true }
+                confirmGravity >= 0.70 -> { transitionTo(FszScene.BEAT_GRAVITY, isDropRelease = false); true }
+                confirmStudio >= 0.80 -> { transitionTo(FszScene.STUDIO_MONITORS, isDropRelease = false); true }
                 else -> false
             }
 
-            // Live reactive anti-boredom guard (even if a track could not be pre-scanned):
-            // if continuous music stays flat in CORE_6D for >12.5s (e.g., flat wall-to-wall ballad),
-            // rotate artfully among contextually safe scenes instead of staying frozen!
-            if (!triggered && sceneElapsedSeconds >= 12.5 && !isHeavySubMoment && total > 0.015) {
+            // Gentle long-plateau guard (ONLY after 24s of completely flat audio when no storyboard exists):
+            if (!triggered && sceneElapsedSeconds >= 24.0 && !isHeavySubMoment && total > 0.015) {
                 val safePalette = ArrayList<FszScene>(4)
-                if (!isFastRapOrPercussive && vocalDominance >= 0.22 && vocalSustain >= 0.50 && cdHollow <= 0.0) {
+                if (!isFastRapOrPercussive && vocalDominance >= 0.24 && midDominance >= 0.60 && vocalSustain >= 0.54 && cdHollow <= 0.0) {
                     safePalette.add(FszScene.HOLLOW_TWIN)
                 }
-                if (vocalDominance >= 0.18 && cdBand <= 0.0) {
+                if (vocalDominance >= 0.20 && cdBand <= 0.0) {
                     safePalette.add(FszScene.BAND_SURROUND)
                 }
-                if (vocalDominance >= 0.20 && kickRateHz < 1.8 && relEnergy <= 1.05 && cdWhisper <= 0.0) {
+                if (vocalDominance >= 0.22 && kickRateHz < 1.75 && relEnergy <= 0.96 && cdWhisper <= 0.0) {
                     safePalette.add(FszScene.WHISPER_RUSH)
                 }
-                if (midDominance < 0.64 && kickRateHz < 2.0 && cdStudio <= 0.0) {
+                if (midDominance < 0.62 && kickRateHz < 1.9 && cdStudio <= 0.0) {
                     safePalette.add(FszScene.STUDIO_MONITORS)
                 }
-                if (kickRateHz >= 1.25 && cdGravity <= 0.0) {
+                if (kickRateHz >= 1.35 && cdGravity <= 0.0) {
                     safePalette.add(FszScene.BEAT_GRAVITY)
                 }
                 if (safePalette.isNotEmpty()) {
@@ -819,6 +851,7 @@ internal class FszMusicDirector {
             dropReleaseRemaining = 0.85
         }
         if (next != FszScene.CORE_6D) {
+            hasTriggeredAnyStunt = true
             confirmWhisper = 0.0; confirmHollow = 0.0; confirmAbyss = 0.0
             confirmUnderwater = 0.0; confirmGravity = 0.0; confirmBand = 0.0; confirmStudio = 0.0
         }
@@ -833,7 +866,6 @@ internal class FszMusicDirector {
         confirmGravity = max(0.0, confirmGravity - decay)
         confirmBand = max(0.0, confirmBand - decay)
         confirmStudio = max(0.0, confirmStudio - decay)
-        rapAbortSec = max(0.0, rapAbortSec - decay)
     }
 
     private fun updateSmoothWeights(
@@ -850,13 +882,23 @@ internal class FszMusicDirector {
         val tBand = if (activeScene == FszScene.BAND_SURROUND) 1.0 else 0.0
         val tStudio = if (activeScene == FszScene.STUDIO_MONITORS) 1.0 else 0.0
 
+        // Scene-tailored transition choreography:
+        // - Drop release snaps clean in 0.13s (>99% clear by Beat 1 after 0.70s pre-drop lead!)
+        // - Studio Solo & Beat Gravity lock in decisively (0.48s)
+        // - Underwater plunges smoothly (0.65s); Whisper/Band embrace gently (0.85s)
+        // - Hollow Twin choir swells organically (0.98s); Abyss pulls slowly into the void (1.30s)
         val tau = when {
             isManualLock -> 0.42
-            dropReleaseRemaining > 0.0 && activeScene == FszScene.CORE_6D -> 0.30
-            activeScene == FszScene.CORE_6D -> 0.78
-            activeScene == FszScene.ABYSS_VACUUM -> 1.10
+            dropReleaseRemaining > 0.0 && activeScene == FszScene.CORE_6D -> 0.13
+            activeScene == FszScene.CORE_6D -> 0.88
+            activeScene == FszScene.STUDIO_MONITORS -> 0.48
+            activeScene == FszScene.BEAT_GRAVITY -> 0.48
             activeScene == FszScene.UNDERWATER_DIVE -> 0.65
-            else -> 1.02
+            activeScene == FszScene.BAND_SURROUND -> 0.85
+            activeScene == FszScene.WHISPER_RUSH -> 0.85
+            activeScene == FszScene.HOLLOW_TWIN -> 0.98
+            activeScene == FszScene.ABYSS_VACUUM -> 1.30
+            else -> 0.95
         }
         val a = alpha(dt, tau)
         var c = wCore + a * (tCore - wCore)
@@ -880,6 +922,7 @@ internal class FszMusicDirector {
         wBeatGravity = gr; wBandSurround = ba; wStudioMonitors = st
 
         // Inside ABYSS_VACUUM: stays deeply pulled-in during manual audition, breathes gracefully in Auto!
+        // On Drop release, snaps abyssBreath back to 0.0 with tau=0.13s so Beat 1 sub-bass is 99%+ unobstructed!
         val targetAbyssBreath = if (activeScene == FszScene.ABYSS_VACUUM) {
             if (isManualLock) {
                 1.0
@@ -894,7 +937,8 @@ internal class FszMusicDirector {
         } else {
             0.0
         }
-        abyssBreath += alpha(dt, 0.55) * (targetAbyssBreath - abyssBreath)
+        val abyssBreathTau = if (dropReleaseRemaining > 0.0 && targetAbyssBreath == 0.0) 0.13 else 0.55
+        abyssBreath += alpha(dt, abyssBreathTau) * (targetAbyssBreath - abyssBreath)
 
         // Exact 1.0x outer orbit cycle for every rotating scene; 0.0x freeze for stationary stages!
         val targetSpeed = when (activeScene) {
@@ -902,7 +946,7 @@ internal class FszMusicDirector {
             else -> (1.0 - (wHollowTwin + wStudioMonitors)).coerceIn(0.0, 1.0)
         }
         val speedTau = when {
-            dropReleaseRemaining > 0.0 -> 0.24
+            dropReleaseRemaining > 0.0 -> 0.14
             isManualLock -> 0.30
             else -> 0.45
         }

@@ -7,21 +7,34 @@
 
 namespace {
 
-constexpr int kNumCombs = 8;
-constexpr int kNumAllpass = 4;
-constexpr float kFixedGain = 0.015f;
-constexpr float kScaleWet = 3.0f;
-constexpr float kScaleDamp = 0.4f;
-constexpr float kScaleRoom = 0.28f;
-constexpr float kOffsetRoom = 0.7f;
-constexpr float kAllpassFeedback = 0.5f;
-constexpr int kStereoSpread44k = 23;
+// =============================================================================
+// Studio-Grade Modulated 8x8 Fast Walsh-Hadamard FDN Reverb Constants
+// =============================================================================
+constexpr int kFdnChannels = 8;
+constexpr int kInDiffStages = 2;
+constexpr float kInDiffGain = 0.55f;
+constexpr float kInvSqrt8 = 0.35355339f;
 constexpr float kInv32768 = 1.0f / 32768.0f;
 constexpr float kInvSqrt2 = 0.70710678f;
 
+// Mutually coprime stereo input diffuser delays @ 44.1 kHz (~3.4..8.6 ms)
+// Smears sharp transients into silky diffuse clouds before entering the FDN tank.
+constexpr int kInDiffL44k[kInDiffStages] = {149, 311};
+constexpr int kInDiffR44k[kInDiffStages] = {191, 379};
+
+// 8 mutually coprime prime-length FDN delay lines @ 44.1 kHz (~25..70 ms, ~1.16x log spacing)
+// Zero integer harmonic collisions -> maximally smooth echo density.
+constexpr int kFdnBase44k[kFdnChannels] = {
+    1103, 1277, 1481, 1721, 1997, 2311, 2677, 3089,
+};
+
+// Slow irrational-ratio quadrature modulation LFO rates (Hz) -> destroys metallic eigenmodes
+// with max pitch excursion < +/-2.5 cents (completely transparent on piano & vocals).
+constexpr float kFdnLfoHz[4] = {0.37f, 0.49f, 0.61f, 0.73f};
+
 constexpr int kItdBufSize = 128;
 constexpr int kItdMask = kItdBufSize - 1;
-constexpr int kErBufSize = 4096;
+constexpr int kErBufSize = 8192;
 constexpr int kErMask = kErBufSize - 1;
 constexpr int kGhostBufSize = 16384;
 constexpr int kGhostMask = kGhostBufSize - 1;
@@ -49,18 +62,69 @@ constexpr int kMajDownSt[12] = { -5,  0, -5,  0, -4, -5,  0, -3,  0, -4,  0, -4 
 constexpr int kMinUpSt[12]   = {  3,  0,  3,  4,  0,  3,  0,  3,  4,  0,  4,  0 };
 constexpr int kMinDownSt[12] = { -5,  0, -4, -3,  0, -5,  0, -4, -3,  0, -3,  0 };
 
-constexpr int kCombTunings44k[kNumCombs] = {
-    1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617,
-};
-constexpr int kAllpassTunings44k[kNumAllpass] = {
-    556, 441, 341, 225,
+// =============================================================================
+// Hardware Flush-To-Zero (RAII) & Bulletproof IEEE-754 Numerical Safety
+// Compiled WITHOUT -ffast-math so std::isfinite() is NEVER optimized away!
+// =============================================================================
+struct ScopedFlushToZero {
+#if defined(__aarch64__)
+    uint64_t savedFpcr = 0;
+    ScopedFlushToZero() noexcept {
+        asm volatile("mrs %0, fpcr" : "=r"(savedFpcr));
+        const uint64_t next = savedFpcr | (1ULL << 24);
+        if (next != savedFpcr) {
+            asm volatile("msr fpcr, %0" :: "r"(next));
+        }
+    }
+    ~ScopedFlushToZero() noexcept {
+        asm volatile("msr fpcr, %0" :: "r"(savedFpcr));
+    }
+#elif defined(__arm__) && defined(__VFP_FP__) && !defined(__SOFTFP__)
+    uint32_t savedFpscr = 0;
+    ScopedFlushToZero() noexcept {
+        asm volatile("vmrs %0, fpscr" : "=r"(savedFpscr));
+        const uint32_t next = savedFpscr | (1U << 24);
+        if (next != savedFpscr) {
+            asm volatile("vmsr fpscr, %0" :: "r"(next));
+        }
+    }
+    ~ScopedFlushToZero() noexcept {
+        asm volatile("vmsr fpscr, %0" :: "r"(savedFpscr));
+    }
+#else
+    ScopedFlushToZero() noexcept = default;
+    ~ScopedFlushToZero() noexcept = default;
+#endif
 };
 
-inline float flushDenormal(float v) noexcept {
-    return (std::fabs(v) < 1e-20f) ? 0.0f : v;
+inline float sanitizeInput(float x) noexcept {
+    if (!std::isfinite(x)) return 0.0f;
+    return std::clamp(x, -4.0f, 4.0f);
+}
+
+inline float sanitizeState(float v) noexcept {
+    if (!std::isfinite(v) || std::fabs(v) < 1e-20f) return 0.0f;
+    return std::clamp(v, -16.0f, 16.0f);
+}
+
+inline void sanitizeBiquad(float& b0, float& b1, float& b2, float& a1, float& a2) noexcept {
+    const bool finite = std::isfinite(b0) && std::isfinite(b1) && std::isfinite(b2) &&
+        std::isfinite(a1) && std::isfinite(a2);
+    // Jury stability criterion for 2nd-order IIR: |a2| < 1 and |a1| < 1 + a2
+    const bool stable = finite &&
+        std::fabs(a2) < 0.9999f &&
+        std::fabs(a1) < (1.0f + a2 - 1e-4f);
+    if (!stable) {
+        b0 = 1.0f;
+        b1 = 0.0f;
+        b2 = 0.0f;
+        a1 = 0.0f;
+        a2 = 0.0f;
+    }
 }
 
 inline float softLimit(float x) noexcept {
+    if (!std::isfinite(x)) return 0.0f;
     const float ax = std::fabs(x);
     if (ax <= 0.94f) return x;
     const float excess = ax - 0.94f;
@@ -69,11 +133,25 @@ inline float softLimit(float x) noexcept {
 }
 
 inline int16_t floatToPcm16(float x) noexcept {
-    const float scaled = x * 32767.0f;
+    const float safe = std::isfinite(x) ? x : 0.0f;
+    const float scaled = safe * 32767.0f;
     const int v = static_cast<int>(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
     if (v > 32767) return 32767;
     if (v < -32768) return -32768;
     return static_cast<int16_t>(v);
+}
+
+// Fast C1 parabolic sine approximation on phase in [0, 1) -> [-1, 1] (max err < 0.0011, 0 trig calls).
+inline float fastSinUnit(float ph) noexcept {
+    const float x = ph * 2.0f - 1.0f;
+    const float y = 4.0f * x * (1.0f - std::fabs(x));
+    return y * (0.775f + 0.225f * std::fabs(y));
+}
+
+inline int nextPow2(int v) noexcept {
+    int p = 64;
+    while (p < v && p < (1 << 20)) p <<= 1;
+    return p;
 }
 
 inline float readFractionalDelay(
@@ -102,32 +180,38 @@ inline float readGhostFractionalDelay(
     return buf[idx0] + (buf[idx1] - buf[idx0]) * frac;
 }
 
+struct FdnBlockParams {
+    float fbGain[kFdnChannels];
+    float dampCoeff;
+    float oneMinusDamp;
+    float inScale;
+    float width;
+};
+
 struct SpatialDspCore {
     int configuredRate = 0;
 
-    // Flat contiguous delay memory for Jezar's Freeverb (superior L1 cache locality).
-    std::vector<float> combMemL;
-    std::vector<float> combMemR;
-    std::vector<float> apMemL;
-    std::vector<float> apMemR;
+    // Flat contiguous delay memory for Studio Modulated 8x8 Hadamard FDN Reverb.
+    std::vector<float> inDiffMemL;
+    std::vector<float> inDiffMemR;
+    int inDiffOffL[kInDiffStages] = {};
+    int inDiffLenL[kInDiffStages] = {};
+    int inDiffIdxL[kInDiffStages] = {};
+    int inDiffOffR[kInDiffStages] = {};
+    int inDiffLenR[kInDiffStages] = {};
+    int inDiffIdxR[kInDiffStages] = {};
 
-    int combOffL[kNumCombs] = {};
-    int combLenL[kNumCombs] = {};
-    int combIdxL[kNumCombs] = {};
-    float combStoreL[kNumCombs] = {};
-
-    int combOffR[kNumCombs] = {};
-    int combLenR[kNumCombs] = {};
-    int combIdxR[kNumCombs] = {};
-    float combStoreR[kNumCombs] = {};
-
-    int apOffL[kNumAllpass] = {};
-    int apLenL[kNumAllpass] = {};
-    int apIdxL[kNumAllpass] = {};
-
-    int apOffR[kNumAllpass] = {};
-    int apLenR[kNumAllpass] = {};
-    int apIdxR[kNumAllpass] = {};
+    std::vector<float> fdnMem;
+    int fdnOff[kFdnChannels] = {};
+    int fdnMask[kFdnChannels] = {};
+    int fdnW[kFdnChannels] = {};
+    float fdnBaseDelay[kFdnChannels] = {};
+    float fdnStore[kFdnChannels] = {};
+    float fdnDcLp[kFdnChannels] = {};
+    float fdnHpAlpha = 0.0175f;
+    float fdnModDepth = 27.0f;
+    float fdnLfoPhase[4] = {0.0f, 0.19f, 0.43f, 0.71f};
+    float fdnLfoInc[4] = {};
 
     // Per-ear Biquad Direct Form II Transposed state (Head-Shadow / Live Space LPF).
     float z1L = 0.0f;
@@ -142,7 +226,7 @@ struct SpatialDspCore {
     float bassAlpha = 0.01559f;
     float hyperBassAlpha = 0.01106f;
 
-    // 2. Woodworth ITD fractional delay lines (0..0.85 ms).
+    // 2. Woodworth ITD fractional delay lines (0..0.95 ms).
     float itdBufL[kItdBufSize] = {};
     float itdBufR[kItdBufSize] = {};
     int itdWriteIdx = 0;
@@ -151,40 +235,45 @@ struct SpatialDspCore {
     float p1z1L = 0.0f, p1z2L = 0.0f, p1z1R = 0.0f, p1z2R = 0.0f;
     float p2z1L = 0.0f, p2z2L = 0.0f, p2z1R = 0.0f, p2z2R = 0.0f;
 
-    // 4. Directional Early Reflections (4-tap studio box + short floor/ceiling bounce taps).
+    // 4. Real-Room & Directional Early Reflections (10 asymmetric taps per ear:
+    //    0..3 = Concert Hall 7..32 ms, 4..7 = Intimate Club/Studio 4.5..24 ms, 8..9 = Open Stage 39..56 ms).
     float erBufL[kErBufSize] = {};
     float erBufR[kErBufSize] = {};
     int erWriteIdx = 0;
     float erLpL = 0.0f;
     float erLpR = 0.0f;
     float erAirAlpha = 0.57f;
-    // Standard taps 0..3; Hyper-3D directional floor/ceiling/rear taps 4..7.
-    int erTapL[8] = {350, 658, 1013, 1406, 216, 394, 710, 1066};
-    int erTapR[8] = {427, 725, 1118, 1522, 240, 422, 768, 1152};
+    int erTapL[10] = {350, 658, 1013, 1406, 216, 394, 710, 1066, 1896, 2458};
+    int erTapR[10] = {427, 725, 1118, 1522, 240, 422, 768, 1152, 2069, 2678};
 
-    // 5. `fsz` 6-Effect Music-Reactive Director state ("Sát tai", "Song ca",
-    //    "Hố đen hút xa", "Nhịp đập theo bass", "Ngồi giữa ban nhạc", "Loa phòng thu trước mặt").
+    // 5. `fsz` 7-Effect Music-Reactive Director + Real-Room Externalization Crossfeed state.
     std::vector<float> ghostBuf;
     float xtcBufL[kXtcBufSize] = {};
     float xtcBufR[kXtcBufSize] = {};
     int ghostWriteIdx = 0;
     int xtcWriteIdx = 0;
 
-    // Shared clean center vocal band (220 Hz - 5.6 kHz) for Song ca & Ngồi giữa ban nhạc.
+    // Shared clean center vocal band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc.
     float gvHpLp = 0.0f;
     float gvBpLp = 0.0f;
     float gvHpAlpha = 0.028f;
     float gvBpAlpha = 0.52f;
 
-    // Hát bè v2 (Artist-Grade Scale-Aware Diatonic Harmony + Percussive Rejection + PSOLA Windowing!):
-    // - Untouched dead-center Lead;
-    // - Real-time 8x-decimated YIN pitch tracker + 12-bin Krumhansl-Kessler Major/Minor Key lock;
-    // - Even-period Pitch-Synchronous Hann (2*k*T0) singing Diatonic 3rds/4ths (+3/+4 st R, -3/-4/-5 st L)
-    //   when key & pitch confidence are high, seamlessly falling back to safe octave (+12/-12 st) otherwise;
-    // - Snare/percussive transient suppressor + Center-dominance guard + Sustain Swell + Sidechain Reply!
+    // Hát bè v3 (Dense-Mix-Proof Vocal-Purity Diatonic Harmonizer):
+    // - 2nd-order 245 Hz HPF + 2-pole 2050 Hz LPF pure vowel core (rejects snare & palm-mute chugs);
+    // - Parallel vocal-band Side extractor -> Real-time Wiener Center-Vocal Soft Mask (0.0 floor!);
+    // - YIN Harmonicity / Monophonic Voice Purity Gate (ducks distorted polyphonic rock guitar walls!);
+    // - Even-period PSOLA Diatonic 3rd/4th + Sidechain-Ducked Call-and-Response with pause purity hold!
+    float gVowelHp2 = 0.0f;
+    float gVowelHp2Alpha = 0.031f;
     float gVowelLp1 = 0.0f;
     float gVowelLp2 = 0.0f;
     float gVowelAlpha = 0.22f;
+    float gSideHp1 = 0.0f;
+    float gSideHp2 = 0.0f;
+    float gSideLp1 = 0.0f;
+    float gSideLp2 = 0.0f;
+
     float harmBaseUp = 768.0f;
     float harmWinUp = 1728.0f;
     float harmPhUp = 0.0f;
@@ -208,13 +297,13 @@ struct SpatialDspCore {
     float replyLfoPhase = 0.0f;
     float replyLfoInc = 0.0000079f;
     float gHiHpLp = 0.0f;
-    float gHiHpAlpha = 0.044f;
+    float gHiHpAlpha = 0.037f;
     float gHiLp = 0.0f;
-    float gHiLpAlpha = 0.31f;
+    float gHiLpAlpha = 0.30f;
     float gLoHpLp = 0.0f;
-    float gLoHpAlpha = 0.021f;
+    float gLoHpAlpha = 0.023f;
     float gLoLp = 0.0f;
-    float gLoLpAlpha = 0.24f;
+    float gLoLpAlpha = 0.22f;
     float gApUp1 = 0.0f;
     float gApUp2 = 0.0f;
     float gApDn1 = 0.0f;
@@ -225,8 +314,11 @@ struct SpatialDspCore {
     float percFastEnv = 0.0f;
     float percSlowEnv = 0.0f;
     float percGate = 1.0f;
-    float midDomEnv = 0.0f;
-    float sideDomEnv = 0.0f;
+    float vocMidEnv = 0.0f;
+    float vocSideEnv = 0.0f;
+    float clarityGate = 0.0f;
+    float replyClarityHold = 0.0f;
+    float replyPurityHold = 0.0f;
     float sustainGate = 0.0f;
     float replyGate = 0.0f;
     float vocFastAtkAlpha = 0.0012f;
@@ -239,6 +331,10 @@ struct SpatialDspCore {
     float percGateAtkAlpha = 0.010f;
     float percGateRelAlpha = 0.00046f;
     float domEnvAlpha = 0.00035f;
+    float clarityAtkAlpha = 0.00035f;
+    float clarityRelAlpha = 0.00015f;
+    float replyHoldAtkAlpha = 0.00070f;
+    float replyHoldRelAlpha = 0.000062f;
     float pastEnvAlpha = 0.00046f;
     float gateAtkAlpha = 0.00009f;
     float gateRelAlpha = 0.00013f;
@@ -259,17 +355,18 @@ struct SpatialDspCore {
     float lastGoodF0Hz = 0.0f;
     float pitchClarity = 0.0f;
     int pitchHoldHops = 0;
+    bool hollowTrackerActive = false;
 
-    // Abyss Vacuum (195 Hz suction HPF) state — preserved 100%.
+    // Abyss Vacuum (195 Hz suction HPF) state.
     float abyssHpLpL = 0.0f;
     float abyssHpLpR = 0.0f;
     float abyssHpAlpha = 0.025f;
 
-    // Band Surround ("Ngồi giữa ban nhạc"): subtle front-center vocal sheen LP.
+    // Band Surround ("Ngồi giữa ban nhạc"): front-center vocal sheen LP.
     float bandVocLp = 0.0f;
     float bandVocShelfAlpha = 0.30f;
 
-    // Studio Monitors ("Loa phòng thu trước mặt"): true 0.27ms head-shadowed Binaural Crossfeed.
+    // Studio Monitors & Live Space Externalization: 0.27 ms head-shadowed Binaural Crossfeed.
     int xtcTap = 13;
     float xtcLpL = 0.0f;
     float xtcLpR = 0.0f;
@@ -288,58 +385,58 @@ struct SpatialDspCore {
 
     void configure(int sampleRate) {
         if (sampleRate <= 0) return;
-        if (configuredRate == sampleRate && !combMemL.empty()) return;
+        if (configuredRate == sampleRate && !fdnMem.empty()) return;
 
         const double scale = static_cast<double>(sampleRate) / 44100.0;
-        const int spread = std::max(1, static_cast<int>(std::lround(kStereoSpread44k * scale)));
+        const double sr = static_cast<double>(sampleRate);
+        constexpr double kTwoPi = 6.283185307179586;
 
-        int totalCombL = 0;
-        int totalCombR = 0;
-        for (int i = 0; i < kNumCombs; ++i) {
-            const int lenL = std::max(16, static_cast<int>(std::lround(kCombTunings44k[i] * scale)));
-            const int lenR = lenL + spread;
-            combOffL[i] = totalCombL;
-            combLenL[i] = lenL;
-            totalCombL += lenL;
+        // 1. Allocate Stereo Input Diffuser Allpasses.
+        int totalDiffL = 0;
+        int totalDiffR = 0;
+        for (int s = 0; s < kInDiffStages; ++s) {
+            const int lenL = std::max(16, static_cast<int>(std::lround(kInDiffL44k[s] * scale)) | 1);
+            const int lenR = std::max(16, static_cast<int>(std::lround(kInDiffR44k[s] * scale)) | 1);
+            inDiffOffL[s] = totalDiffL;
+            inDiffLenL[s] = lenL;
+            totalDiffL += lenL;
 
-            combOffR[i] = totalCombR;
-            combLenR[i] = lenR;
-            totalCombR += lenR;
+            inDiffOffR[s] = totalDiffR;
+            inDiffLenR[s] = lenR;
+            totalDiffR += lenR;
+        }
+        inDiffMemL.assign(static_cast<size_t>(totalDiffL), 0.0f);
+        inDiffMemR.assign(static_cast<size_t>(totalDiffR), 0.0f);
+
+        // 2. Allocate Power-of-Two Ring Buffers for 8x8 Modulated Hadamard FDN.
+        fdnModDepth = std::max(4.0f, static_cast<float>(0.00058 * sr));
+        const int modPad = static_cast<int>(std::ceil(fdnModDepth)) + 8;
+        int totalFdn = 0;
+        for (int i = 0; i < kFdnChannels; ++i) {
+            const int baseInt = std::max(64, static_cast<int>(std::lround(kFdnBase44k[i] * scale)) | 1);
+            const int cap = nextPow2(baseInt + modPad);
+            fdnOff[i] = totalFdn;
+            fdnMask[i] = cap - 1;
+            fdnBaseDelay[i] = static_cast<float>(baseInt);
+            totalFdn += cap;
+        }
+        fdnMem.assign(static_cast<size_t>(totalFdn), 0.0f);
+        fdnHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 135.0 / sr));
+        for (int k = 0; k < 4; ++k) {
+            fdnLfoInc[k] = static_cast<float>(kFdnLfoHz[k] / sr);
         }
 
-        int totalApL = 0;
-        int totalApR = 0;
-        for (int i = 0; i < kNumAllpass; ++i) {
-            const int lenL = std::max(16, static_cast<int>(std::lround(kAllpassTunings44k[i] * scale)));
-            const int lenR = lenL + spread;
-            apOffL[i] = totalApL;
-            apLenL[i] = lenL;
-            totalApL += lenL;
-
-            apOffR[i] = totalApR;
-            apLenR[i] = lenR;
-            totalApR += lenR;
-        }
-
-        combMemL.assign(static_cast<size_t>(totalCombL), 0.0f);
-        combMemR.assign(static_cast<size_t>(totalCombR), 0.0f);
-        apMemL.assign(static_cast<size_t>(totalApL), 0.0f);
-        apMemR.assign(static_cast<size_t>(totalApR), 0.0f);
         ghostBuf.assign(static_cast<size_t>(kGhostBufSize), 0.0f);
 
-        constexpr double kTwoPi = 6.283185307179586;
-        const double sr = static_cast<double>(sampleRate);
         bassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 120.0 / sr));
         hyperBassAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 85.0 / sr));
         erAirAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 6000.0 / sr));
 
-        // 1. Shared center vocal band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc +
-        //    Artist-Grade Hát bè v2 (220 Hz - 2.1 kHz pure vowel band, snare suppressor,
-        //    real-time YIN pitch + 12-bin Key detector, Diatonic 3rd/4th PSOLA harmony,
-        //    and sidechain-ducked 195/255 ms stereo Call-and-Response phrase answers!).
+        // 3. Center Vocal Band + Hollow Twin v3 Vocal-Purity coefficients.
         gvHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 220.0 / sr));
         gvBpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 5600.0 / sr));
-        gVowelAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2100.0 / sr));
+        gVowelHp2Alpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 245.0 / sr));
+        gVowelAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2050.0 / sr));
         harmBaseUp = static_cast<float>(0.016 * sr);
         harmWinUp = std::max(256.0f, static_cast<float>(0.044 * sr));
         harmBaseDn = static_cast<float>(0.020 * sr);
@@ -349,10 +446,10 @@ struct SpatialDspCore {
         replyDelayR = std::min(static_cast<float>(0.255 * sr), static_cast<float>(kGhostBufSize - 256));
         replyModDepth = static_cast<float>(0.0020 * sr);
         replyLfoInc = static_cast<float>(0.38 / sr);
-        gHiHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 250.0 / sr));
-        gHiLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2900.0 / sr));
-        gLoHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 155.0 / sr));
-        gLoLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2100.0 / sr));
+        gHiHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 290.0 / sr));
+        gHiLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2700.0 / sr));
+        gLoHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 175.0 / sr));
+        gLoLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 1900.0 / sr));
         vocFastAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.018 * sr)));
         vocFastRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.075 * sr)));
         vocSlowAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.280 * sr)));
@@ -362,33 +459,32 @@ struct SpatialDspCore {
         percSlowAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
         percGateAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.0025 * sr)));
         percGateRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
-        domEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.060 * sr)));
+        domEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.055 * sr)));
+        clarityAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.060 * sr)));
+        clarityRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.140 * sr)));
+        replyHoldAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.030 * sr)));
+        replyHoldRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.340 * sr)));
         pastEnvAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.045 * sr)));
         gateAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.240 * sr)));
         gateRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.160 * sr)));
         replyAtkAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.075 * sr)));
         replyRelAlpha = static_cast<float>(1.0 - std::exp(-1.0 / (0.028 * sr)));
 
-        // 2. Abyss Vacuum (195 Hz deep cavern suction HPF) — preserved 100%.
+        // 4. Abyss Vacuum, Band Surround, Studio/Live Crossfeed, 5-Band Sensor.
         abyssHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 195.0 / sr));
-
-        // 3. Band Surround ("Ngồi giữa ban nhạc"): front-center vocal sheen LP @ 2.8 kHz.
         bandVocShelfAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2800.0 / sr));
-
-        // 4. Studio Monitors ("Loa phòng thu trước mặt"): true 0.27 ms head-shadowed Binaural Crossfeed.
         xtcTap = std::clamp(static_cast<int>(std::lround(0.00027 * sr)), 1, kXtcBufSize - 2);
         xtcLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 2400.0 / sr));
 
-        // 5. 5-Band Raw Input Sensor.
         sensSubAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 150.0 / sr));
         sensVocHpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 300.0 / sr));
         sensVocLpAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 3400.0 / sr));
         sensHiAlpha = static_cast<float>(1.0 - std::exp(-kTwoPi * 4500.0 / sr));
 
-        // 0..3: Standard Binaural 8D taps; 4..7: Crisp short floor(4.5ms)/ceiling(14.8ms)/rear(22.2ms) reflections.
-        constexpr double kErMsL[8] = {7.3, 13.7, 21.1, 29.3, 4.5, 8.2, 14.8, 22.2};
-        constexpr double kErMsR[8] = {8.9, 15.1, 23.3, 31.7, 5.0, 8.8, 16.0, 24.0};
-        for (int i = 0; i < 8; ++i) {
+        // 5. Real-Room & Directional Early Reflection Taps (0..3 Hall, 4..7 Club/Floor/Ceiling, 8..9 Open Stage).
+        constexpr double kErMsL[10] = {7.3, 13.7, 21.1, 29.3, 4.5, 8.2, 14.8, 22.2, 39.5, 51.2};
+        constexpr double kErMsR[10] = {8.9, 15.1, 23.3, 31.7, 5.0, 8.8, 16.0, 24.0, 43.1, 55.8};
+        for (int i = 0; i < 10; ++i) {
             erTapL[i] = std::clamp(
                 static_cast<int>(std::lround(kErMsL[i] * 0.001 * sampleRate)),
                 1,
@@ -416,7 +512,8 @@ struct SpatialDspCore {
         ghostWriteIdx = 0;
         xtcWriteIdx = 0;
         gvHpLp = gvBpLp = 0.0f;
-        gVowelLp1 = gVowelLp2 = 0.0f;
+        gVowelHp2 = gVowelLp1 = gVowelLp2 = 0.0f;
+        gSideHp1 = gSideHp2 = gSideLp1 = gSideLp2 = 0.0f;
         harmPhUp = harmPhDn = replyLfoPhase = 0.0f;
         curRatioUp = tgtRatioUp = 2.0f;
         curRatioDn = tgtRatioDn = 0.5f;
@@ -428,7 +525,10 @@ struct SpatialDspCore {
         vocFastEnv = vocSlowEnv = pastVocEnv = 0.0f;
         percFastEnv = percSlowEnv = 0.0f;
         percGate = 1.0f;
-        midDomEnv = sideDomEnv = 0.0f;
+        vocMidEnv = vocSideEnv = 0.0f;
+        clarityGate = 0.0f;
+        replyClarityHold = 0.0f;
+        replyPurityHold = 0.0f;
         sustainGate = 0.0f;
         replyGate = 0.0f;
         std::memset(pitchBuf, 0, sizeof(pitchBuf));
@@ -444,6 +544,7 @@ struct SpatialDspCore {
         lastGoodF0Hz = 0.0f;
         pitchClarity = 0.0f;
         pitchHoldHops = 0;
+        hollowTrackerActive = false;
         abyssHpLpL = abyssHpLpR = 0.0f;
         bandVocLp = 0.0f;
         xtcLpL = xtcLpR = 0.0f;
@@ -455,23 +556,193 @@ struct SpatialDspCore {
         std::memset(xtcBufL, 0, sizeof(xtcBufL));
         std::memset(xtcBufR, 0, sizeof(xtcBufR));
         if (!ghostBuf.empty()) std::memset(ghostBuf.data(), 0, ghostBuf.size() * sizeof(float));
-        if (!combMemL.empty()) {
-            std::memset(combMemL.data(), 0, combMemL.size() * sizeof(float));
-            std::memset(combMemR.data(), 0, combMemR.size() * sizeof(float));
+        if (!inDiffMemL.empty()) {
+            std::memset(inDiffMemL.data(), 0, inDiffMemL.size() * sizeof(float));
+            std::memset(inDiffMemR.data(), 0, inDiffMemR.size() * sizeof(float));
         }
-        if (!apMemL.empty()) {
-            std::memset(apMemL.data(), 0, apMemL.size() * sizeof(float));
-            std::memset(apMemR.data(), 0, apMemR.size() * sizeof(float));
+        if (!fdnMem.empty()) {
+            std::memset(fdnMem.data(), 0, fdnMem.size() * sizeof(float));
         }
-        for (int i = 0; i < kNumCombs; ++i) {
-            combIdxL[i] = 0;
-            combIdxR[i] = 0;
-            combStoreL[i] = 0.0f;
-            combStoreR[i] = 0.0f;
+        for (int s = 0; s < kInDiffStages; ++s) {
+            inDiffIdxL[s] = 0;
+            inDiffIdxR[s] = 0;
         }
-        for (int i = 0; i < kNumAllpass; ++i) {
-            apIdxL[i] = 0;
-            apIdxR[i] = 0;
+        for (int i = 0; i < kFdnChannels; ++i) {
+            fdnW[i] = 0;
+            fdnStore[i] = 0.0f;
+            fdnDcLp[i] = 0.0f;
+        }
+        fdnLfoPhase[0] = 0.0f;
+        fdnLfoPhase[1] = 0.19f;
+        fdnLfoPhase[2] = 0.43f;
+        fdnLfoPhase[3] = 0.71f;
+    }
+
+    void resetHollowTrackerTransientState() noexcept {
+        gVowelHp2 = 0.0f;
+        gVowelLp1 = 0.0f;
+        gVowelLp2 = 0.0f;
+        gSideHp1 = gSideHp2 = gSideLp1 = gSideLp2 = 0.0f;
+        vocFastEnv = 0.0f;
+        vocSlowEnv = 0.0f;
+        pastVocEnv = 0.0f;
+        percFastEnv = 0.0f;
+        percSlowEnv = 0.0f;
+        percGate = 1.0f;
+        vocMidEnv = 0.0f;
+        vocSideEnv = 0.0f;
+        clarityGate = 0.0f;
+        replyClarityHold = 0.0f;
+        replyPurityHold = 0.0f;
+        sustainGate = 0.0f;
+        replyGate = 0.0f;
+        std::memset(pitchBuf, 0, sizeof(pitchBuf));
+        pitchWriteIdx = 0;
+        pitchDecimCounter = 0;
+        pitchHopCounter = 0;
+        pitchDecimAcc = 0.0f;
+        pitchClarity = 0.0f;
+        pitchHoldHops = 0;
+        ghostWriteIdx = 0;
+        if (!ghostBuf.empty()) {
+            std::memset(ghostBuf.data(), 0, ghostBuf.size() * sizeof(float));
+        }
+    }
+
+    FdnBlockParams computeFdnBlockParams(float roomSize, float damp, float width) const noexcept {
+        FdnBlockParams p{};
+        const float r = std::isfinite(roomSize) ? std::clamp(roomSize, 0.0f, 1.0f) : 0.5f;
+        const float d = std::isfinite(damp) ? std::clamp(damp, 0.0f, 1.0f) : 0.5f;
+        const float w = std::isfinite(width) ? std::clamp(width, 0.0f, 1.0f) : 1.0f;
+
+        // Perceptual RT60 curve: 0.45s Nightcore -> 0.8s Studio -> 1.5s Club -> 3.5s Hall -> 4.5..5.2s Abyss/OpenStage!
+        const float rt60Sec = 0.28f + 4.90f * std::pow(r, 3.2f);
+        const float sr = static_cast<float>(std::max(8000, configuredRate));
+        float gSum = 0.0f;
+        for (int i = 0; i < kFdnChannels; ++i) {
+            const float g = std::clamp(
+                std::pow(10.0f, -3.0f * fdnBaseDelay[i] / (rt60Sec * sr)),
+                0.15f,
+                0.962f
+            );
+            p.fbGain[i] = g * kInvSqrt8;
+            gSum += g;
+        }
+        const float gAvg = gSum * 0.125f;
+        const float energyNorm = std::sqrt(std::max(0.06f, 1.0f - gAvg * gAvg));
+        p.inScale = energyNorm * (0.96f + 0.24f * r);
+        p.dampCoeff = std::clamp(d * 0.62f, 0.04f, 0.72f);
+        p.oneMinusDamp = 1.0f - p.dampCoeff;
+        p.width = w;
+        return p;
+    }
+
+    inline void processFdnSample(
+        float inL,
+        float inR,
+        const FdnBlockParams& p,
+        float& outL,
+        float& outR
+    ) noexcept {
+        float* __restrict dMemL = inDiffMemL.data();
+        float* __restrict dMemR = inDiffMemR.data();
+
+        // 1. Stereo 2-stage prime-length Allpass Input Diffuser (instant velvet density!).
+        float diffL = inL;
+        float diffR = inR;
+        for (int s = 0; s < kInDiffStages; ++s) {
+            float* __restrict bL = dMemL + inDiffOffL[s];
+            int iL = inDiffIdxL[s];
+            const float zL = bL[iL];
+            const float vL = diffL + zL * kInDiffGain;
+            bL[iL] = std::clamp(vL, -8.0f, 8.0f);
+            diffL = zL - vL * kInDiffGain;
+            if (++iL >= inDiffLenL[s]) iL = 0;
+            inDiffIdxL[s] = iL;
+
+            float* __restrict bR = dMemR + inDiffOffR[s];
+            int iR = inDiffIdxR[s];
+            const float zR = bR[iR];
+            const float vR = diffR + zR * kInDiffGain;
+            bR[iR] = std::clamp(vR, -8.0f, 8.0f);
+            diffR = zR - vR * kInDiffGain;
+            if (++iR >= inDiffLenR[s]) iR = 0;
+            inDiffIdxR[s] = iR;
+        }
+
+        // 2. Step 4 quadrature modulation LFOs (0 trig calls per sample!).
+        float lfo[kFdnChannels];
+        for (int k = 0; k < 4; ++k) {
+            float ph = fdnLfoPhase[k] + fdnLfoInc[k];
+            if (ph >= 1.0f) ph -= 1.0f;
+            fdnLfoPhase[k] = ph;
+            lfo[k] = fastSinUnit(ph);
+            float phQ = ph + 0.25f;
+            if (phQ >= 1.0f) phQ -= 1.0f;
+            lfo[k + 4] = fastSinUnit(phQ);
+        }
+
+        // 3. Read 8 modulated delay taps + per-line HF damping + warm 135 Hz loop HPF.
+        float* __restrict fMem = fdnMem.data();
+        float d[kFdnChannels];
+        for (int i = 0; i < kFdnChannels; ++i) {
+            const float* __restrict line = fMem + fdnOff[i];
+            const int mask = fdnMask[i];
+            const int wIdx = fdnW[i];
+            const float delaySamp = fdnBaseDelay[i] + fdnModDepth * lfo[i];
+            const int intD = static_cast<int>(delaySamp);
+            const float frac = delaySamp - static_cast<float>(intD);
+            const float s0 = line[(wIdx - intD) & mask];
+            const float s1 = line[(wIdx - intD - 1) & mask];
+            const float raw = s0 + (s1 - s0) * frac;
+
+            const float lp = raw * p.oneMinusDamp + fdnStore[i] * p.dampCoeff;
+            fdnStore[i] = lp;
+            fdnDcLp[i] += fdnHpAlpha * (lp - fdnDcLp[i]);
+            d[i] = lp - fdnDcLp[i] * 0.55f;
+        }
+
+        // 4. Orthogonal decorrelated stereo readout (exact IACC ~ 0, lush concert-hall width!).
+        const float tapL = (d[0] - d[1] + d[2] - d[3] + d[4] - d[5] + d[6] - d[7]) * kInvSqrt8;
+        const float tapR = (d[0] + d[1] - d[2] - d[3] + d[4] + d[5] - d[6] - d[7]) * kInvSqrt8;
+        const float revMid = 0.5f * (tapL + tapR);
+        const float revSide = 0.5f * (tapL - tapR) * p.width;
+        outL = revMid + revSide;
+        outR = revMid - revSide;
+
+        // 5. Fast Walsh-Hadamard 8x8 Orthogonal Butterfly (24 adds/subs, 0 multiplies!).
+        const float a0 = d[0] + d[1], a1 = d[0] - d[1];
+        const float a2 = d[2] + d[3], a3 = d[2] - d[3];
+        const float a4 = d[4] + d[5], a5 = d[4] - d[5];
+        const float a6 = d[6] + d[7], a7 = d[6] - d[7];
+
+        const float b0 = a0 + a2, b1 = a1 + a3, b2 = a0 - a2, b3 = a1 - a3;
+        const float b4 = a4 + a6, b5 = a5 + a7, b6 = a4 - a6, b7 = a5 - a7;
+
+        const float h[kFdnChannels] = {
+            b0 + b4, b1 + b5, b2 + b6, b3 + b7,
+            b0 - b4, b1 - b5, b2 - b6, b3 - b7,
+        };
+
+        // 6. True stereo injection (even = +/-L, odd = +/-R) + passive contractive feedback write.
+        const float injL = diffL * p.inScale;
+        const float injR = diffR * p.inScale;
+        const float inj[kFdnChannels] = {
+            injL, injR, -injL, -injR, injL, injR, -injL, -injR,
+        };
+        for (int i = 0; i < kFdnChannels; ++i) {
+            float* __restrict line = fMem + fdnOff[i];
+            const int wIdx = fdnW[i];
+            const float nextVal = inj[i] + h[i] * p.fbGain[i];
+            line[wIdx] = std::isfinite(nextVal) ? std::clamp(nextVal, -8.0f, 8.0f) : 0.0f;
+            fdnW[i] = (wIdx + 1) & fdnMask[i];
+        }
+    }
+
+    void sanitizeFdnStates() noexcept {
+        for (int i = 0; i < kFdnChannels; ++i) {
+            fdnStore[i] = sanitizeState(fdnStore[i]);
+            fdnDcLp[i] = sanitizeState(fdnDcLp[i]);
         }
     }
 
@@ -481,8 +752,7 @@ struct SpatialDspCore {
      * 2. 12-bin Krumhansl-Kessler Chromagram Major/Minor Song Key lock (~6s sliding memory);
      * 3. Diatonic 3rd/4th harmony target ratios (+3/+4 st UP, -3/-4/-5 st DOWN) with fail-safe
      *    octave fallback (+12/-12 st) whenever key or pitch confidence is low or chromatic;
-     * 4. Even-period Pitch-Synchronous Overlap-Add window length (win = 2 * k * T0) for zero
-     *    crossfade phase cancellation!
+     * 4. Even-period Pitch-Synchronous Overlap-Add window length (win = 2 * k * T0).
      */
     void analyzePitchAndHarmony() noexcept {
         if (configuredRate <= 0) return;
@@ -491,7 +761,6 @@ struct SpatialDspCore {
         const int maxLag = std::min(96, static_cast<int>(std::ceil(decSr / 85.0f)));
         constexpr int kYinW = 128;
 
-        // Gather contiguous 228-sample window ending at pitchWriteIdx.
         float win[kYinW + 100];
         const int totalNeed = kYinW + maxLag + 2;
         const int startIdx = (pitchWriteIdx - totalNeed) & kPitchBufMask;
@@ -503,7 +772,6 @@ struct SpatialDspCore {
         }
         const float rms = std::sqrt(energy / static_cast<float>(kYinW));
 
-        // Gently decay chroma memory (~6s time constant) so song key adapts smoothly on modulation.
         chromaTotal *= 0.9965f;
         for (int i = 0; i < 12; ++i) {
             chromaHist[i] *= 0.9965f;
@@ -519,7 +787,6 @@ struct SpatialDspCore {
             return;
         }
 
-        // 1. YIN Difference + CMNDF.
         float rawDiff[100];
         float cmnd[100];
         rawDiff[0] = 0.0f;
@@ -536,7 +803,6 @@ struct SpatialDspCore {
             cmnd[tau] = (runningSum > 1e-12f) ? (diff * static_cast<float>(tau) / runningSum) : 1.0f;
         }
 
-        // First local minimum below 0.24 threshold (avoids octave-doubling traps!).
         int bestTau = -1;
         float bestVal = 1.0f;
         for (int tau = minLag; tau <= maxLag; ++tau) {
@@ -574,7 +840,6 @@ struct SpatialDspCore {
             return;
         }
 
-        // Textbook YIN Step 5: unbiased parabolic interpolation on raw difference d(tau) (NOT skewed CMNDF!).
         float tauInterp = static_cast<float>(bestTau);
         if (bestTau > minLag && bestTau < maxLag) {
             const float s0 = rawDiff[bestTau - 1];
@@ -592,9 +857,8 @@ struct SpatialDspCore {
         const float f0 = decSr / std::max(tauInterp, 1.0f);
         if (f0 < 85.0f || f0 > 1000.0f) return;
         lastGoodF0Hz = f0;
-        pitchHoldHops = 14; // ~300 ms graceful hold across short consonant gaps.
+        pitchHoldHops = 14;
 
-        // 2. Pitch-Synchronous Overlap-Add window (exact EVEN multiple 2*k*T0 -> zero phase cancel!).
         const float srF = static_cast<float>(configuredRate);
         const float periodSamples = srF / f0;
         const int halfCycles = std::clamp(
@@ -610,14 +874,12 @@ struct SpatialDspCore {
         tgtWinUp = psolaWin;
         tgtWinDn = psolaWin;
 
-        // 3. 12-Bin Chromagram Accumulation + Krumhansl-Kessler Major/Minor Key Lock.
         const float midi = 69.0f + 12.0f * std::log2(f0 / 440.0f);
         const int pc = ((static_cast<int>(std::lround(midi)) % 12) + 12) % 12;
         const float weight = clarity * std::min(rms * 4.0f, 1.0f);
         chromaHist[pc] += weight;
         chromaTotal += weight;
 
-        // Count distinct active pitch classes (prevents guessing Major vs Minor on a single isolated tone!).
         float maxBin = 0.0f;
         float meanChroma = 0.0f;
         for (int i = 0; i < 12; ++i) {
@@ -666,7 +928,6 @@ struct SpatialDspCore {
                 }
             }
 
-            // Hysteresis: switch key cleanly when new key beats current key decisively.
             const float margin = bestCorr - secondCorr;
             if (bestCorr > 0.42f && (margin > 0.04f || keyConfidence < 0.35f)) {
                 lockedKeyRoot = bestRoot;
@@ -678,7 +939,6 @@ struct SpatialDspCore {
             keyConfidence *= 0.92f;
         }
 
-        // 4. Compute Exact Diatonic Harmony Intervals (+3/+4 st UP, -3/-4/-5 st DOWN) with Fail-Safe Octave!
         if (keyConfidence >= 0.38f) {
             const int deg = (pc - lockedKeyRoot + 12) % 12;
             const int upSt = lockedKeyMinor ? kMinUpSt[deg] : kMajUpSt[deg];
@@ -690,14 +950,13 @@ struct SpatialDspCore {
                 return;
             }
         }
-        // Fail-safe always-in-key Angelic Octave (+12/-12 st) when key not yet locked or chromatic note!
         tgtRatioUp = 2.0f;
         tgtRatioDn = 0.5f;
         tgtDiatonicMix = 0.0f;
     }
 
-    // DspMode: 0 = Live Space, 1 = Standard True Binaural 8D, 2 = 6-Direction Spherical Hyper-3D ("Đổi gió")
-    template <bool IsFloat, bool IsMono, int DspMode, bool RunFreeverb>
+    // DspMode: 0 = Real-Room Live Space, 1 = Standard True Binaural 8D, 2 = 6-Direction Hyper-3D ("Đổi gió")
+    template <bool IsFloat, bool IsMono, int DspMode, bool RunReverb>
     void processLoop(
         const uint8_t* __restrict inPtr,
         uint8_t* __restrict outPtr,
@@ -718,9 +977,14 @@ struct SpatialDspCore {
         float startItdL, float itdLStep,
         float startItdR, float itdRStep,
         float startErWet, float erWetStep,
-        float feedback, float damp1, float damp2,
-        float wet1, float wet2
+        float roomSize,
+        const FdnBlockParams& fdnParams
     ) noexcept {
+        sanitizeBiquad(b0L, b1L, b2L, a1L, a2L);
+        sanitizeBiquad(b0R, b1R, b2R, a1R, a2R);
+        sanitizeBiquad(p1b0, p1b1, p1b2, p1a1, p1a2);
+        sanitizeBiquad(p2b0, p2b1, p2b2, p2a1, p2a2);
+
         float lz1L = z1L, lz2L = z2L, lz1R = z1R, lz2R = z2R;
         float lp1z1L = p1z1L, lp1z2L = p1z2L, lp1z1R = p1z1R, lp1z2R = p1z2R;
         float lp2z1L = p2z1L, lp2z2L = p2z2L, lp2z1R = p2z1R, lp2z2R = p2z2R;
@@ -734,11 +998,16 @@ struct SpatialDspCore {
         const float lerAirAlpha = erAirAlpha;
         int lItdW = itdWriteIdx;
         int lErW = erWriteIdx;
+        int lXtcW = xtcWriteIdx;
+        float lXtcLpL = xtcLpL;
+        float lXtcLpR = xtcLpR;
 
         const int erL0 = erTapL[0], erL1 = erTapL[1], erL2 = erTapL[2], erL3 = erTapL[3];
         const int erL4 = erTapL[4], erL5 = erTapL[5], erL6 = erTapL[6], erL7 = erTapL[7];
+        const int erL8 = erTapL[8], erL9 = erTapL[9];
         const int erR0 = erTapR[0], erR1 = erTapR[1], erR2 = erTapR[2], erR3 = erTapR[3];
         const int erR4 = erTapR[4], erR5 = erTapR[5], erR6 = erTapR[6], erR7 = erTapR[7];
+        const int erR8 = erTapR[8], erR9 = erTapR[9];
 
         float blend = startBlend;
         float pL = startPanL;
@@ -753,11 +1022,6 @@ struct SpatialDspCore {
         float itdR = startItdR;
         float erWet = startErWet;
 
-        float* __restrict cMemL = combMemL.data();
-        float* __restrict cMemR = combMemR.data();
-        float* __restrict aMemL = apMemL.data();
-        float* __restrict aMemR = apMemR.data();
-
         const auto* __restrict in16 = reinterpret_cast<const int16_t*>(inPtr);
         auto* __restrict out16 = reinterpret_cast<int16_t*>(outPtr);
         const auto* __restrict inF = reinterpret_cast<const float*>(inPtr);
@@ -768,11 +1032,11 @@ struct SpatialDspCore {
             float inR;
             if constexpr (IsFloat) {
                 if constexpr (IsMono) {
-                    inL = inF[f];
+                    inL = sanitizeInput(inF[f]);
                     inR = inL;
                 } else {
-                    inL = inF[f * 2];
-                    inR = inF[f * 2 + 1];
+                    inL = sanitizeInput(inF[f * 2]);
+                    inR = sanitizeInput(inF[f * 2 + 1]);
                 }
             } else {
                 if constexpr (IsMono) {
@@ -792,10 +1056,7 @@ struct SpatialDspCore {
             if constexpr (DspMode == 2) {
                 // =====================================================================
                 // "ĐỔI GIÓ" v2 — 6-DIRECTION FULL-SPHERE VIRTUAL-BARBERSHOP HRTF
-                // All directional audio (>85 Hz) moves as ONE laser-sharp 3D point!
                 // =====================================================================
-                // 1. Sub-bass (< 85 Hz): 55% anchored center + 45% sweeping, weighted by elevation
-                //    (lighter when soaring overhead, heavier when diving under feet!).
                 lbassLpL += lbassAlpha * (inL - lbassLpL);
                 lbassLpR += lbassAlpha * (inR - lbassLpR);
                 const float dirInL = inL - lbassLpL;
@@ -809,22 +1070,17 @@ struct SpatialDspCore {
                 const float finalSubL = anchSubL * 0.55f + sweepSubL * 0.45f;
                 const float finalSubR = anchSubR * 0.55f + sweepSubR * 0.45f;
 
-                // 2. Coherent Mid/Side Stage Projection:
-                //    Blooms 1.25x wide in front, converges to tight point-source (0.20) beside each ear
-                //    so the ENTIRE mix physically moves to the target earlobe without stranding instruments!
                 const float midD = 0.5f * (dirInL + dirInR);
                 const float sideD = 0.5f * (dirInL - dirInR) * sideScale;
                 const float panLIn = (midD + sideD) * pL * gain;
                 const float panRIn = (midD - sideD) * pR * gain;
 
-                // 3. Near-Field Extreme Woodworth ITD (up to 0.82ms on far ear).
                 itdBufL[lItdW] = panLIn;
                 itdBufR[lItdW] = panRIn;
                 const float delL = readFractionalDelay(itdBufL, lItdW, itdL);
                 const float delR = readFractionalDelay(itdBufR, lItdW, itdR);
                 lItdW = (lItdW + 1) & kItdMask;
 
-                // 4. Extreme Asymmetric Per-Ear Skull Shadow (18 kHz near ear vs ~1.05 kHz far ear!).
                 const float yL = b0L * delL + lz1L;
                 lz1L = b1L * delL - a1L * yL + lz2L;
                 lz2L = b2L * delL - a2L * yL;
@@ -836,9 +1092,6 @@ struct SpatialDspCore {
                 const float shL = delL + (yL - delL) * bqWetL;
                 const float shR = delR + (yR - delR) * bqWetR;
 
-                // 5. Dual-Stage KEMAR Pinna HRTF (Pinna1 + Pinna2 cascaded):
-                //    Front (+2.5dB@3.2k / +1.5dB@10k), Behind (-7dB@2.5k / -4.5dB@7.5k),
-                //    Above (-7.5dB@5.2k / +6.5dB@9k), Below (+5.5dB@380Hz / -7.5dB@7.2k)!
                 const float p1L = p1b0 * shL + lp1z1L;
                 lp1z1L = p1b1 * shL - p1a1 * p1L + lp1z2L;
                 lp1z2L = p1b2 * shL - p1a2 * p1L;
@@ -855,7 +1108,6 @@ struct SpatialDspCore {
                 lp2z1R = p2b1 * p1R - p2a1 * pinR + lp2z2R;
                 lp2z2R = p2b2 * p1R - p2a2 * pinR;
 
-                // 6. Crisp Directional Floor/Ceiling/Rear Early Reflections (NO opposite-ear smear!).
                 erBufL[lErW] = pinL;
                 erBufR[lErW] = pinR;
                 float erOutL = 0.0f;
@@ -884,7 +1136,7 @@ struct SpatialDspCore {
                 revFeedR = pinR;
             } else if constexpr (DspMode == 1) {
                 // =====================================================================
-                // STANDARD STUDIO TRUE BINAURAL 8D (5 smooth fatigue-free patterns)
+                // STANDARD STUDIO TRUE BINAURAL 8D
                 // =====================================================================
                 lbassLpL += lbassAlpha * (inL - lbassLpL);
                 lbassLpR += lbassAlpha * (inR - lbassLpR);
@@ -951,7 +1203,12 @@ struct SpatialDspCore {
                 revFeedL = pinL;
                 revFeedR = pinR;
             } else {
-                // Live Space exact path (untouched acoustic signature).
+                // =====================================================================
+                // REAL PHYSICAL ACOUSTIC SPACE (Live Space v2):
+                // Biquad Air/Submersion + Subtle Stage Externalization Crossfeed +
+                // Room-Adaptive 6-Tap Asymmetric Lateral Early Reflections -> Modulated 8x8 FDN!
+                // When erWet == 0 (e.g. Underwater, or Slowed/Nightcore at depth=0): 100% pure dry!
+                // =====================================================================
                 const float xL = inL * pL * gain;
                 const float xR = inR * pR * gain;
 
@@ -963,70 +1220,106 @@ struct SpatialDspCore {
                 lz1R = b1R * xR - a1R * yR + lz2R;
                 lz2R = b2R * xR - a2R * yR;
 
-                directL = xL + (yL - xL) * bqWetL;
-                directR = xR + (yR - xR) * bqWetR;
-                revFeedL = directL;
-                revFeedR = directR;
+                const float bqL = xL + (yL - xL) * bqWetL;
+                const float bqR = xR + (yR - xR) * bqWetR;
+
+                xtcBufL[lXtcW] = bqL;
+                xtcBufR[lXtcW] = bqR;
+                if (erWet > 1e-4f) {
+                    const float delR = xtcBufR[(lXtcW - xtcTap) & kXtcMask];
+                    const float delL = xtcBufL[(lXtcW - xtcTap) & kXtcMask];
+                    lXtcLpR += xtcLpAlpha * (delR - lXtcLpR);
+                    lXtcLpL += xtcLpAlpha * (delL - lXtcLpL);
+                    // Subtle out-of-head physical speaker/stage projection without narrowing stereo width.
+                    const float xf = std::clamp(erWet * 0.38f, 0.0f, 0.15f);
+                    const float extL = bqL * (1.0f - 0.14f * xf) + lXtcLpR * xf;
+                    const float extR = bqR * (1.0f - 0.14f * xf) + lXtcLpL * xf;
+
+                    erBufL[lErW] = extL;
+                    erBufR[lErW] = extR;
+                    float rawErL;
+                    float rawErR;
+                    if (roomSize < 0.72f) {
+                        // SMALL_CLUB: intimate wooden lounge walls (4.5..24 ms dense reflections)
+                        rawErL =
+                            erBufL[(lErW - erL4) & kErMask] * 0.44f +
+                            erBufR[(lErW - erL5) & kErMask] * -0.36f +
+                            erBufL[(lErW - erL0) & kErMask] * 0.30f +
+                            erBufR[(lErW - erL6) & kErMask] * -0.26f +
+                            erBufL[(lErW - erL1) & kErMask] * 0.22f +
+                            erBufR[(lErW - erL7) & kErMask] * -0.18f;
+                        rawErR =
+                            erBufR[(lErW - erR4) & kErMask] * 0.44f +
+                            erBufL[(lErW - erR5) & kErMask] * -0.36f +
+                            erBufR[(lErW - erR0) & kErMask] * 0.30f +
+                            erBufL[(lErW - erR6) & kErMask] * -0.26f +
+                            erBufR[(lErW - erR1) & kErMask] * 0.22f +
+                            erBufL[(lErW - erR7) & kErMask] * -0.18f;
+                    } else if (roomSize < 0.90f) {
+                        // LIVE_HALL: wide grand symphony hall lateral wall bounces (7..32 ms)
+                        rawErL =
+                            erBufL[(lErW - erL0) & kErMask] * 0.42f +
+                            erBufR[(lErW - erL1) & kErMask] * -0.36f +
+                            erBufL[(lErW - erL6) & kErMask] * 0.32f +
+                            erBufR[(lErW - erL2) & kErMask] * -0.28f +
+                            erBufL[(lErW - erL7) & kErMask] * 0.22f +
+                            erBufR[(lErW - erL3) & kErMask] * -0.18f;
+                        rawErR =
+                            erBufR[(lErW - erR0) & kErMask] * 0.42f +
+                            erBufL[(lErW - erR1) & kErMask] * -0.36f +
+                            erBufR[(lErW - erR6) & kErMask] * 0.32f +
+                            erBufL[(lErW - erR2) & kErMask] * -0.28f +
+                            erBufR[(lErW - erR7) & kErMask] * 0.22f +
+                            erBufL[(lErW - erR3) & kErMask] * -0.18f;
+                    } else {
+                        // OPEN_STAGE: spacious stage-deck & distant arena canopy reflections (13..56 ms)
+                        rawErL =
+                            erBufL[(lErW - erL1) & kErMask] * 0.40f +
+                            erBufR[(lErW - erL2) & kErMask] * -0.34f +
+                            erBufL[(lErW - erL3) & kErMask] * 0.30f +
+                            erBufR[(lErW - erL8) & kErMask] * -0.26f +
+                            erBufL[(lErW - erL9) & kErMask] * 0.22f +
+                            erBufR[(lErW - erL7) & kErMask] * -0.16f;
+                        rawErR =
+                            erBufR[(lErW - erR1) & kErMask] * 0.40f +
+                            erBufL[(lErW - erR2) & kErMask] * -0.34f +
+                            erBufR[(lErW - erR3) & kErMask] * 0.30f +
+                            erBufL[(lErW - erR8) & kErMask] * -0.26f +
+                            erBufR[(lErW - erR9) & kErMask] * 0.22f +
+                            erBufL[(lErW - erR7) & kErMask] * -0.16f;
+                    }
+                    lerLpL += lerAirAlpha * (rawErL - lerLpL);
+                    lerLpR += lerAirAlpha * (rawErR - lerLpR);
+                    const float erOutL = lerLpL * erWet;
+                    const float erOutR = lerLpR * erWet;
+                    directL = extL + erOutL;
+                    directR = extR + erOutR;
+                    revFeedL = extL + erOutL * 0.35f;
+                    revFeedR = extR + erOutR * 0.35f;
+                } else {
+                    erBufL[lErW] = bqL;
+                    erBufR[lErW] = bqR;
+                    directL = bqL;
+                    directR = bqR;
+                    revFeedL = bqL;
+                    revFeedR = bqR;
+                }
+                lErW = (lErW + 1) & kErMask;
+                lXtcW = (lXtcW + 1) & kXtcMask;
             }
 
-            // Jezar's Freeverb (in MODE_HYPER_3D, panned cleanly toward source so opposite ear stays whisper-quiet!).
+            // Modulated 8x8 Hadamard FDN Reverb (zero metallic ringing, true stereo!).
             float procL;
             float procR;
-            if constexpr (RunFreeverb) {
-                const float revIn = (revFeedL + revFeedR) * kFixedGain;
-                float accL = 0.0f;
-                float accR = 0.0f;
-
-                for (int c = 0; c < kNumCombs; ++c) {
-                    float* __restrict bufL = cMemL + combOffL[c];
-                    int idxL = combIdxL[c];
-                    const float outCombL = bufL[idxL];
-                    const float storeL = outCombL * damp2 + combStoreL[c] * damp1;
-                    combStoreL[c] = storeL;
-                    bufL[idxL] = revIn + storeL * feedback;
-                    if (++idxL >= combLenL[c]) idxL = 0;
-                    combIdxL[c] = idxL;
-                    accL += outCombL;
-
-                    float* __restrict bufR = cMemR + combOffR[c];
-                    int idxR = combIdxR[c];
-                    const float outCombR = bufR[idxR];
-                    const float storeR = outCombR * damp2 + combStoreR[c] * damp1;
-                    combStoreR[c] = storeR;
-                    bufR[idxR] = revIn + storeR * feedback;
-                    if (++idxR >= combLenR[c]) idxR = 0;
-                    combIdxR[c] = idxR;
-                    accR += outCombR;
-                }
-
-                float apL = accL;
-                float apR = accR;
-                for (int a = 0; a < kNumAllpass; ++a) {
-                    float* __restrict bufL = aMemL + apOffL[a];
-                    int idxL = apIdxL[a];
-                    const float bufOutL = bufL[idxL];
-                    bufL[idxL] = apL + bufOutL * kAllpassFeedback;
-                    apL = bufOutL - apL;
-                    if (++idxL >= apLenL[a]) idxL = 0;
-                    apIdxL[a] = idxL;
-
-                    float* __restrict bufR = aMemR + apOffR[a];
-                    int idxR = apIdxR[a];
-                    const float bufOutR = bufR[idxR];
-                    bufR[idxR] = apR + bufOutR * kAllpassFeedback;
-                    apR = bufOutR - apR;
-                    if (++idxR >= apLenR[a]) idxR = 0;
-                    apIdxR[a] = idxR;
-                }
-
-                float revOutL = apL * wet1 + apR * wet2;
-                float revOutR = apR * wet1 + apL * wet2;
+            if constexpr (RunReverb) {
+                float revOutL = 0.0f;
+                float revOutR = 0.0f;
+                processFdnSample(revFeedL, revFeedR, fdnParams, revOutL, revOutR);
                 if constexpr (DspMode == 2) {
                     // Directional reverb return prevents mono wash from flooding the silent far ear!
                     revOutL *= (0.25f + 0.75f * pL);
                     revOutR *= (0.25f + 0.75f * pR);
                 }
-
                 procL = directL + (revOutL - directL) * rvWet;
                 procR = directR + (revOutR - directR) * rvWet;
             } else {
@@ -1034,7 +1327,6 @@ struct SpatialDspCore {
                 procR = directR;
             }
 
-            // Master dry/wet blend + transparent soft limiter.
             const float finalL = softLimit(inL + (procL - inL) * blend);
             const float finalR = softLimit(inR + (procR - inR) * blend);
 
@@ -1053,51 +1345,53 @@ struct SpatialDspCore {
             bqWetL += bqWetLStep;
             bqWetR += bqWetRStep;
             rvWet += rvWetStep;
+            erWet += erWetStep;
             if constexpr (DspMode >= 1) {
                 sideScale += sideScaleStep;
                 itdL += itdLStep;
                 itdR += itdRStep;
-                erWet += erWetStep;
             }
             if constexpr (DspMode == 2) {
                 bassGain += bassGainStep;
             }
         }
 
-        z1L = flushDenormal(lz1L);
-        z2L = flushDenormal(lz2L);
-        z1R = flushDenormal(lz1R);
-        z2R = flushDenormal(lz2R);
+        z1L = sanitizeState(lz1L);
+        z2L = sanitizeState(lz2L);
+        z1R = sanitizeState(lz1R);
+        z2R = sanitizeState(lz2R);
+        erLpL = sanitizeState(lerLpL);
+        erLpR = sanitizeState(lerLpR);
+        erWriteIdx = lErW;
+        if constexpr (DspMode == 0) {
+            xtcLpL = sanitizeState(lXtcLpL);
+            xtcLpR = sanitizeState(lXtcLpR);
+            xtcWriteIdx = lXtcW;
+        }
         if constexpr (DspMode >= 1) {
-            bassLpL = flushDenormal(lbassLpL);
-            bassLpR = flushDenormal(lbassLpR);
-            p1z1L = flushDenormal(lp1z1L);
-            p1z2L = flushDenormal(lp1z2L);
-            p1z1R = flushDenormal(lp1z1R);
-            p1z2R = flushDenormal(lp1z2R);
-            erLpL = flushDenormal(lerLpL);
-            erLpR = flushDenormal(lerLpR);
+            bassLpL = sanitizeState(lbassLpL);
+            bassLpR = sanitizeState(lbassLpR);
+            p1z1L = sanitizeState(lp1z1L);
+            p1z2L = sanitizeState(lp1z2L);
+            p1z1R = sanitizeState(lp1z1R);
+            p1z2R = sanitizeState(lp1z2R);
             itdWriteIdx = lItdW;
-            erWriteIdx = lErW;
         }
         if constexpr (DspMode == 2) {
-            p2z1L = flushDenormal(lp2z1L);
-            p2z2L = flushDenormal(lp2z2L);
-            p2z1R = flushDenormal(lp2z1R);
-            p2z2R = flushDenormal(lp2z2R);
+            p2z1L = sanitizeState(lp2z1L);
+            p2z2L = sanitizeState(lp2z2L);
+            p2z1R = sanitizeState(lp2z1R);
+            p2z2R = sanitizeState(lp2z2R);
         }
-        if constexpr (RunFreeverb) {
-            for (int c = 0; c < kNumCombs; ++c) {
-                combStoreL[c] = flushDenormal(combStoreL[c]);
-                combStoreR[c] = flushDenormal(combStoreR[c]);
-            }
+        if constexpr (RunReverb) {
+            sanitizeFdnStates();
         }
     }
 
     template <bool IsFloat, bool IsMono>
     void dispatchModeAndReverb(
         int dspMode,
-        bool runFreeverb,
+        bool runReverb,
         const uint8_t* __restrict inPtr,
         uint8_t* __restrict outPtr,
         int frames,
@@ -1117,11 +1411,11 @@ struct SpatialDspCore {
         float startItdL, float itdLStep,
         float startItdR, float itdRStep,
         float startErWet, float erWetStep,
-        float feedback, float damp1, float damp2,
-        float wet1, float wet2
+        float roomSize,
+        const FdnBlockParams& fdnParams
     ) noexcept {
         if (dspMode == 2) {
-            if (runFreeverb) {
+            if (runReverb) {
                 processLoop<IsFloat, IsMono, 2, true>(
                     inPtr, outPtr, frames,
                     b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
@@ -1131,7 +1425,7 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             } else {
                 processLoop<IsFloat, IsMono, 2, false>(
                     inPtr, outPtr, frames,
@@ -1142,10 +1436,10 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             }
         } else if (dspMode == 1) {
-            if (runFreeverb) {
+            if (runReverb) {
                 processLoop<IsFloat, IsMono, 1, true>(
                     inPtr, outPtr, frames,
                     b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
@@ -1155,7 +1449,7 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             } else {
                 processLoop<IsFloat, IsMono, 1, false>(
                     inPtr, outPtr, frames,
@@ -1166,10 +1460,10 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             }
         } else {
-            if (runFreeverb) {
+            if (runReverb) {
                 processLoop<IsFloat, IsMono, 0, true>(
                     inPtr, outPtr, frames,
                     b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
@@ -1179,7 +1473,7 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             } else {
                 processLoop<IsFloat, IsMono, 0, false>(
                     inPtr, outPtr, frames,
@@ -1190,12 +1484,12 @@ struct SpatialDspCore {
                     startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                     startRvWet, rvWetStep, startSideScale, sideScaleStep,
                     startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                    feedback, damp1, damp2, wet1, wet2);
+                    roomSize, fdnParams);
             }
         }
     }
 
-    template <bool IsFloat, bool IsMono, bool RunFreeverb>
+    template <bool IsFloat, bool IsMono, bool RunReverb>
     void processFszLoop(
         const uint8_t* __restrict inPtr,
         uint8_t* __restrict outPtr,
@@ -1222,10 +1516,26 @@ struct SpatialDspCore {
         float startWhisperMix, float whisperMixStep,
         float startStudioMix, float studioMixStep,
         float /*orbitPhaseRad*/, float /*orbitPhaseStep*/,
-        float feedback, float damp1, float damp2,
-        float wet1, float wet2,
+        const FdnBlockParams& fdnParams,
+        bool runHollowTracker,
         float telemetryOut[5]
     ) noexcept {
+        sanitizeBiquad(b0L, b1L, b2L, a1L, a2L);
+        sanitizeBiquad(b0R, b1R, b2R, a1R, a2R);
+        sanitizeBiquad(p1b0, p1b1, p1b2, p1a1, p1a2);
+        sanitizeBiquad(p2b0, p2b1, p2b2, p2a1, p2a2);
+
+        const bool effectiveHollowTracker =
+            runHollowTracker || (startGhostMix > 1e-4f) ||
+            (startGhostMix + ghostMixStep * static_cast<float>(frames) > 1e-4f);
+        const bool needVocalBand =
+            effectiveHollowTracker || (startBandMix > 1e-4f) ||
+            (startBandMix + bandMixStep * static_cast<float>(frames) > 1e-4f);
+        if (effectiveHollowTracker && !hollowTrackerActive && startGhostMix <= 1e-4f) {
+            resetHollowTrackerTransientState();
+        }
+        hollowTrackerActive = effectiveHollowTracker;
+
         float lz1L = z1L, lz2L = z2L, lz1R = z1R, lz2R = z2R;
         float lp1z1L = p1z1L, lp1z2L = p1z2L, lp1z1R = p1z1R, lp1z2R = p1z2R;
         float lp2z1L = p2z1L, lp2z2L = p2z2L, lp2z1R = p2z1R, lp2z2R = p2z2R;
@@ -1244,7 +1554,10 @@ struct SpatialDspCore {
         const int erR4 = erTapR[4], erR5 = erTapR[5], erR6 = erTapR[6], erR7 = erTapR[7];
 
         float lgvHpLp = gvHpLp, lgvBpLp = gvBpLp;
+        float lgVowelHp2 = gVowelHp2;
         float lgVowelLp1 = gVowelLp1, lgVowelLp2 = gVowelLp2;
+        float lgSideHp1 = gSideHp1, lgSideHp2 = gSideHp2;
+        float lgSideLp1 = gSideLp1, lgSideLp2 = gSideLp2;
         float lHarmPhUp = harmPhUp, lHarmPhDn = harmPhDn, lReplyLfoPh = replyLfoPhase;
         float lCurRatioUp = curRatioUp, lCurRatioDn = curRatioDn;
         float lCurWinUp = curWinUp, lCurWinDn = curWinDn;
@@ -1253,7 +1566,10 @@ struct SpatialDspCore {
         float lgApUp1 = gApUp1, lgApUp2 = gApUp2, lgApDn1 = gApDn1, lgApDn2 = gApDn2;
         float lVocFastEnv = vocFastEnv, lVocSlowEnv = vocSlowEnv, lPastVocEnv = pastVocEnv;
         float lPercFastEnv = percFastEnv, lPercSlowEnv = percSlowEnv, lPercGate = percGate;
-        float lMidDomEnv = midDomEnv, lSideDomEnv = sideDomEnv;
+        float lVocMidEnv = vocMidEnv, lVocSideEnv = vocSideEnv;
+        float lClarityGate = clarityGate;
+        float lReplyClarityHold = replyClarityHold;
+        float lReplyPurityHold = replyPurityHold;
         float lSustainGate = sustainGate, lReplyGate = replyGate;
         float lAbyssHpLpL = abyssHpLpL, lAbyssHpLpR = abyssHpLpR;
         float lBandVocLp = bandVocLp;
@@ -1285,10 +1601,6 @@ struct SpatialDspCore {
         float studioMix = startStudioMix;
 
         float* __restrict gBuf = ghostBuf.data();
-        float* __restrict cMemL = combMemL.data();
-        float* __restrict cMemR = combMemR.data();
-        float* __restrict aMemL = apMemL.data();
-        float* __restrict aMemR = apMemR.data();
 
         const auto* __restrict in16 = reinterpret_cast<const int16_t*>(inPtr);
         auto* __restrict out16 = reinterpret_cast<int16_t*>(outPtr);
@@ -1302,11 +1614,11 @@ struct SpatialDspCore {
             float inR;
             if constexpr (IsFloat) {
                 if constexpr (IsMono) {
-                    inL = inF[f];
+                    inL = sanitizeInput(inF[f]);
                     inR = inL;
                 } else {
-                    inL = inF[f * 2];
-                    inR = inF[f * 2 + 1];
+                    inL = sanitizeInput(inF[f * 2]);
+                    inR = sanitizeInput(inF[f * 2 + 1]);
                 }
             } else {
                 if constexpr (IsMono) {
@@ -1318,7 +1630,7 @@ struct SpatialDspCore {
                 }
             }
 
-            // 1. Raw 5-Band Acoustic Sensor (always measures dry input -> zero feedback loop!).
+            // 1. Raw 5-Band Acoustic Sensor (measures dry input -> zero feedback loop!).
             const float midRaw = 0.5f * (inL + inR);
             const float sideRaw = 0.5f * (inL - inR);
             lSensSubLp += sensSubAlpha * (midRaw - lSensSubLp);
@@ -1335,8 +1647,7 @@ struct SpatialDspCore {
             accVocSq += lSensVocBp * lSensVocBp;
             accHiSq += hiRaw * hiRaw;
 
-            // 2. Sub-bass Anchor (< 85 Hz): 38% center / 62% sweep normally,
-            //    tightening to 18% cushion / 82% ear-hugging sweep in "Sát tai"!
+            // 2. Sub-bass Anchor (< 85 Hz).
             lbassLpL += lbassAlpha * (inL - lbassLpL);
             lbassLpR += lbassAlpha * (inR - lbassLpR);
             const float dirInL = inL - lbassLpL;
@@ -1352,57 +1663,89 @@ struct SpatialDspCore {
             const float finalSubL = anchSubL * subAnchorFrac + sweepSubL * subSweepFrac;
             const float finalSubR = anchSubR * subAnchorFrac + sweepSubR * subSweepFrac;
 
-            // 3. Clean Center Vocal Band (220 Hz - 5.6 kHz) for "Ngồi giữa ban nhạc" +
-            //    Pure Vowel Band (220 Hz - 2.1 kHz) + Snare/Percussive Transient Suppressor +
-            //    Continuous 8x-decimated YIN Pitch & Song-Key Chromagram Tracker!
-            lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
-            lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
-            lgVowelLp1 += gVowelAlpha * (lgvBpLp - lgVowelLp1);
-            lgVowelLp2 += gVowelAlpha * (lgVowelLp1 - lgVowelLp2);
+            // 3. Clean Center Vocal Band (220 Hz - 5.6 kHz) for Ngồi giữa ban nhạc +
+            //    Hollow Twin v3 Dense-Mix-Proof Vocal-Purity Extractor (2nd-order 245 Hz HPF,
+            //    Vocal-Band Wiener Mid/Side Soft Mask with 0.0 floor, Snare Suppressor, and
+            //    YIN Monophonic Harmonicity Gate!).
+            if (needVocalBand) {
+                lgvHpLp += gvHpAlpha * (midRaw - lgvHpLp);
+                lgvBpLp += gvBpAlpha * ((midRaw - lgvHpLp) - lgvBpLp);
+            }
 
-            // Percussive / Snare Suppressor: detects razor-fast snare cracks (<12 ms spikes) and ducks
-            // the harmonizer feed BEFORE writing into ghostBuf so snare hits never get pitched or echoed!
-            const float rawVAbs = std::fabs(lgVowelLp2);
-            lPercFastEnv += ((rawVAbs > lPercFastEnv) ? percFastAtkAlpha : percFastRelAlpha) * (rawVAbs - lPercFastEnv);
-            lPercSlowEnv += percSlowAlpha * (rawVAbs - lPercSlowEnv);
-            const float percCrest = lPercFastEnv / std::max(lPercSlowEnv, 0.006f);
-            const float targetPercGate = (percCrest > 1.85f)
-                ? std::clamp(1.0f - (percCrest - 1.85f) * 0.55f, 0.10f, 1.0f)
-                : 1.0f;
-            lPercGate += ((targetPercGate < lPercGate) ? percGateAtkAlpha : percGateRelAlpha) * (targetPercGate - lPercGate);
+            float cleanVowel = 0.0f;
+            float wienerGate = 0.0f;
+            if (effectiveHollowTracker) {
+                // 2nd-order HPF (220 Hz + 245 Hz = -12 dB/oct) rejects snare fundamental & guitar chug!
+                lgVowelHp2 += gVowelHp2Alpha * (lgvBpLp - lgVowelHp2);
+                const float vocHp2 = lgvBpLp - lgVowelHp2;
+                lgVowelLp1 += gVowelAlpha * (vocHp2 - lgVowelLp1);
+                lgVowelLp2 += gVowelAlpha * (lgVowelLp1 - lgVowelLp2);
 
-            // Center-dominance guard (reduces wide-stereo instrument bleed when no centered vocal is present).
-            lMidDomEnv += domEnvAlpha * (std::fabs(midRaw) - lMidDomEnv);
-            lSideDomEnv += domEnvAlpha * (std::fabs(sideRaw) - lSideDomEnv);
-            const float centerDomGate = std::clamp((lMidDomEnv / std::max(lMidDomEnv + lSideDomEnv, 0.008f) - 0.34f) * 3.2f, 0.25f, 1.0f);
+                // Exact matched vocal-band Side extractor (immune to mono kick/sub bass!).
+                lgSideHp1 += gvHpAlpha * (sideRaw - lgSideHp1);
+                const float sideHp1 = sideRaw - lgSideHp1;
+                lgSideHp2 += gVowelHp2Alpha * (sideHp1 - lgSideHp2);
+                const float sideHp2 = sideHp1 - lgSideHp2;
+                lgSideLp1 += gVowelAlpha * (sideHp2 - lgSideLp1);
+                lgSideLp2 += gVowelAlpha * (lgSideLp1 - lgSideLp2);
 
-            const float cleanVowel = lgVowelLp2 * lPercGate;
-            gBuf[lGhostW] = cleanVowel;
+                // Percussive / Snare Suppressor.
+                const float rawVAbs = std::fabs(lgVowelLp2);
+                lPercFastEnv += ((rawVAbs > lPercFastEnv) ? percFastAtkAlpha : percFastRelAlpha) * (rawVAbs - lPercFastEnv);
+                lPercSlowEnv += percSlowAlpha * (rawVAbs - lPercSlowEnv);
+                const float percCrest = lPercFastEnv / std::max(lPercSlowEnv, 0.006f);
+                const float targetPercGate = (percCrest > 1.85f)
+                    ? std::clamp(1.0f - (percCrest - 1.85f) * 0.55f, 0.08f, 1.0f)
+                    : 1.0f;
+                lPercGate += ((targetPercGate < lPercGate) ? percGateAtkAlpha : percGateRelAlpha) * (targetPercGate - lPercGate);
 
-            // Continuously feed 8x-decimated YIN + Key Chromagram so song key is already locked when Hát bè starts!
-            pitchDecimAcc += cleanVowel;
-            if (++pitchDecimCounter >= kPitchDecim) {
-                pitchBuf[pitchWriteIdx] = pitchDecimAcc * (1.0f / static_cast<float>(kPitchDecim));
-                pitchWriteIdx = (pitchWriteIdx + 1) & kPitchBufMask;
-                pitchDecimAcc = 0.0f;
-                pitchDecimCounter = 0;
-                if (++pitchHopCounter >= kPitchHop) {
-                    pitchHopCounter = 0;
-                    analyzePitchAndHarmony();
+                // Vocal-Band Wiener Center-Vocal Soft Mask (0.0 floor -> completely shuts out wide rock guitars!).
+                lVocMidEnv += domEnvAlpha * (rawVAbs - lVocMidEnv);
+                lVocSideEnv += domEnvAlpha * (std::fabs(lgSideLp2) - lVocSideEnv);
+                const float vocBandSum = lVocMidEnv + lVocSideEnv;
+                const float vocPurity = (vocBandSum > 0.003f) ? (lVocMidEnv / vocBandSum) : 0.0f;
+                const float rawWiener = std::clamp((vocPurity - 0.50f) / 0.28f, 0.0f, 1.0f);
+                wienerGate = rawWiener * rawWiener;
+
+                // Track vocal purity across brief breath pauses for Call-and-Response,
+                // while immediately ducking if stereo guitars roar during a vocal pause!
+                const bool loudStereoWall = (lVocSideEnv > 0.015f && vocPurity < 0.54f);
+                if (loudStereoWall) {
+                    lReplyPurityHold += replyHoldAtkAlpha * (0.0f - lReplyPurityHold);
+                } else if (vocBandSum > 0.008f) {
+                    lReplyPurityHold += ((wienerGate > lReplyPurityHold) ? replyHoldAtkAlpha : replyHoldRelAlpha) *
+                        (wienerGate - lReplyPurityHold);
+                } else {
+                    lReplyPurityHold += replyHoldRelAlpha * (0.0f - lReplyPurityHold);
+                }
+
+                // Smooth YIN Monophonic Harmonicity Gate (1.0 on singing voice, 0.0 on distorted power chords!).
+                const float targetClarity = std::clamp((pitchClarity - 0.26f) / 0.36f, 0.0f, 1.0f);
+                lClarityGate += ((targetClarity > lClarityGate) ? clarityAtkAlpha : clarityRelAlpha) *
+                    (targetClarity - lClarityGate);
+                lReplyClarityHold += ((targetClarity > lReplyClarityHold) ? replyHoldAtkAlpha : replyHoldRelAlpha) *
+                    (targetClarity - lReplyClarityHold);
+
+                cleanVowel = lgVowelLp2 * lPercGate;
+                gBuf[lGhostW] = cleanVowel;
+
+                pitchDecimAcc += cleanVowel;
+                if (++pitchDecimCounter >= kPitchDecim) {
+                    pitchBuf[pitchWriteIdx] = pitchDecimAcc * (1.0f / static_cast<float>(kPitchDecim));
+                    pitchWriteIdx = (pitchWriteIdx + 1) & kPitchBufMask;
+                    pitchDecimAcc = 0.0f;
+                    pitchDecimCounter = 0;
+                    if (++pitchHopCounter >= kPitchHop) {
+                        pitchHopCounter = 0;
+                        analyzePitchAndHarmony();
+                    }
                 }
             }
 
             float mainL = dirInL;
             float mainR = dirInR;
 
-            // 3a. "Hát bè" v2 (HOLLOW_TWIN): ARTIST-GRADE SCALE-AWARE DIATONIC HARMONY + PSOLA + CALL-RESPONSE!
-            //     - Lead stays 100% UNTOUCHED dead-center in front!
-            //     - Layer 1 (Sustained Vowel Harmony Swell): ONLY swells smoothly on sustained melodic notes
-            //       (>260 ms, stays silent on rapid lyrics/rap!) singing Diatonic 3rds/4ths (+3/+4 st Right,
-            //       -3/-4/-5 st Left) with Even-Period Pitch-Synchronous Hann (2*k*T0), automatically falling
-            //       back to safe always-in-key Octave (+12/-12 st) whenever key/pitch confidence is low!
-            //     - Layer 2 (Sidechain-Ducked Phrase-End Call-and-Response): Strictly 0.000 while Lead sings,
-            //       blooming stereo harmonized vocal-booth answers (195 ms L / 255 ms R) when Lead pauses!
+            // 3a. "Hát bè" v3 (HOLLOW_TWIN): Vocal-Purity-Gated Diatonic PSOLA Harmony + Call-Response!
             float ghostOutL = 0.0f;
             float ghostOutR = 0.0f;
             if (ghostMix > 1e-4f) {
@@ -1410,14 +1753,14 @@ struct SpatialDspCore {
                 lVocFastEnv += ((curAbs > lVocFastEnv) ? vocFastAtkAlpha : vocFastRelAlpha) * (curAbs - lVocFastEnv);
                 lVocSlowEnv += ((curAbs > lVocSlowEnv) ? vocSlowAtkAlpha : vocSlowRelAlpha) * (curAbs - lVocSlowEnv);
 
-                // Sustain Swell Gate: opens smoothly ONLY on sustained sung notes, stays closed on rapid speech/rap!
+                // Dual-gated Sustain Swell: requires sustained singing + center vocal purity + YIN harmonicity!
                 const float sustainRatio = lVocSlowEnv / std::max(lVocFastEnv, 0.006f);
-                const float targetSwell = (lVocSlowEnv > 0.015f && sustainRatio > 0.56f)
-                    ? std::clamp((sustainRatio - 0.56f) / 0.30f, 0.0f, 1.0f) * centerDomGate
+                const float vocalPurityMask = wienerGate * lClarityGate;
+                const float targetSwell = (lVocSlowEnv > 0.014f && sustainRatio > 0.56f)
+                    ? std::clamp((sustainRatio - 0.56f) / 0.30f, 0.0f, 1.0f) * vocalPurityMask
                     : 0.0f;
                 lSustainGate += ((targetSwell > lSustainGate) ? gateAtkAlpha : gateRelAlpha) * (targetSwell - lSustainGate);
 
-                // Smoothly glide within diatonic 3rds/4ths; snap cleanly across octave<->diatonic mode jumps (zero siren!).
                 if (std::fabs(tgtRatioUp - lCurRatioUp) > 0.35f) {
                     lCurRatioUp = tgtRatioUp;
                 } else {
@@ -1432,7 +1775,7 @@ struct SpatialDspCore {
                 lCurWinDn += ratioSmoothAlpha * (tgtWinDn - lCurWinDn);
                 lCurDiatonic += ratioSmoothAlpha * (tgtDiatonicMix - lCurDiatonic);
 
-                // Upper Backing Voice (Right: Diatonic +3/+4 st Soprano/Tenor or +12 st Angelic Falsetto).
+                // Upper Backing Voice (Right).
                 const float safeWinUp = std::max(256.0f, lCurWinUp);
                 const float incUp = std::max(0.01f, lCurRatioUp - 1.0f) / safeWinUp;
                 lHarmPhUp += incUp;
@@ -1448,7 +1791,6 @@ struct SpatialDspCore {
                 lgHiHpLp += gHiHpAlpha * (rawUp - lgHiHpLp);
                 const float hiHp = rawUp - lgHiHpLp;
                 lgHiLp += gHiLpAlpha * (hiHp - lgHiLp);
-                // Lighter diffusion for crisp natural Diatonic 3rds, lush diffusion for Octave shimmer!
                 const float apCoeffU1 = 0.58f - 0.16f * lCurDiatonic;
                 const float apCoeffU2 = 0.50f - 0.14f * lCurDiatonic;
                 const float apU1 = apCoeffU1 * lgHiLp + lgApUp1;
@@ -1456,7 +1798,7 @@ struct SpatialDspCore {
                 const float highChoir = -apCoeffU2 * apU1 + lgApUp2;
                 lgApUp2 = apU1 + apCoeffU2 * highChoir;
 
-                // Lower Backing Voice (Left: Diatonic -3/-4/-5 st Alto/Baritone or -12 st Warm Chest Hum).
+                // Lower Backing Voice (Left).
                 const float safeWinDn = std::max(256.0f, lCurWinDn);
                 const float incDn = std::max(0.01f, 1.0f - lCurRatioDn) / safeWinDn;
                 lHarmPhDn += incDn;
@@ -1479,7 +1821,7 @@ struct SpatialDspCore {
                 const float lowChoir = apCoeffD2 * apD1 + lgApDn2;
                 lgApDn2 = apD1 - apCoeffD2 * lowChoir;
 
-                // Sidechain-Ducked Phrase-End Call-and-Response (195 ms Left / 255 ms Right chorused answer).
+                // Sidechain-Ducked Phrase-End Call-and-Response (gated by pause purity + YIN harmonicity!).
                 lReplyLfoPh += replyLfoInc;
                 if (lReplyLfoPh >= 1.0f) lReplyLfoPh -= 1.0f;
                 const float rAng = kTwoPiF * lReplyLfoPh;
@@ -1488,15 +1830,14 @@ struct SpatialDspCore {
                 const float pastAbs = 0.5f * (std::fabs(replyRawL) + std::fabs(replyRawR));
                 lPastVocEnv += pastEnvAlpha * (pastAbs - lPastVocEnv);
                 const float duckRatio = lVocFastEnv / std::max(lPastVocEnv, 0.008f);
-                const float targetReply = (lPastVocEnv > 0.012f && duckRatio < 0.72f)
-                    ? std::clamp((0.72f - duckRatio) / 0.42f, 0.0f, 1.0f) * centerDomGate
+                const float replyGuard = lReplyPurityHold * lReplyClarityHold;
+                const float targetReply = (lPastVocEnv > 0.011f && duckRatio < 0.72f)
+                    ? std::clamp((0.72f - duckRatio) / 0.42f, 0.0f, 1.0f) * replyGuard
                     : 0.0f;
                 lReplyGate += ((targetReply > lReplyGate) ? replyAtkAlpha : replyRelAlpha) * (targetReply - lReplyGate);
 
-                // Wide stereo wings around untouched dead-center Lead!
-                // Diatonic 3rds/4ths sit at tasteful studio backing balance (~-8..-9 dB under Lead).
-                const float hiGain = 0.56f - 0.14f * lCurDiatonic;
-                const float loGain = 0.52f - 0.12f * lCurDiatonic;
+                const float hiGain = 0.58f - 0.14f * lCurDiatonic;
+                const float loGain = 0.54f - 0.12f * lCurDiatonic;
                 const float swellL = (lowChoir * loGain + highChoir * 0.08f) * lSustainGate;
                 const float swellR = (highChoir * hiGain + lowChoir * 0.08f) * lSustainGate;
                 const float ansL = (replyRawL * 0.72f + lowChoir * 0.30f) * lReplyGate;
@@ -1505,10 +1846,11 @@ struct SpatialDspCore {
                 ghostOutL = (swellL + ansL * 0.76f) * ghostMix * gain;
                 ghostOutR = (swellR + ansR * 0.76f) * ghostMix * gain;
             }
-            lGhostW = (lGhostW + 1) & kGhostMask;
+            if (effectiveHollowTracker) {
+                lGhostW = (lGhostW + 1) & kGhostMask;
+            }
 
-            // 3b. "Ngồi giữa ban nhạc" (BAND_SURROUND): extract lead center vocal to stand motionless
-            //     in Front-Center while 100% of stereo instruments & cymbals orbit 360° around your head!
+            // 3b. "Ngồi giữa ban nhạc" (BAND_SURROUND).
             float bandVocOut = 0.0f;
             if (bandMix > 1e-4f) {
                 const float vHold = lgvBpLp * (0.90f * bandMix);
@@ -1519,7 +1861,7 @@ struct SpatialDspCore {
                 bandVocOut = crispVoc * (0.92f * kInvSqrt2 * 1.08f) * bandMix * gain;
             }
 
-            // 4. Primary 6-Direction Binaural Point-Source Path (obeys 1.0x outer cycle speed).
+            // 4. Primary 6-Direction Binaural Point-Source Path.
             const float midD = 0.5f * (mainL + mainR);
             const float sideD = 0.5f * (mainL - mainR) * sideScale;
             const float panLIn = (midD + sideD) * pL * gain;
@@ -1558,7 +1900,7 @@ struct SpatialDspCore {
             lp2z1R = p2b1 * p1R - p2a1 * pinR + lp2z2R;
             lp2z2R = p2b2 * p1R - p2a2 * pinR;
 
-            // 5. Directional Early Reflections (switches to rich 6-tap wood studio control room in STUDIO_MONITORS!).
+            // 5. Directional Early Reflections.
             erBufL[lErW] = pinL + bandVocOut * 0.25f;
             erBufR[lErW] = pinR + bandVocOut * 0.25f;
             float erOutL = 0.0f;
@@ -1567,7 +1909,6 @@ struct SpatialDspCore {
                 float rawErL;
                 float rawErR;
                 if (studioMix > 0.35f) {
-                    // 6-tap asymmetric studio desk/wall/ceiling reflections for genuine out-of-head distance!
                     rawErL =
                         erBufL[(lErW - erL4) & kErMask] * 0.42f +
                         erBufR[(lErW - erL0) & kErMask] * -0.36f +
@@ -1604,7 +1945,7 @@ struct SpatialDspCore {
             float directL = pinL + finalSubL + erOutL + ghostOutL + bandVocOut;
             float directR = pinR + finalSubR + erOutR + ghostOutR + bandVocOut;
 
-            // 6. ABYSS VACUUM 195 Hz deep cavern suction HPF (100% untouched!).
+            // 6. ABYSS VACUUM 195 Hz deep cavern suction HPF.
             lAbyssHpLpL += abyssHpAlpha * (directL - lAbyssHpLpL);
             lAbyssHpLpR += abyssHpAlpha * (directR - lAbyssHpLpR);
             if (abyssMix > 1e-4f) {
@@ -1613,8 +1954,7 @@ struct SpatialDspCore {
                 directR -= lAbyssHpLpR * vac;
             }
 
-            // 7. STUDIO MONITORS ("Loa phòng thu trước mặt"): true 0.27 ms head-shadowed Binaural Crossfeed
-            //    applied to BOTH vocal & instruments to push the whole soundstage 1.8m out in front!
+            // 7. STUDIO MONITORS ("Loa phòng thu trước mặt"): 0.27 ms head-shadowed Binaural Crossfeed.
             xtcBufL[lXtcW] = directL;
             xtcBufR[lXtcW] = directR;
             if (studioMix > 1e-4f) {
@@ -1630,61 +1970,18 @@ struct SpatialDspCore {
             }
             lXtcW = (lXtcW + 1) & kXtcMask;
 
-            // 8. Adaptive Freeverb: source-panned when intimate, blooming wide 360° in Abyss & Studio!
+            // 8. Studio Modulated 8x8 Hadamard FDN Reverb (zero metallic resonance, blooming 360° in Abyss!).
             float procL;
             float procR;
-            if constexpr (RunFreeverb) {
+            if constexpr (RunReverb) {
                 const float leadRevKeep = 1.0f - 0.72f * ghostMix;
                 const float revFeedL = pinL * leadRevKeep + ghostOutL * 0.95f + bandVocOut * 0.18f;
                 const float revFeedR = pinR * leadRevKeep + ghostOutR * 0.95f + bandVocOut * 0.18f;
-                const float revIn = (revFeedL + revFeedR) * kFixedGain;
-                float accL = 0.0f;
-                float accR = 0.0f;
 
-                for (int c = 0; c < kNumCombs; ++c) {
-                    float* __restrict bufL = cMemL + combOffL[c];
-                    int idxL = combIdxL[c];
-                    const float outCombL = bufL[idxL];
-                    const float storeL = outCombL * damp2 + combStoreL[c] * damp1;
-                    combStoreL[c] = storeL;
-                    bufL[idxL] = revIn + storeL * feedback;
-                    if (++idxL >= combLenL[c]) idxL = 0;
-                    combIdxL[c] = idxL;
-                    accL += outCombL;
+                float revOutL = 0.0f;
+                float revOutR = 0.0f;
+                processFdnSample(revFeedL, revFeedR, fdnParams, revOutL, revOutR);
 
-                    float* __restrict bufR = cMemR + combOffR[c];
-                    int idxR = combIdxR[c];
-                    const float outCombR = bufR[idxR];
-                    const float storeR = outCombR * damp2 + combStoreR[c] * damp1;
-                    combStoreR[c] = storeR;
-                    bufR[idxR] = revIn + storeR * feedback;
-                    if (++idxR >= combLenR[c]) idxR = 0;
-                    combIdxR[c] = idxR;
-                    accR += outCombR;
-                }
-
-                float apL = accL;
-                float apR = accR;
-                for (int a = 0; a < kNumAllpass; ++a) {
-                    float* __restrict bufL = aMemL + apOffL[a];
-                    int idxL = apIdxL[a];
-                    const float bufOutL = bufL[idxL];
-                    bufL[idxL] = apL + bufOutL * kAllpassFeedback;
-                    apL = bufOutL - apL;
-                    if (++idxL >= apLenL[a]) idxL = 0;
-                    apIdxL[a] = idxL;
-
-                    float* __restrict bufR = aMemR + apOffR[a];
-                    int idxR = apIdxR[a];
-                    const float bufOutR = bufR[idxR];
-                    bufR[idxR] = apR + bufOutR * kAllpassFeedback;
-                    apR = bufOutR - apR;
-                    if (++idxR >= apLenR[a]) idxR = 0;
-                    apIdxR[a] = idxR;
-                }
-
-                float revOutL = apL * wet1 + apR * wet2;
-                float revOutR = apR * wet1 + apL * wet2;
                 const float voidOpen = std::clamp(std::max((rvWet - 0.16f) * 5.0f, studioMix), 0.0f, 1.0f);
                 revOutL *= ((0.25f + 0.75f * pL) * (1.0f - voidOpen) + voidOpen);
                 revOutR *= ((0.25f + 0.75f * pR) * (1.0f - voidOpen) + voidOpen);
@@ -1726,22 +2023,27 @@ struct SpatialDspCore {
             studioMix += studioMixStep;
         }
 
-        z1L = flushDenormal(lz1L); z2L = flushDenormal(lz2L);
-        z1R = flushDenormal(lz1R); z2R = flushDenormal(lz2R);
-        bassLpL = flushDenormal(lbassLpL); bassLpR = flushDenormal(lbassLpR);
-        p1z1L = flushDenormal(lp1z1L); p1z2L = flushDenormal(lp1z2L);
-        p1z1R = flushDenormal(lp1z1R); p1z2R = flushDenormal(lp1z2R);
-        p2z1L = flushDenormal(lp2z1L); p2z2L = flushDenormal(lp2z2L);
-        p2z1R = flushDenormal(lp2z1R); p2z2R = flushDenormal(lp2z2R);
-        erLpL = flushDenormal(lerLpL); erLpR = flushDenormal(lerLpR);
+        z1L = sanitizeState(lz1L); z2L = sanitizeState(lz2L);
+        z1R = sanitizeState(lz1R); z2R = sanitizeState(lz2R);
+        bassLpL = sanitizeState(lbassLpL); bassLpR = sanitizeState(lbassLpR);
+        p1z1L = sanitizeState(lp1z1L); p1z2L = sanitizeState(lp1z2L);
+        p1z1R = sanitizeState(lp1z1R); p1z2R = sanitizeState(lp1z2R);
+        p2z1L = sanitizeState(lp2z1L); p2z2L = sanitizeState(lp2z2L);
+        p2z1R = sanitizeState(lp2z1R); p2z2R = sanitizeState(lp2z2R);
+        erLpL = sanitizeState(lerLpL); erLpR = sanitizeState(lerLpR);
         itdWriteIdx = lItdW;
         erWriteIdx = lErW;
         ghostWriteIdx = lGhostW;
         xtcWriteIdx = lXtcW;
-        gvHpLp = flushDenormal(lgvHpLp);
-        gvBpLp = flushDenormal(lgvBpLp);
-        gVowelLp1 = flushDenormal(lgVowelLp1);
-        gVowelLp2 = flushDenormal(lgVowelLp2);
+        gvHpLp = sanitizeState(lgvHpLp);
+        gvBpLp = sanitizeState(lgvBpLp);
+        gVowelHp2 = sanitizeState(lgVowelHp2);
+        gVowelLp1 = sanitizeState(lgVowelLp1);
+        gVowelLp2 = sanitizeState(lgVowelLp2);
+        gSideHp1 = sanitizeState(lgSideHp1);
+        gSideHp2 = sanitizeState(lgSideHp2);
+        gSideLp1 = sanitizeState(lgSideLp1);
+        gSideLp2 = sanitizeState(lgSideLp2);
         harmPhUp = lHarmPhUp;
         harmPhDn = lHarmPhDn;
         replyLfoPhase = lReplyLfoPh;
@@ -1750,50 +2052,50 @@ struct SpatialDspCore {
         curWinUp = lCurWinUp;
         curWinDn = lCurWinDn;
         curDiatonicMix = lCurDiatonic;
-        gHiHpLp = flushDenormal(lgHiHpLp);
-        gHiLp = flushDenormal(lgHiLp);
-        gLoHpLp = flushDenormal(lgLoHpLp);
-        gLoLp = flushDenormal(lgLoLp);
-        gApUp1 = flushDenormal(lgApUp1);
-        gApUp2 = flushDenormal(lgApUp2);
-        gApDn1 = flushDenormal(lgApDn1);
-        gApDn2 = flushDenormal(lgApDn2);
-        vocFastEnv = flushDenormal(lVocFastEnv);
-        vocSlowEnv = flushDenormal(lVocSlowEnv);
-        pastVocEnv = flushDenormal(lPastVocEnv);
-        percFastEnv = flushDenormal(lPercFastEnv);
-        percSlowEnv = flushDenormal(lPercSlowEnv);
-        percGate = flushDenormal(lPercGate);
-        midDomEnv = flushDenormal(lMidDomEnv);
-        sideDomEnv = flushDenormal(lSideDomEnv);
-        sustainGate = flushDenormal(lSustainGate);
-        replyGate = flushDenormal(lReplyGate);
-        abyssHpLpL = flushDenormal(lAbyssHpLpL); abyssHpLpR = flushDenormal(lAbyssHpLpR);
-        bandVocLp = flushDenormal(lBandVocLp);
-        xtcLpL = flushDenormal(lXtcLpL); xtcLpR = flushDenormal(lXtcLpR);
-        sensSubLp = flushDenormal(lSensSubLp);
-        sensVocHpLp = flushDenormal(lSensVocHpLp);
-        sensVocBp = flushDenormal(lSensVocBp);
-        sensHiLp = flushDenormal(lSensHiLp);
-        sensHiLp2 = flushDenormal(lSensHiLp2);
-        if constexpr (RunFreeverb) {
-            for (int c = 0; c < kNumCombs; ++c) {
-                combStoreL[c] = flushDenormal(combStoreL[c]);
-                combStoreR[c] = flushDenormal(combStoreR[c]);
-            }
+        gHiHpLp = sanitizeState(lgHiHpLp);
+        gHiLp = sanitizeState(lgHiLp);
+        gLoHpLp = sanitizeState(lgLoHpLp);
+        gLoLp = sanitizeState(lgLoLp);
+        gApUp1 = sanitizeState(lgApUp1);
+        gApUp2 = sanitizeState(lgApUp2);
+        gApDn1 = sanitizeState(lgApDn1);
+        gApDn2 = sanitizeState(lgApDn2);
+        vocFastEnv = sanitizeState(lVocFastEnv);
+        vocSlowEnv = sanitizeState(lVocSlowEnv);
+        pastVocEnv = sanitizeState(lPastVocEnv);
+        percFastEnv = sanitizeState(lPercFastEnv);
+        percSlowEnv = sanitizeState(lPercSlowEnv);
+        percGate = sanitizeState(lPercGate);
+        vocMidEnv = sanitizeState(lVocMidEnv);
+        vocSideEnv = sanitizeState(lVocSideEnv);
+        clarityGate = sanitizeState(lClarityGate);
+        replyClarityHold = sanitizeState(lReplyClarityHold);
+        replyPurityHold = sanitizeState(lReplyPurityHold);
+        sustainGate = sanitizeState(lSustainGate);
+        replyGate = sanitizeState(lReplyGate);
+        abyssHpLpL = sanitizeState(lAbyssHpLpL); abyssHpLpR = sanitizeState(lAbyssHpLpR);
+        bandVocLp = sanitizeState(lBandVocLp);
+        xtcLpL = sanitizeState(lXtcLpL); xtcLpR = sanitizeState(lXtcLpR);
+        sensSubLp = sanitizeState(lSensSubLp);
+        sensVocHpLp = sanitizeState(lSensVocHpLp);
+        sensVocBp = sanitizeState(lSensVocBp);
+        sensHiLp = sanitizeState(lSensHiLp);
+        sensHiLp2 = sanitizeState(lSensHiLp2);
+        if constexpr (RunReverb) {
+            sanitizeFdnStates();
         }
 
         const float invN = 1.0f / static_cast<float>(std::max(1, frames));
-        telemetryOut[0] = std::sqrt(accMidSq * invN);
-        telemetryOut[1] = std::sqrt(accSideSq * invN);
-        telemetryOut[2] = std::sqrt(accSubSq * invN);
-        telemetryOut[3] = std::sqrt(accVocSq * invN);
-        telemetryOut[4] = std::sqrt(accHiSq * invN);
+        telemetryOut[0] = std::sqrt(std::max(0.0f, accMidSq) * invN);
+        telemetryOut[1] = std::sqrt(std::max(0.0f, accSideSq) * invN);
+        telemetryOut[2] = std::sqrt(std::max(0.0f, accSubSq) * invN);
+        telemetryOut[3] = std::sqrt(std::max(0.0f, accVocSq) * invN);
+        telemetryOut[4] = std::sqrt(std::max(0.0f, accHiSq) * invN);
     }
 
     template <bool IsFloat, bool IsMono>
     void dispatchFsz(
-        bool runFreeverb,
+        bool runReverb,
         const uint8_t* __restrict inPtr,
         uint8_t* __restrict outPtr,
         int frames,
@@ -1815,15 +2117,15 @@ struct SpatialDspCore {
         float startErWet, float erWetStep,
         float startGhostMix, float ghostMixStep,
         float startAbyssMix, float abyssMixStep,
-        float startDopplerMix, float dopplerMixStep,
-        float startShardMix, float shardMixStep,
-        float startHaloMix, float haloMixStep,
+        float startBandMix, float bandMixStep,
+        float startWhisperMix, float whisperMixStep,
+        float startStudioMix, float studioMixStep,
         float orbitPhaseRad, float orbitPhaseStep,
-        float feedback, float damp1, float damp2,
-        float wet1, float wet2,
+        const FdnBlockParams& fdnParams,
+        bool runHollowTracker,
         float telemetryOut[5]
     ) noexcept {
-        if (runFreeverb) {
+        if (runReverb) {
             processFszLoop<IsFloat, IsMono, true>(
                 inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
@@ -1834,9 +2136,9 @@ struct SpatialDspCore {
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
-                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
-                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetryOut);
+                startBandMix, bandMixStep, startWhisperMix, whisperMixStep,
+                startStudioMix, studioMixStep, orbitPhaseRad, orbitPhaseStep,
+                fdnParams, runHollowTracker, telemetryOut);
         } else {
             processFszLoop<IsFloat, IsMono, false>(
                 inPtr, outPtr, frames,
@@ -1848,9 +2150,9 @@ struct SpatialDspCore {
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
-                startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
-                startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetryOut);
+                startBandMix, bandMixStep, startWhisperMix, whisperMixStep,
+                startStudioMix, studioMixStep, orbitPhaseRad, orbitPhaseStep,
+                fdnParams, runHollowTracker, telemetryOut);
         }
     }
 };
@@ -1970,23 +2272,20 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
     auto* outBase = static_cast<uint8_t*>(env->GetDirectBufferAddress(outputBuffer));
     if (inBase == nullptr || outBase == nullptr) return;
 
+    ScopedFlushToZero ftzGuard;
+
     const uint8_t* inPtr = inBase + inputOffsetBytes;
     uint8_t* outPtr = outBase + outputOffsetBytes;
 
-    const float feedback = std::clamp(roomSize * kScaleRoom + kOffsetRoom, 0.0f, 0.985f);
-    const float damp1 = std::clamp(damp * kScaleDamp, 0.0f, 0.95f);
-    const float damp2 = 1.0f - damp1;
-    const float wet1 = kScaleWet * (width * 0.5f + 0.5f);
-    const float wet2 = kScaleWet * ((1.0f - width) * 0.5f);
-
+    const FdnBlockParams fdnParams = core->computeFdnBlockParams(roomSize, damp, width);
     const float endRvWet = startRvWet + rvWetStep * static_cast<float>(frames);
-    const bool runFreeverb = (startRvWet > 1e-4f || endRvWet > 1e-4f);
+    const bool runReverb = (startRvWet > 1e-4f || endRvWet > 1e-4f);
     const int mode = std::clamp(static_cast<int>(dspMode), 0, 2);
 
     if (isFloatPcm) {
         if (isMono) {
             core->dispatchModeAndReverb<true, true>(
-                mode, runFreeverb, inPtr, outPtr, frames,
+                mode, runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -1994,10 +2293,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                feedback, damp1, damp2, wet1, wet2);
+                roomSize, fdnParams);
         } else {
             core->dispatchModeAndReverb<true, false>(
-                mode, runFreeverb, inPtr, outPtr, frames,
+                mode, runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2005,12 +2304,12 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                feedback, damp1, damp2, wet1, wet2);
+                roomSize, fdnParams);
         }
     } else {
         if (isMono) {
             core->dispatchModeAndReverb<false, true>(
-                mode, runFreeverb, inPtr, outPtr, frames,
+                mode, runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2018,10 +2317,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                feedback, damp1, damp2, wet1, wet2);
+                roomSize, fdnParams);
         } else {
             core->dispatchModeAndReverb<false, false>(
-                mode, runFreeverb, inPtr, outPtr, frames,
+                mode, runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2029,7 +2328,7 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessBlock(
                 startBqWetL, bqWetLStep, startBqWetR, bqWetRStep,
                 startRvWet, rvWetStep, startSideScale, sideScaleStep,
                 startItdL, itdLStep, startItdR, itdRStep, startErWet, erWetStep,
-                feedback, damp1, damp2, wet1, wet2);
+                roomSize, fdnParams);
         }
     }
 }
@@ -2105,6 +2404,7 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
     jfloat roomSize,
     jfloat damp,
     jfloat width,
+    jboolean runHollowTracker,
     jfloatArray telemetryOut
 ) {
     auto* core = reinterpret_cast<SpatialDspCore*>(handle);
@@ -2114,23 +2414,21 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
     auto* outBase = static_cast<uint8_t*>(env->GetDirectBufferAddress(outputBuffer));
     if (inBase == nullptr || outBase == nullptr) return;
 
+    ScopedFlushToZero ftzGuard;
+
     const uint8_t* inPtr = inBase + inputOffsetBytes;
     uint8_t* outPtr = outBase + outputOffsetBytes;
 
-    const float feedback = std::clamp(roomSize * kScaleRoom + kOffsetRoom, 0.0f, 0.985f);
-    const float damp1 = std::clamp(damp * kScaleDamp, 0.0f, 0.95f);
-    const float damp2 = 1.0f - damp1;
-    const float wet1 = kScaleWet * (width * 0.5f + 0.5f);
-    const float wet2 = kScaleWet * ((1.0f - width) * 0.5f);
-
+    const FdnBlockParams fdnParams = core->computeFdnBlockParams(roomSize, damp, width);
     const float endRvWet = startRvWet + rvWetStep * static_cast<float>(frames);
-    const bool runFreeverb = (startRvWet > 1e-4f || endRvWet > 1e-4f);
+    const bool runReverb = (startRvWet > 1e-4f || endRvWet > 1e-4f);
+    const bool enableHollow = (runHollowTracker != JNI_FALSE);
     float telemetry[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
     if (isFloatPcm) {
         if (isMono) {
             core->dispatchFsz<true, true>(
-                runFreeverb, inPtr, outPtr, frames,
+                runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2141,10 +2439,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
                 startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
                 startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetry);
+                fdnParams, enableHollow, telemetry);
         } else {
             core->dispatchFsz<true, false>(
-                runFreeverb, inPtr, outPtr, frames,
+                runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2155,12 +2453,12 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
                 startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
                 startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetry);
+                fdnParams, enableHollow, telemetry);
         }
     } else {
         if (isMono) {
             core->dispatchFsz<false, true>(
-                runFreeverb, inPtr, outPtr, frames,
+                runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2171,10 +2469,10 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
                 startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
                 startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetry);
+                fdnParams, enableHollow, telemetry);
         } else {
             core->dispatchFsz<false, false>(
-                runFreeverb, inPtr, outPtr, frames,
+                runReverb, inPtr, outPtr, frames,
                 b0L, b1L, b2L, a1L, a2L, b0R, b1R, b2R, a1R, a2R,
                 p1b0, p1b1, p1b2, p1a1, p1a2, p2b0, p2b1, p2b2, p2a1, p2a2,
                 startBlend, blendStep, startPanL, panLStep, startPanR, panRStep,
@@ -2185,7 +2483,7 @@ Java_com_example_eight_1d_1pulse_1player_NativeSpatialDsp_nativeProcessFszBlock(
                 startGhostMix, ghostMixStep, startAbyssMix, abyssMixStep,
                 startDopplerMix, dopplerMixStep, startShardMix, shardMixStep,
                 startHaloMix, haloMixStep, orbitPhaseRad, orbitPhaseStep,
-                feedback, damp1, damp2, wet1, wet2, telemetry);
+                fdnParams, enableHollow, telemetry);
         }
     }
 

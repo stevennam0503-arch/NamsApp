@@ -703,10 +703,10 @@ class SpatialAudioProcessorTest {
             }
         }
 
-        // 1. Warm-up guard (first 3.0s stays calmly in CORE_6D to learn baseline).
+        // 1. Warm-up & initial breathing guard (stays calmly in CORE_6D to learn baseline & let song breathe).
         feedBlocks(2.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
         assertEquals("Warm-up must stay grounded in CORE_6D", FszScene.CORE_6D, director.activeScene)
-        feedBlocks(3.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
+        feedBlocks(5.8, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.06f, high = 0.05f)
 
         // 2. Quiet instrumental breakdown -> triggers ABYSS_VACUUM (black-hole pull).
         feedBlocks(2.8, mid = 0.07f, side = 0.06f, sub = 0.01f, vocal = 0.01f, high = 0.015f)
@@ -718,9 +718,9 @@ class SpatialAudioProcessorTest {
         assertEquals("Drop surge must immediately cancel ABYSS_VACUUM to CORE_6D", FszScene.CORE_6D, director.activeScene)
         assertTrue("Drop punch envelope must activate", director.dropPunchEnv > 0.4)
 
-        // 3b. Soft intimate vocal verse -> triggers WHISPER_RUSH (NOT ABYSS_VACUUM!).
+        // 3b. Soft intimate vocal verse -> triggers WHISPER_RUSH (NOT ABYSS_VACUUM!) after initial breathing window!
         director.reset()
-        feedBlocks(5.5, mid = 0.22f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
+        feedBlocks(8.0, mid = 0.22f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
         feedBlocks(2.8, mid = 0.15f, side = 0.03f, sub = 0.02f, vocal = 0.11f, high = 0.02f)
         assertEquals(
             "Soft intimate centered vocal must trigger WHISPER_RUSH instead of ABYSS_VACUUM",
@@ -730,7 +730,7 @@ class SpatialAudioProcessorTest {
 
         // 4. Anti-Rap Veto: sustained rapid-fire vocal bursts (6 syllables/sec) MUST NEVER trigger HOLLOW_TWIN!
         director.reset()
-        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.05f, high = 0.05f)
+        feedBlocks(8.0, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.05f, high = 0.05f)
         val rapSteps = (4.0 / dt).toInt()
         for (i in 0 until rapSteps) {
             val t = i * dt
@@ -752,7 +752,7 @@ class SpatialAudioProcessorTest {
 
         // 5. Sustained emotional soaring vocal -> triggers HOLLOW_TWIN ("Song ca") AND freezes 8D orbit to 0.0!
         director.reset()
-        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
+        feedBlocks(8.0, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.05f)
         feedBlocks(3.5, mid = 0.24f, side = 0.04f, sub = 0.03f, vocal = 0.19f, high = 0.03f)
         assertEquals(
             "Sustained centered lyrical vocal must trigger HOLLOW_TWIN",
@@ -766,7 +766,7 @@ class SpatialAudioProcessorTest {
 
         // 6. Driving steady 4-on-the-floor kick groove -> triggers BEAT_GRAVITY at EXACT 1.0x outer orbit cycle!
         director.reset()
-        feedBlocks(5.5, mid = 0.18f, side = 0.12f, sub = 0.06f, vocal = 0.03f, high = 0.03f)
+        feedBlocks(8.0, mid = 0.18f, side = 0.12f, sub = 0.06f, vocal = 0.03f, high = 0.03f)
         var hitGravity = false
         val grooveSteps = (3.5 / dt).toInt()
         for (i in 0 until grooveSteps) {
@@ -792,7 +792,7 @@ class SpatialAudioProcessorTest {
 
         // 6b. Wide stereo instrumental passage -> triggers STUDIO_MONITORS AND freezes 8D spin!
         director.reset()
-        feedBlocks(5.5, mid = 0.20f, side = 0.10f, sub = 0.06f, vocal = 0.03f, high = 0.04f)
+        feedBlocks(8.0, mid = 0.20f, side = 0.10f, sub = 0.06f, vocal = 0.03f, high = 0.04f)
         feedBlocks(3.5, mid = 0.14f, side = 0.15f, sub = 0.04f, vocal = 0.02f, high = 0.05f)
         assertEquals(
             "Wide spacious stereo instrumental passage must trigger STUDIO_MONITORS",
@@ -806,7 +806,7 @@ class SpatialAudioProcessorTest {
 
         // 6b2. Warm bassy mellow bridge -> triggers UNDERWATER_DIVE at 1.0x outer cycle & surfaces on Drop!
         director.reset()
-        feedBlocks(5.5, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.06f)
+        feedBlocks(8.0, mid = 0.20f, side = 0.14f, sub = 0.08f, vocal = 0.04f, high = 0.06f)
         feedBlocks(3.2, mid = 0.14f, side = 0.10f, sub = 0.06f, vocal = 0.02f, high = 0.015f)
         assertEquals(
             "Warm bassy mellow bridge with calmer highs must trigger UNDERWATER_DIVE",
@@ -828,7 +828,7 @@ class SpatialAudioProcessorTest {
 
         // 6c. Clear lead vocal surrounded by rich stereo band -> triggers BAND_SURROUND at 1.0x outer cycle!
         director.reset()
-        feedBlocks(5.5, mid = 0.18f, side = 0.08f, sub = 0.05f, vocal = 0.03f, high = 0.03f)
+        feedBlocks(8.0, mid = 0.18f, side = 0.08f, sub = 0.05f, vocal = 0.03f, high = 0.03f)
         feedBlocks(3.5, mid = 0.20f, side = 0.14f, sub = 0.05f, vocal = 0.14f, high = 0.05f)
         assertEquals(
             "Lead vocal with rich stereo instrumentation must trigger BAND_SURROUND",
@@ -866,13 +866,13 @@ class SpatialAudioProcessorTest {
             ),
         )
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        // Stream 10 seconds of rich sustained vocal audio -> must trigger HOLLOW_TWIN and produce clean bounded output!
+        // Stream 13 seconds of rich sustained vocal audio -> must breathe first, then trigger HOLLOW_TWIN cleanly!
         var maxSample = 0f
         var sawHollowTwin = false
         val chunkFrames = 4800 // 0.1s per chunk
-        for (chunk in 0 until 100) {
+        for (chunk in 0 until 130) {
             val buf = ByteBuffer.allocateDirect(chunkFrames * 2 * 4).order(ByteOrder.nativeOrder())
-            val isWarmup = chunk < 45
+            val isWarmup = chunk < 80
             for (f in 0 until chunkFrames) {
                 val t = (chunk * chunkFrames + f) / 48000.0
                 if (isWarmup) {
@@ -1497,12 +1497,14 @@ class SpatialAudioProcessorTest {
             val nonCoreRatio = nonCoreSec / board.totalDurationSec
             val distinctEffects = durs.filter { it.key != FszScene.CORE_6D && it.value >= 3.0f }.keys
             val maxCore = maxConsecutiveCoreSec(board)
+            val cueLog = board.cues.joinToString(" | ") { "${"%.0f".format(it.startSec)}-${"%.0f".format(it.endSec)}s:${it.scene.wireName}(${it.section.wireName})" }
             println("FSZ_PRODUCER_AUDIT ballad archetype=${board.archetype.wireName} cues=${board.cues.size} nonCore=${"%.1f".format(nonCoreRatio * 100)}% maxCore=${"%.1f".format(maxCore)}s effects=${distinctEffects.map { it.wireName }} hollow=${"%.1f".format(durs[FszScene.HOLLOW_TWIN] ?: 0f)}s gravity=${"%.1f".format(durs[FszScene.BEAT_GRAVITY] ?: 0f)}s")
+            println("FSZ_PRODUCER_TIMELINE ballad: $cueLog")
             assertEquals("Continuous-vocal ballad must classify as CONTINUOUS_VOCAL_BALLAD", FszTrackArchetype.CONTINUOUS_VOCAL_BALLAD, board.archetype)
-            assertTrue("Ballad must stay actively choreographed (nonCore >= 45%, got $nonCoreRatio)", nonCoreRatio >= 0.45f)
-            assertTrue("Ballad must NEVER stall > 13s in CORE_6D (maxCore=$maxCore)", maxCore <= 13.0f)
-            assertTrue("Ballad must showcase >= 3 distinct effects (got $distinctEffects)", distinctEffects.size >= 3)
-            assertTrue("Ballad must feature Hát bè on sustained lyrical choruses", (durs[FszScene.HOLLOW_TWIN] ?: 0f) >= 8.0f)
+            assertTrue("Ballad must showcase tasteful goosebump highlights WITHOUT over-seasoning (nonCore in 28%..56%, got $nonCoreRatio)", nonCoreRatio in 0.28f..0.56f)
+            assertTrue("Ballad must let music breathe naturally > 11s in CORE_6D without stalling > 28s (maxCore=$maxCore)", maxCore in 11.0f..28.0f)
+            assertTrue("Ballad must showcase >= 3 distinct curated effects (got $distinctEffects)", distinctEffects.size >= 3)
+            assertTrue("Ballad must feature Hát bè on sustained lyrical choruses", (durs[FszScene.HOLLOW_TWIN] ?: 0f) >= 9.0f)
             assertEquals("Drumless ballad must NOT trigger BEAT_GRAVITY", 0.0f, durs[FszScene.BEAT_GRAVITY] ?: 0f, 0.01f)
         }
 
@@ -1555,7 +1557,7 @@ class SpatialAudioProcessorTest {
             println("FSZ_PRODUCER_AUDIT rap archetype=${board.archetype.wireName} hollow=${"%.1f".format(hollowSec)}s nonCore=${"%.1f".format(nonCoreSec)}s effects=${durs.filter { it.key != FszScene.CORE_6D && it.value > 0f }.keys.map { it.wireName }}")
             assertEquals("Rap track must classify as RAP_HIPHOP", FszTrackArchetype.RAP_HIPHOP, board.archetype)
             assertEquals("Rap track must STRICTLY allocate 0.0s of Hát bè (HOLLOW_TWIN)", 0.0f, hollowSec, 0.001f)
-            assertTrue("Rap track must still actively choreograph Beat Gravity / Band / etc.", nonCoreSec >= 60.0f)
+            assertTrue("Rap track must choreograph Beat Gravity / Band with natural breathing (got $nonCoreSec s)", nonCoreSec in 38.0f..95.0f)
         }
 
         // 4. FULL-BAND POP/ROCK WITH WIDE GUITAR SOLO + LIVE DIRECTOR INTEGRATION, 10s LOOKAHEAD & INSTANT SEEK:
@@ -1722,5 +1724,865 @@ class SpatialAudioProcessorTest {
             mainThreadSim.join(2000)
         }
         assertTrue("Unexpected thread-safety failure: $failures", failures.isEmpty())
+    }
+
+    @Test
+    fun fszYinPitchTrackerSkipsNonHollowScenesAndPrewarmsWithinLookahead() {
+        val sr = 48000
+
+        // 1. Locked to non-HOLLOW_TWIN scenes -> YIN & Chromagram MUST NEVER run (0 calls)!
+        for (scene in listOf(
+            FszScene.CORE_6D,
+            FszScene.WHISPER_RUSH,
+            FszScene.UNDERWATER_DIVE,
+            FszScene.ABYSS_VACUUM,
+            FszScene.BEAT_GRAVITY,
+            FszScene.BAND_SURROUND,
+            FszScene.STUDIO_MONITORS,
+        )) {
+            val p = SpatialAudioProcessor()
+            p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            p.updateConfig(
+                SpatialConfigSnapshot(
+                    eightDEnabled = true,
+                    outputProfile = SpatialOutputProfile.HEADPHONES,
+                    spatialPattern = SpatialPatternKind.FSZ,
+                    orbitSpeedSeconds = 7,
+                ),
+            )
+            p.setFszLockedScene(scene)
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            p.queueInput(makeSineFloat(sr, sr, freqHz = 440.0, amplitude = 0.42f))
+            readFloatStereo(p.output)
+            assertEquals(
+                "YIN pitch tracker must stay completely off when locked to ${scene.wireName}",
+                0,
+                p.yinAnalyzeCallCount,
+            )
+        }
+
+        // 2. Storyboard mode: CORE_6D (0..20s) -> HOLLOW_TWIN (20..30s) -> CORE_6D (30..45s).
+        //    - At t = 0..2s (> 6s before HOLLOW_TWIN): 0 YIN calls!
+        //    - At t = 15..19.4s (within 6s lookahead before HOLLOW_TWIN): YIN pre-warms & locks C Major BEFORE t=20s!
+        //    - Entering t = 20s: HOLLOW_TWIN immediately produces exact Major 3rd E4 (+4 st) on C4!
+        val board = FszSongStoryboard(
+            trackId = "track_yin_gate",
+            totalDurationSec = 45f,
+            archetype = FszTrackArchetype.CONTINUOUS_VOCAL_BALLAD,
+            cues = listOf(
+                FszCueSegment(0f, 20f, FszScene.CORE_6D, FszSectionKind.VERSE_INTIMATE),
+                FszCueSegment(20f, 30f, FszScene.HOLLOW_TWIN, FszSectionKind.CHORUS_PEAK),
+                FszCueSegment(30f, 45f, FszScene.CORE_6D, FszSectionKind.OUTRO),
+            ),
+            dropTimesSec = FloatArray(0),
+            energyP15 = 0.08f,
+            energyP50 = 0.16f,
+            energyP90 = 0.26f,
+            vocalCoverage = 0.85f,
+            dynamicRangeDb = 9f,
+        )
+        val proc = SpatialAudioProcessor()
+        proc.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+        proc.updateConfig(
+            SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.FSZ,
+                orbitSpeedSeconds = 7,
+            ),
+        )
+        proc.setFszTrackContext("track_yin_gate", 0L)
+        proc.setFszStoryboard("track_yin_gate", board)
+        proc.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+        // Far from HOLLOW_TWIN (t = 0..2s): YIN must remain asleep!
+        proc.queueInput(makeSineFloat(sr * 2, sr, freqHz = 440.0, amplitude = 0.42f))
+        readFloatStereo(proc.output)
+        assertEquals("YIN must stay off >6s before HOLLOW_TWIN", 0, proc.yinAnalyzeCallCount)
+
+        // Jump into 6s lookahead window (t = 15.0s -> HOLLOW_TWIN starts at 20.0s): feed C Major melody.
+        proc.setFszSeekPositionMs(15_000L)
+        val prewarmNotes = listOf(
+            261.6256 to 0.70, // C4
+            329.6276 to 0.70, // E4
+            391.9954 to 0.70, // G4
+            349.2282 to 0.70, // F4
+            261.6256 to 0.70, // C4
+        )
+        var phaseAcc = 0.0
+        for ((freq, durSec) in prewarmNotes) {
+            val nF = (durSec * sr).toInt()
+            val b = ByteBuffer.allocateDirect(nF * 2 * 4).order(ByteOrder.nativeOrder())
+            val step = 2.0 * PI * freq / sr
+            for (f in 0 until nF) {
+                val s = (sin(phaseAcc) * 0.42).toFloat()
+                phaseAcc += step
+                b.putFloat(s); b.putFloat(s)
+            }
+            b.flip()
+            proc.queueInput(b)
+            readFloatStereo(proc.output)
+        }
+        assertTrue(
+            "YIN must pre-warm within 6s lookahead before HOLLOW_TWIN (calls=${proc.yinAnalyzeCallCount})",
+            proc.yinAnalyzeCallCount > 50,
+        )
+        assertEquals("Key root C (0) must already be locked before HOLLOW_TWIN begins", 0, proc.lockedKeyRoot)
+        assertFalse("C Major mode must already be locked before HOLLOW_TWIN begins", proc.lockedKeyMinor)
+        assertTrue("Key confidence must already be high before HOLLOW_TWIN (conf=${proc.keyConfidence})", proc.keyConfidence > 0.45f)
+
+        // Jump past HOLLOW_TWIN to t = 34.0s (CORE_6D outro): YIN must turn back OFF!
+        proc.setFszSeekPositionMs(34_000L)
+        // Drain 1.5s for wHollowTwin weight to settle to 0, then verify YIN call count freezes.
+        proc.queueInput(makeSineFloat((1.5 * sr).toInt(), sr, freqHz = 440.0, amplitude = 0.42f))
+        readFloatStereo(proc.output)
+        val callsAfterExit = proc.yinAnalyzeCallCount
+        proc.queueInput(makeSineFloat(sr, sr, freqHz = 440.0, amplitude = 0.42f))
+        readFloatStereo(proc.output)
+        assertEquals(
+            "YIN must shut off again after exiting HOLLOW_TWIN when no more HOLLOW_TWIN cues follow",
+            callsAfterExit,
+            proc.yinAnalyzeCallCount,
+        )
+    }
+
+    @Test
+    fun fszTrackAnalyzerPersistsStoryboardToDiskAndDebouncesRapidSkips() {
+        // 1. Codec lossless round-trip & corruption guard.
+        val sampleBoard = FszSongStoryboard(
+            trackId = "42",
+            totalDurationSec = 213.5f,
+            archetype = FszTrackArchetype.EDM_BASS_DROP,
+            cues = listOf(
+                FszCueSegment(0f, 18.5f, FszScene.CORE_6D, FszSectionKind.INTRO, isDropImpact = false, isPreDropSetup = false),
+                FszCueSegment(18.5f, 31.5f, FszScene.UNDERWATER_DIVE, FszSectionKind.PRE_CHORUS_BUILD, isDropImpact = false, isPreDropSetup = true),
+                FszCueSegment(31.5f, 48.0f, FszScene.CORE_6D, FszSectionKind.DROP_IMPACT, isDropImpact = true, isPreDropSetup = false),
+                FszCueSegment(48.0f, 68.0f, FszScene.HOLLOW_TWIN, FszSectionKind.CHORUS_PEAK, isDropImpact = false, isPreDropSetup = false),
+            ),
+            dropTimesSec = floatArrayOf(32.0f, 124.5f),
+            energyP15 = 0.06f,
+            energyP50 = 0.17f,
+            energyP90 = 0.31f,
+            vocalCoverage = 0.44f,
+            dynamicRangeDb = 14.2f,
+        )
+        val encoded = FszStoryboardCodec.encode(sampleBoard)
+        assertTrue("Encoded storyboard should stay compact (< 1 KB, was ${encoded.length} chars)", encoded.length < 1024)
+        val decoded = FszStoryboardCodec.decode("99", encoded)
+        assertTrue("Valid encoded storyboard must decode cleanly", decoded != null)
+        assertEquals("99", decoded!!.trackId)
+        assertEquals(sampleBoard.totalDurationSec, decoded.totalDurationSec, 1e-4f)
+        assertEquals(sampleBoard.archetype, decoded.archetype)
+        assertEquals(sampleBoard.cues, decoded.cues)
+        assertEquals(sampleBoard.dropTimesSec.toList(), decoded.dropTimesSec.toList())
+        assertEquals(sampleBoard.vocalCoverage, decoded.vocalCoverage, 1e-4f)
+        assertEquals(sampleBoard.dynamicRangeDb, decoded.dynamicRangeDb, 1e-4f)
+        assertEquals(null, FszStoryboardCodec.decode("99", "corrupted_payload"))
+
+        // 2. Persistent disk store + instant hit across RAM clear + invalidation + rapid-skip debounce.
+        val fakeDisk = java.util.concurrent.ConcurrentHashMap<String, Pair<FszStoryboardCacheKey, Pair<Int, String>>>()
+        val store = object : FszStoryboardStore {
+            override fun load(key: FszStoryboardCacheKey, trackId: String, plannerVersion: Int): FszSongStoryboard? {
+                val entry = fakeDisk[key.path] ?: return null
+                if (entry.first != key || entry.second.first != plannerVersion) return null
+                return FszStoryboardCodec.decode(trackId, entry.second.second)
+            }
+
+            override fun save(key: FszStoryboardCacheKey, storyboard: FszSongStoryboard, plannerVersion: Int) {
+                fakeDisk[key.path] = key to (plannerVersion to FszStoryboardCodec.encode(storyboard))
+            }
+        }
+
+        val decodeCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val fakeFeatures = FszSongFeatureMap(
+            binDurationSec = 0.5f,
+            totalDurationSec = 30f,
+            energy = FloatArray(60) { 0.20f },
+            mid = FloatArray(60) { 0.16f },
+            side = FloatArray(60) { 0.10f },
+            sub = FloatArray(60) { 0.08f },
+            vocal = FloatArray(60) { 0.12f },
+            high = FloatArray(60) { 0.04f },
+            kickFlux = FloatArray(60) { 0.6f },
+            vocalOnsetFlux = FloatArray(60) { 1.2f },
+            vocalSustain = FloatArray(60) { 0.72f },
+        )
+
+        val fA = java.io.File.createTempFile("fsz_a_", ".mp3")
+        val fB = java.io.File.createTempFile("fsz_b_", ".mp3")
+        val fC = java.io.File.createTempFile("fsz_c_", ".mp3")
+        try {
+            fA.writeBytes(ByteArray(128) { 1 })
+            fB.writeBytes(ByteArray(128) { 2 })
+            fC.writeBytes(ByteArray(128) { 3 })
+
+            FszTrackAnalyzer.resetTestOverrides()
+            FszTrackAnalyzer.setStoreForTest(store)
+            FszTrackAnalyzer.setDecoderForTest { path, _ ->
+                decodeCalls.add(path)
+                fakeFeatures
+            }
+
+            // (a) Initial cold scan of Track A -> decodes once and saves to disk store.
+            FszTrackAnalyzer.setDebounceMsForTest(activeMs = 40L, prefetchMs = 100L)
+            val latch1 = java.util.concurrent.CountDownLatch(1)
+            var board1: FszSongStoryboard? = null
+            FszTrackAnalyzer.analyzeActiveTrack("A", fA.absolutePath) { b ->
+                board1 = b
+                latch1.countDown()
+            }
+            assertTrue("Cold scan must finish promptly", latch1.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("Cold scan must return storyboard", board1 != null)
+            assertEquals("Cold scan must invoke decoder exactly once", listOf(fA.absolutePath), decodeCalls)
+
+            // (b) Simulate app restart (wipe RAM cache) + long 5s debounce -> disk HIT must return IMMEDIATELY (< 500ms) with ZERO decode!
+            FszTrackAnalyzer.clearMemoryCacheForTest()
+            FszTrackAnalyzer.setDebounceMsForTest(activeMs = 5_000L, prefetchMs = 5_000L)
+            val tStart = System.nanoTime()
+            val latch2 = java.util.concurrent.CountDownLatch(1)
+            var board2: FszSongStoryboard? = null
+            FszTrackAnalyzer.analyzeActiveTrack("A", fA.absolutePath) { b ->
+                board2 = b
+                latch2.countDown()
+            }
+            assertTrue("Disk cache hit must bypass debounce and finish immediately", latch2.await(1, java.util.concurrent.TimeUnit.SECONDS))
+            val diskHitMs = (System.nanoTime() - tStart) / 1_000_000L
+            assertTrue("Disk hit must deliver storyboard immediately (elapsed=${diskHitMs}ms)", board2 != null && diskHitMs < 500L)
+            assertEquals("Disk hit must NEVER re-invoke decoder", 1, decodeCalls.size)
+
+            // (c) Modify Track A file size -> invalidates disk cache and re-decodes once!
+            fA.writeBytes(ByteArray(256) { 9 })
+            FszTrackAnalyzer.clearMemoryCacheForTest()
+            FszTrackAnalyzer.setDebounceMsForTest(activeMs = 40L, prefetchMs = 100L)
+            val latch3 = java.util.concurrent.CountDownLatch(1)
+            FszTrackAnalyzer.analyzeActiveTrack("A", fA.absolutePath) { latch3.countDown() }
+            assertTrue("Invalidated file must re-scan", latch3.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("Changed file size must trigger fresh decode", 2, decodeCalls.size)
+
+            // (d) Rapid track skips (B -> C within 200ms debounce) -> Track B MUST NEVER decode!
+            decodeCalls.clear()
+            FszTrackAnalyzer.setDebounceMsForTest(activeMs = 200L, prefetchMs = 400L)
+            val latchC = java.util.concurrent.CountDownLatch(1)
+            var decodedB = false
+            FszTrackAnalyzer.analyzeActiveTrack("B", fB.absolutePath) { decodedB = true }
+            Thread.sleep(30L)
+            FszTrackAnalyzer.analyzeActiveTrack("C", fC.absolutePath) { latchC.countDown() }
+            assertTrue("Final skipped-to track C must complete after debounce", latchC.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse("Superseded track B callback must not fire", decodedB)
+            assertEquals(
+                "Rapidly skipped track B must never invoke MediaCodec decoder; only C should decode",
+                listOf(fC.absolutePath),
+                decodeCalls,
+            )
+        } finally {
+            FszTrackAnalyzer.resetTestOverrides()
+            fA.delete()
+            fB.delete()
+            fC.delete()
+        }
+    }
+
+    @Test
+    fun dspNumericalSafetySurvivesNaNInfSubnormalsAndExtremeSpikes() {
+        val sr = 48000
+        val configs = listOf(
+            "LIVE_HALL" to SpatialConfigSnapshot(
+                liveSpaceEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                liveSpacePreset = SpatialLiveRoomPreset.LIVE_HALL,
+                liveSpaceDepth = 0.85,
+                liveSpaceWidth = 0.85,
+            ),
+            "BINAURAL_8D" to SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.ORBIT,
+                spatialDepth = 1.0,
+            ),
+            "WILD_BREEZE" to SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.WILD_BREEZE,
+            ),
+            "FSZ_HOLLOW" to SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.FSZ,
+            ),
+            "FSZ_ABYSS" to SpatialConfigSnapshot(
+                eightDEnabled = true,
+                outputProfile = SpatialOutputProfile.HEADPHONES,
+                spatialPattern = SpatialPatternKind.FSZ,
+            ),
+        )
+
+        for ((label, cfg) in configs) {
+            val proc = SpatialAudioProcessor()
+            proc.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            proc.updateConfig(cfg)
+            if (label == "FSZ_HOLLOW") proc.setFszLockedScene(FszScene.HOLLOW_TWIN)
+            if (label == "FSZ_ABYSS") proc.setFszLockedScene(FszScene.ABYSS_VACUUM)
+            proc.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+            // Block 1: Adversarial torture payload (NaN, +Inf, -Inf, subnormals 1e-42f, +/-50.0 spikes).
+            val tortureFrames = 1024
+            val torture = ByteBuffer.allocateDirect(tortureFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until tortureFrames) {
+                val v = when (f % 8) {
+                    0 -> Float.NaN
+                    1 -> Float.POSITIVE_INFINITY
+                    2 -> Float.NEGATIVE_INFINITY
+                    3 -> 1.4e-42f
+                    4 -> -1.4e-42f
+                    5 -> 50.0f
+                    6 -> -50.0f
+                    else -> 0.5f
+                }
+                torture.putFloat(v)
+                torture.putFloat(if (f % 3 == 0) Float.NaN else -v)
+            }
+            torture.flip()
+            proc.queueInput(torture)
+            val out1 = readFloatStereo(proc.output)
+            for (s in out1) {
+                assertTrue("$label emitted non-finite sample on adversarial input: $s", s.isFinite())
+                assertTrue("$label exceeded soft-limiter bound <= 1.0 (got $s)", abs(s) <= 1.0f)
+            }
+
+            // Block 2: Clean 440 Hz sine immediately after torture -> MUST recover cleanly with real audio!
+            proc.queueInput(makeSineFloat(4096, sr, freqHz = 440.0, amplitude = 0.4f))
+            val out2 = readFloatStereo(proc.output)
+            var sumSq = 0.0
+            for (s in out2) {
+                assertTrue("$label stayed poisoned with non-finite output after recovery: $s", s.isFinite())
+                assertTrue("$label exceeded <= 1.0 after recovery (got $s)", abs(s) <= 1.0f)
+                sumSq += s * s
+            }
+            val rms = sqrt(sumSq / out2.size)
+            assertTrue("$label must self-heal and output clean audio after NaN/Inf spike (rms=$rms)", rms > 0.04)
+        }
+    }
+
+    @Test
+    fun fszAnalyzerAntiAliasingRejectsHighFreqCymbalsFromSubAndVocalBands() {
+        val sr = 48000
+        val durSec = 4
+        val totalFrames = sr * durSec
+
+        fun scanPureTone(freqHz: Double): FszSongFeatureMap {
+            val acc = FszPcmFeatureAccumulator(initialSampleRate = sr, binDurationSec = 0.5f, estimatedBins = 16)
+            val pcm = FloatArray(totalFrames * 2)
+            val step = 2.0 * PI * freqHz / sr
+            for (f in 0 until totalFrames) {
+                val s = (sin(step * f) * 0.5).toFloat()
+                pcm[f * 2] = s
+                pcm[f * 2 + 1] = s
+            }
+            acc.processStereoFloatArray(pcm, totalFrames, baseSec = 0.0)
+            return acc.buildFeatureMap()!!
+        }
+
+        // Test 1: 11,850 Hz bright cymbal (with raw stride-4 @ 48 kHz this aliased DIRECTLY to 150 Hz sub-bass!).
+        val map11850 = scanPureTone(11850.0)
+        // Skip bin 0 transient; measure steady-state bins 2..6.
+        val avgEnergy11850 = (2..6).map { map11850.energy[it] }.average()
+        val avgSub11850 = (2..6).map { map11850.sub[it] }.average()
+        val avgVoc11850 = (2..6).map { map11850.vocal[it] }.average()
+        val avgHigh11850 = (2..6).map { map11850.high[it] }.average()
+        val totalKicks11850 = (2..6).sumOf { map11850.kickFlux[it].toDouble() }
+        println(
+            "RAMSAY_ALIAS_AUDIT 11850Hz energy=${"%.4f".format(avgEnergy11850)} high=${"%.4f".format(avgHigh11850)} " +
+                "subLeak=${"%.6f".format(avgSub11850)} vocLeak=${"%.6f".format(avgVoc11850)} kicks=$totalKicks11850",
+        )
+        assertTrue("11.85 kHz cymbal must be captured strongly in full-rate high band (high=$avgHigh11850)", avgHigh11850 > avgEnergy11850 * 0.65)
+        assertTrue("11.85 kHz cymbal MUST NOT alias into sub-bass (< -40 dB / < 1%, got ${avgSub11850 / avgEnergy11850})", avgSub11850 < avgEnergy11850 * 0.01)
+        assertTrue("11.85 kHz cymbal MUST NOT alias into vocal band (< -40 dB / < 1%, got ${avgVoc11850 / avgEnergy11850})", avgVoc11850 < avgEnergy11850 * 0.01)
+        assertEquals("11.85 kHz cymbal must produce 0 fake kick hits", 0.0, totalKicks11850, 0.001)
+
+        // Test 2: 10,000 Hz hi-hat (with raw stride-4 @ 48 kHz this aliased DIRECTLY to 2,000 Hz vocal!).
+        val map10k = scanPureTone(10000.0)
+        val avgEnergy10k = (2..6).map { map10k.energy[it] }.average()
+        val avgSub10k = (2..6).map { map10k.sub[it] }.average()
+        val avgVoc10k = (2..6).map { map10k.vocal[it] }.average()
+        val avgHigh10k = (2..6).map { map10k.high[it] }.average()
+        println(
+            "RAMSAY_ALIAS_AUDIT 10000Hz energy=${"%.4f".format(avgEnergy10k)} high=${"%.4f".format(avgHigh10k)} " +
+                "subLeak=${"%.6f".format(avgSub10k)} vocLeak=${"%.6f".format(avgVoc10k)}",
+        )
+        assertTrue("10 kHz hi-hat must register in high band (high=$avgHigh10k)", avgHigh10k > avgEnergy10k * 0.60)
+        assertTrue("10 kHz hi-hat MUST NOT alias into vocal band (< -40 dB / < 1%, got ${avgVoc10k / avgEnergy10k})", avgVoc10k < avgEnergy10k * 0.01)
+        assertTrue("10 kHz hi-hat MUST NOT alias into sub-bass (< -40 dB / < 1%, got ${avgSub10k / avgEnergy10k})", avgSub10k < avgEnergy10k * 0.01)
+
+        // Test 3: Real 80 Hz kick + 1 kHz vocal pass through cleanly without attenuation!
+        val map80 = scanPureTone(80.0)
+        val map1k = scanPureTone(1000.0)
+        val sub80 = (2..6).map { map80.sub[it] }.average()
+        val voc1k = (2..6).map { map1k.vocal[it] }.average()
+        assertTrue("Real 80 Hz sub-bass must pass cleanly into sub band (sub80=$sub80)", sub80 > 0.25)
+        assertTrue("Real 1 kHz vocal must pass cleanly into vocal band (voc1k=$voc1k)", voc1k > 0.25)
+    }
+
+    @Test
+    fun fdnReverbAndRealRoomLiveSpaceAreLushNonMetallicUnmistakableAndClipFree() {
+        val sr = 48000
+
+        // 1. Impulse response audit of LIVE_HALL & ABYSS_VACUUM:
+        //    Verify dense non-metallic spectral flatness (Wiener entropy), wide stereo decorrelation (|IACC| < 0.35),
+        //    and unmistakable real-room early reflection + late tail energy!
+        fun measureImpulseTail(cfg: SpatialConfigSnapshot, lockScene: FszScene? = null): Triple<Double, Double, Double> {
+            val p = SpatialAudioProcessor()
+            p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            p.updateConfig(cfg)
+            if (lockScene != null) p.setFszLockedScene(lockScene)
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+            val totalFrames = sr // 1.0 second impulse response
+            val imp = ByteBuffer.allocateDirect(totalFrames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until totalFrames) {
+                val v = if (f == 64) 0.9f else 0f
+                imp.putFloat(v); imp.putFloat(v)
+            }
+            imp.flip()
+            p.queueInput(imp)
+            val out = readFloatStereo(p.output)
+
+            // Early reflection window (8..45 ms after impulse)
+            val erStart = 64 + (0.008 * sr).toInt()
+            val erEnd = 64 + (0.045 * sr).toInt()
+            var erSq = 0.0
+            for (f in erStart until erEnd) {
+                erSq += 0.5 * (out[f * 2] * out[f * 2] + out[f * 2 + 1] * out[f * 2 + 1])
+            }
+            val erRms = sqrt(erSq / (erEnd - erStart))
+
+            // Late reverb tail window (220..560 ms after impulse): compute IACC & Spectral Flatness!
+            val tailStart = 64 + (0.220 * sr).toInt()
+            val tailLen = 16384
+            var sumLL = 0.0; var sumRR = 0.0; var sumLR = 0.0
+            for (k in 0 until tailLen) {
+                val l = out[(tailStart + k) * 2].toDouble()
+                val r = out[(tailStart + k) * 2 + 1].toDouble()
+                sumLL += l * l; sumRR += r * r; sumLR += l * r
+            }
+            val tailRms = sqrt(0.5 * (sumLL + sumRR) / tailLen)
+            val iacc = abs(sumLR) / max(1e-12, sqrt(sumLL * sumRR))
+
+            // Spectral Flatness (geometric mean / arithmetic mean across 64 mid-band bins 250..4000 Hz):
+            // Metallic comb ringing concentrates energy in narrow spikes (SFM < 0.25); lush FDN is smooth (SFM > 0.42)!
+            val nBins = 64
+            var logPowerSum = 0.0
+            var powerSum = 0.0
+            val dftN = 2048
+            for (b in 0 until nBins) {
+                val freq = 250.0 + b * (3750.0 / nBins)
+                var re = 0.0; var im = 0.0
+                val step = 2.0 * PI * freq / sr
+                for (k in 0 until dftN) {
+                    val s = out[(tailStart + k) * 2].toDouble()
+                    re += s * cos(step * k)
+                    im -= s * sin(step * k)
+                }
+                val pwr = max(1e-18, re * re + im * im)
+                logPowerSum += kotlin.math.ln(pwr)
+                powerSum += pwr
+            }
+            val sfm = kotlin.math.exp(logPowerSum / nBins) / (powerSum / nBins)
+            println("RAMSAY_FDN_AUDIT erRms=${"%.5f".format(erRms)} tailRms=${"%.5f".format(tailRms)} |IACC|=${"%.3f".format(iacc)} SFM=${"%.3f".format(sfm)}")
+            return Triple(erRms, tailRms, sfm).also {
+                assertTrue("Modulated 8x8 FDN must have wide stereo decorrelation (|IACC| < 0.38, got $iacc)", iacc < 0.38)
+            }
+        }
+
+        val (clubEr, clubTail, clubSfm) = measureImpulseTail(
+            SpatialConfigSnapshot(liveSpaceEnabled = true, liveSpacePreset = SpatialLiveRoomPreset.SMALL_CLUB),
+        )
+        val (hallEr, hallTail, hallSfm) = measureImpulseTail(
+            SpatialConfigSnapshot(liveSpaceEnabled = true, liveSpacePreset = SpatialLiveRoomPreset.LIVE_HALL),
+        )
+        val (stageEr, stageTail, stageSfm) = measureImpulseTail(
+            SpatialConfigSnapshot(liveSpaceEnabled = true, liveSpacePreset = SpatialLiveRoomPreset.OPEN_STAGE),
+        )
+        val (_, abyssTail, abyssSfm) = measureImpulseTail(
+            SpatialConfigSnapshot(eightDEnabled = true, spatialPattern = SpatialPatternKind.FSZ),
+            lockScene = FszScene.ABYSS_VACUUM,
+        )
+
+        // Note: a 1-sample Dirac impulse of amplitude 0.9 spread over 1776 samples has RMS ~0.0012..0.0018.
+        assertTrue("SMALL_CLUB must have unmistakable physical early reflections (er=$clubEr)", clubEr > 0.0011)
+        assertTrue("LIVE_HALL must have unmistakable physical early reflections (er=$hallEr)", hallEr > 0.0011)
+        assertTrue("OPEN_STAGE must have unmistakable physical early reflections (er=$stageEr)", stageEr > 0.0010)
+        assertTrue("Room decay must expand unmistakably from Club -> Hall -> Open Stage (club=$clubTail, hall=$hallTail, stage=$stageTail)", hallTail > clubTail * 1.45 && stageTail > hallTail * 1.10)
+        assertTrue("SMALL_CLUB FDN tail must be smooth & non-metallic (SFM > 0.42, got $clubSfm)", clubSfm > 0.42)
+        assertTrue("LIVE_HALL FDN tail must be smooth & non-metallic (SFM > 0.42, got $hallSfm)", hallSfm > 0.42)
+        assertTrue("OPEN_STAGE FDN tail must be smooth & non-metallic (SFM > 0.42, got $stageSfm)", stageSfm > 0.42)
+        assertTrue("ABYSS_VACUUM FDN tail must be lush & non-metallic (tail=$abyssTail, SFM=$abyssSfm)", abyssTail > 0.00025 && abyssSfm > 0.42)
+
+        // 2. Unmistakable Real-Room Difference vs Normal Playback + Clip-Free 0 dBFS Headroom Check!
+        for (room in listOf(
+            SpatialLiveRoomPreset.SMALL_CLUB,
+            SpatialLiveRoomPreset.LIVE_HALL,
+            SpatialLiveRoomPreset.OPEN_STAGE,
+        )) {
+            val p = SpatialAudioProcessor()
+            p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            p.updateConfig(
+                SpatialConfigSnapshot(
+                    liveSpaceEnabled = true,
+                    outputProfile = SpatialOutputProfile.HEADPHONES,
+                    liveSpacePreset = room,
+                    liveSpaceWidth = 0.51,
+                    liveSpaceDepth = 0.53,
+                ),
+            )
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            // Feed hot 0 dBFS dynamic drum + vocal burst and check both audibility (wet tail) & zero clipping!
+            val totalF = sr
+            val buf = ByteBuffer.allocateDirect(totalF * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until totalF) {
+                val t = f.toDouble() / sr
+                val s = if (t < 0.35) {
+                    (sin(2.0 * PI * 75.0 * t) * 0.42 + sin(2.0 * PI * 880.0 * t) * 0.38 + sin(2.0 * PI * 3200.0 * t) * 0.14).toFloat()
+                } else {
+                    0f
+                }
+                buf.putFloat(s); buf.putFloat(s)
+            }
+            buf.flip()
+            p.queueInput(buf)
+            val out = readFloatStereo(p.output)
+            var hotPeak = 0f
+            for (s in out) hotPeak = max(hotPeak, abs(s))
+            // Measure unmistakable live space reverberant envelope 50..280 ms AFTER dry burst stops!
+            val tailA = (0.40 * sr).toInt()
+            val tailB = (0.63 * sr).toInt()
+            var tailSq = 0.0
+            for (f in tailA until tailB) {
+                tailSq += 0.5 * (out[f * 2] * out[f * 2] + out[f * 2 + 1] * out[f * 2 + 1])
+            }
+            val liveRoomTailRms = sqrt(tailSq / (tailB - tailA))
+            println("RAMSAY_SPACE_AUDIT room=${room.name} hot0dBPeak=${"%.3f".format(hotPeak)} postBurstRoomRms=${"%.4f".format(liveRoomTailRms)}")
+            assertTrue("$room must be unmistakably audible vs normal dry playback (postBurstRms=$liveRoomTailRms)", liveRoomTailRms > 0.035)
+            assertTrue("$room must stay strictly clip-free (< 0.94 knee) on hot 0 dBFS audio (peak=$hotPeak)", hotPeak < 0.94f)
+        }
+    }
+
+    @Test
+    fun hollowTwinSuppressesDenseStereoRockGuitarWallsWhilePreservingSoloVocals() {
+        val sr = 48000
+        fun dftMag(samples: FloatArray, ch: Int, freqHz: Double, sF: Int, eF: Int): Double {
+            var re = 0.0; var im = 0.0
+            val step = 2.0 * PI * freqHz / sr
+            for (f in sF until eF) {
+                val v = samples[f * 2 + ch].toDouble()
+                re += v * cos(step * f); im -= v * sin(step * f)
+            }
+            return sqrt(re * re + im * im) / (eF - sF)
+        }
+
+        fun runHollow(frames: Int, buildStereo: (f: Int, t: Double) -> Pair<Float, Float>): FloatArray {
+            val p = SpatialAudioProcessor()
+            p.configure(AudioProcessor.AudioFormat(sr, 2, C.ENCODING_PCM_FLOAT))
+            p.updateConfig(
+                SpatialConfigSnapshot(
+                    eightDEnabled = true,
+                    outputProfile = SpatialOutputProfile.HEADPHONES,
+                    spatialPattern = SpatialPatternKind.FSZ,
+                    orbitSpeedSeconds = 60,
+                    panWidth = 1.0,
+                ),
+            )
+            p.setFszLockedScene(FszScene.HOLLOW_TWIN)
+            p.setPhaseForTest(0.0)
+            p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+            val buf = ByteBuffer.allocateDirect(frames * 2 * 4).order(ByteOrder.nativeOrder())
+            for (f in 0 until frames) {
+                val (l, r) = buildStereo(f, f.toDouble() / sr)
+                buf.putFloat(l); buf.putFloat(r)
+            }
+            buf.flip()
+            p.queueInput(buf)
+            return readFloatStereo(p.output)
+        }
+
+        // Case A: Clean monophonic center vocal (440 Hz) over soft stereo piano pad!
+        val sustFrames = (1.5 * sr).toInt()
+        val cleanOut = runHollow(sustFrames) { _, t ->
+            val voc = sin(2.0 * PI * 440.0 * t) * 0.38
+            val pianoL = sin(2.0 * PI * 261.63 * t) * 0.04
+            val pianoR = sin(2.0 * PI * 329.63 * t + 0.7) * 0.04
+            (voc + pianoL).toFloat() to (voc + pianoR).toFloat()
+        }
+        val sStart = (0.9 * sr).toInt()
+        val sEnd = (1.4 * sr).toInt()
+        val cleanLead440 = 0.5 * (dftMag(cleanOut, 0, 440.0, sStart, sEnd) + dftMag(cleanOut, 1, 440.0, sStart, sEnd))
+        val cleanRight880 = dftMag(cleanOut, 1, 880.0, sStart, sEnd)
+        val cleanLeft220 = dftMag(cleanOut, 0, 220.0, sStart, sEnd)
+
+        // Case B: Dense Pop-Rock distorted stereo electric guitar power-chord wall (E2+B2+E3+G#3 hard-clipped L/R)!
+        fun distGuitar(t: Double, detune: Double, ph: Double): Double {
+            val raw = sin(2.0 * PI * 164.81 * detune * t + ph) * 0.45 +
+                sin(2.0 * PI * 246.94 * detune * t + ph * 1.3) * 0.40 +
+                sin(2.0 * PI * 329.63 * detune * t + ph * 0.7) * 0.38 +
+                sin(2.0 * PI * 415.30 * detune * t + ph * 1.9) * 0.34 +
+                sin(2.0 * PI * 659.25 * detune * t + ph * 2.3) * 0.25
+            return kotlin.math.tanh(raw * 3.2) * 0.36
+        }
+
+        val totalF = (1.3 * sr).toInt()
+        val stopF = (0.8 * sr).toInt()
+        val rockTailOut = runHollow(totalF) { f, t ->
+            if (f < stopF) distGuitar(t, 0.996, 0.0).toFloat() to distGuitar(t, 1.004, 1.85).toFloat()
+            else 0f to 0f
+        }
+        val vocTailOut = runHollow(totalF) { f, t ->
+            val s = if (f < stopF) (sin(2.0 * PI * 440.0 * t) * 0.38).toFloat() else 0f
+            s to s
+        }
+
+        val rStart = (0.96 * sr).toInt(); val rEnd = (1.12 * sr).toInt()
+        var rockReplySq = 0.0; var vocReplySq = 0.0
+        for (f in rStart until rEnd) {
+            rockReplySq += 0.5 * (rockTailOut[f * 2] * rockTailOut[f * 2] + rockTailOut[f * 2 + 1] * rockTailOut[f * 2 + 1])
+            vocReplySq += 0.5 * (vocTailOut[f * 2] * vocTailOut[f * 2] + vocTailOut[f * 2 + 1] * vocTailOut[f * 2 + 1])
+        }
+        val rockReplyRms = sqrt(rockReplySq / (rEnd - rStart))
+        val vocReplyRms = sqrt(vocReplySq / (rEnd - rStart))
+
+        println(
+            "RAMSAY_HOLLOW_V3_AUDIT cleanLead440=${"%.4f".format(cleanLead440)} cleanRight880=${"%.4f".format(cleanRight880)} " +
+                "cleanLeft220=${"%.4f".format(cleanLeft220)} vocReply=${"%.4f".format(vocReplyRms)} rockWallReply=${"%.4f".format(rockReplyRms)} " +
+                "suppressionDb=${"%.1f".format(20.0 * kotlin.math.log10(max(1e-6, vocReplyRms / max(1e-6, rockReplyRms))))}dB",
+        )
+        assertTrue(
+            "Clean solo vocal over soft stereo piano must still bloom rich +12st/-12st backing harmony (right880=$cleanRight880, left220=$cleanLeft220, lead=$cleanLead440)",
+            cleanRight880 > cleanLead440 * 0.20 && cleanLeft220 > cleanLead440 * 0.14,
+        )
+        assertTrue(
+            "Dense stereo rock guitar wall must be suppressed drastically (> 16 dB) vs clean vocal (rockReply=$rockReplyRms vs vocReply=$vocReplyRms)",
+            rockReplyRms < vocReplyRms * 0.16,
+        )
+    }
+
+    @Test
+    fun fszProducerFrissonTimingBreathesMusicallyAndGuardsGuitarWallChoruses() {
+        val binDur = 0.5f
+        val n = (165 / binDur).toInt()
+        val energy = FloatArray(n)
+        val mid = FloatArray(n)
+        val side = FloatArray(n)
+        val sub = FloatArray(n)
+        val vocal = FloatArray(n)
+        val vocalSide = FloatArray(n)
+        val high = FloatArray(n)
+        val kick = FloatArray(n)
+        val onset = FloatArray(n)
+        val sustain = FloatArray(n)
+
+        // Heavy Pop-Rock track with a dense wide-stereo guitar wall in Chorus 1 (38..68s) and Chorus 2 (118..150s),
+        // where `vocalSide` rivals `vocal` (vocalCenterPurity < 0.48), plus wide guitar solo (82..102s) & quiet bridge (102..118s).
+        for (i in 0 until n) {
+            val t = i * binDur
+            val a = when {
+                t < 10f -> floatArrayOf(0.13f, 0.11f, 0.03f, 0.02f, 0.02f, 0.04f, 0.8f, 0.2f, 0.55f)
+                t < 38f -> floatArrayOf(0.18f, 0.14f, 0.05f, 0.10f, 0.08f, 0.05f, 1.2f, 1.5f, 0.66f)
+                t < 68f -> floatArrayOf(0.26f, 0.20f, 0.07f, 0.14f, 0.17f, 0.08f, 1.5f, 1.4f, 0.78f) // Dense guitar-wall Chorus 1!
+                t < 82f -> floatArrayOf(0.18f, 0.14f, 0.05f, 0.10f, 0.08f, 0.05f, 1.2f, 1.5f, 0.65f)
+                t < 102f -> floatArrayOf(0.16f, 0.19f, 0.04f, 0.02f, 0.08f, 0.07f, 1.0f, 0.3f, 0.55f) // Guitar solo!
+                t < 118f -> floatArrayOf(0.10f, 0.08f, 0.02f, 0.05f, 0.02f, 0.02f, 0.2f, 0.9f, 0.72f) // Quiet bridge!
+                t < 150f -> floatArrayOf(0.28f, 0.21f, 0.08f, 0.15f, 0.18f, 0.08f, 1.6f, 1.4f, 0.80f) // Dense guitar-wall Final Chorus!
+                else -> floatArrayOf(0.11f, 0.09f, 0.02f, 0.02f, 0.02f, 0.03f, 0.2f, 0.2f, 0.55f)
+            }
+            mid[i] = a[0]; side[i] = a[1]; energy[i] = sqrt(a[0] * a[0] + a[1] * a[1])
+            sub[i] = a[2]; vocal[i] = a[3]; vocalSide[i] = a[4]; high[i] = a[5]
+            kick[i] = a[6]; onset[i] = a[7]; sustain[i] = a[8]
+        }
+
+        val guitarWallMap = FszSongFeatureMap(
+            binDurationSec = binDur,
+            totalDurationSec = 165f,
+            energy = energy,
+            mid = mid,
+            side = side,
+            sub = sub,
+            vocal = vocal,
+            high = high,
+            kickFlux = kick,
+            vocalOnsetFlux = onset,
+            vocalSustain = sustain,
+            vocalSide = vocalSide,
+        )
+        val board = FszProducerPlanner.buildStoryboard("dense_rock_1", guitarWallMap)
+        val durs = HashMap<FszScene, Float>()
+        for (c in board.cues) {
+            durs[c.scene] = (durs[c.scene] ?: 0f) + (c.endSec - c.startSec)
+        }
+        val hollowSec = durs[FszScene.HOLLOW_TWIN] ?: 0f
+        val bandSec = durs[FszScene.BAND_SURROUND] ?: 0f
+        val nonCoreRatio = durs.filterKeys { it != FszScene.CORE_6D }.values.sum() / board.totalDurationSec
+        val coreSpans = board.cues.filter { it.scene == FszScene.CORE_6D }.map { it.endSec - it.startSec }
+        println(
+            "RAMSAY_FRISSON_AUDIT denseRock cues=${board.cues.size} nonCore=${"%.1f".format(nonCoreRatio * 100)}% " +
+                "hollow=${"%.1f".format(hollowSec)}s band=${"%.1f".format(bandSec)}s coreSpans=${coreSpans.map { "%.1f".format(it) }}",
+        )
+        assertEquals("Dense guitar-wall rock chorus (vocalCenterPurity < 0.54) must NOT force HOLLOW_TWIN", 0.0f, hollowSec, 0.01f)
+        assertTrue("Dense guitar-wall rock chorus must shine with BAND_SURROUND instead (band=${bandSec}s)", bandSec >= 9.0f)
+        assertTrue("Producer must breathe tastefully without over-seasoning (nonCore in 25%..55%, got $nonCoreRatio)", nonCoreRatio in 0.25f..0.55f)
+        assertTrue("Producer must allow generous CORE_6D breathing spans (>= 10s, got $coreSpans)", coreSpans.any { it >= 10.0f })
+    }
+
+    @Test
+    fun fszDropReleaseSnapsBeatOneOver98PercentClearIncludingAbyssBreath() {
+        val dt = 256.0 / 48000.0
+        val director = FszMusicDirector()
+        // Storyboard: Pre-Drop ABYSS_VACUUM (0..9.3s) releasing 0.70s BEFORE Drop @ 10.0s into isDropImpact CORE_6D!
+        val board = FszSongStoryboard(
+            trackId = "drop_snap_test",
+            totalDurationSec = 20f,
+            archetype = FszTrackArchetype.EDM_BASS_DROP,
+            cues = listOf(
+                FszCueSegment(0f, 9.30f, FszScene.ABYSS_VACUUM, FszSectionKind.PRE_CHORUS_BUILD, isPreDropSetup = true),
+                FszCueSegment(9.30f, 16.0f, FszScene.CORE_6D, FszSectionKind.DROP_IMPACT, isDropImpact = true),
+                FszCueSegment(16.0f, 20.0f, FszScene.BEAT_GRAVITY, FszSectionKind.CHORUS_PEAK),
+            ),
+            dropTimesSec = floatArrayOf(10.0f),
+            energyP15 = 0.06f,
+            energyP50 = 0.16f,
+            energyP90 = 0.30f,
+            vocalCoverage = 0.2f,
+            dynamicRangeDb = 12f,
+        )
+        director.attachStoryboard(board)
+        director.setTrackPositionSeconds(3.5) // Build cleanly into peak middle of ABYSS_VACUUM (3.5s -> 6.7s)
+        for (i in 0 until (3.2 / dt).toInt()) {
+            director.analyzeBlock(0.12f, 0.08f, 0.03f, 0.02f, 0.03f, dt)
+        }
+        assertEquals(FszScene.ABYSS_VACUUM, director.activeScene)
+        assertTrue("Abyss weight must be deeply active before Drop release (wAbyss=${director.wAbyss})", director.wAbyss > 0.90)
+        assertTrue("Abyss breath must be near-peak before Drop release (breath=${director.abyssBreath})", director.abyssBreath > 0.80)
+
+        // Advance exactly 0.70s from release (9.30s -> 10.00s Beat 1 of Drop!).
+        director.setTrackPositionSeconds(9.31)
+        for (i in 0 until (0.69 / dt).toInt()) {
+            director.analyzeBlock(0.28f, 0.18f, 0.16f, 0.04f, 0.10f, dt)
+        }
+        println(
+            "RAMSAY_V3_DROP_AUDIT atBeat1 wCore=${"%.4f".format(director.wCore)} " +
+                "wAbyss=${"%.4f".format(director.wAbyss)} abyssBreath=${"%.4f".format(director.abyssBreath)}",
+        )
+        assertEquals(FszScene.CORE_6D, director.activeScene)
+        assertTrue("Beat 1 of Drop must be >98.5% clean CORE_6D (wCore=${director.wCore})", director.wCore > 0.985)
+        assertTrue("Beat 1 of Drop must have <1.5% residual Abyss weight (wAbyss=${director.wAbyss})", director.wAbyss < 0.015)
+        assertTrue("Beat 1 of Drop must have <2.0% residual abyssBreath choking bass (breath=${director.abyssBreath})", director.abyssBreath < 0.020)
+    }
+
+    @Test
+    fun fszStoryboardRapAbortCancelsEntireLongHollowCueWithoutMidCueFlicker() {
+        val dt = 256.0 / 48000.0
+        val director = FszMusicDirector()
+        // Long 13.5s HOLLOW_TWIN cue (0..13.5s), breather (13.5..25.0s), then a 2nd lyrical HOLLOW_TWIN cue (25.0..38.0s).
+        val board = FszSongStoryboard(
+            trackId = "rap_abort_cue_test",
+            totalDurationSec = 40f,
+            archetype = FszTrackArchetype.FULL_BAND_POP_ROCK,
+            cues = listOf(
+                FszCueSegment(0f, 13.5f, FszScene.HOLLOW_TWIN, FszSectionKind.CHORUS_PEAK),
+                FszCueSegment(13.5f, 25.0f, FszScene.CORE_6D, FszSectionKind.VERSE_GROOVE),
+                FszCueSegment(25.0f, 38.0f, FszScene.HOLLOW_TWIN, FszSectionKind.CHORUS_PEAK),
+                FszCueSegment(38.0f, 40.0f, FszScene.CORE_6D, FszSectionKind.OUTRO),
+            ),
+            dropTimesSec = FloatArray(0),
+            energyP15 = 0.08f,
+            energyP50 = 0.18f,
+            energyP90 = 0.28f,
+            vocalCoverage = 0.7f,
+            dynamicRangeDb = 8f,
+        )
+        director.attachStoryboard(board)
+        director.setTrackPositionSeconds(0.5)
+
+        // 0.5..2.0s: starts in HOLLOW_TWIN cleanly.
+        for (i in 0 until (1.5 / dt).toInt()) {
+            director.analyzeBlock(0.22f, 0.06f, 0.05f, 0.16f, 0.04f, dt)
+        }
+        assertEquals(FszScene.HOLLOW_TWIN, director.activeScene)
+
+        // 2.0..4.0s: sudden rapid rap burst (6.25 syllables/sec) -> must abort Cue 0 cleanly!
+        for (i in 0 until (2.0 / dt).toInt()) {
+            val t = i * dt
+            val on = (t % 0.16) < 0.035
+            director.analyzeBlock(0.22f, 0.06f, 0.05f, if (on) 0.26f else 0.01f, 0.04f, dt)
+        }
+        assertEquals("Rap burst must abort HOLLOW_TWIN to CORE_6D", FszScene.CORE_6D, director.activeScene)
+
+        // 4.0..12.5s (8.5 seconds later, well past old 4.0s cooldown, STILL inside Cue 0!):
+        // Even if vocal smooths out, Cue 0 MUST STAY ABORTED and NEVER flicker back to HOLLOW_TWIN mid-cue!
+        for (i in 0 until (8.5 / dt).toInt()) {
+            director.analyzeBlock(0.22f, 0.06f, 0.05f, 0.16f, 0.04f, dt)
+            assertEquals(
+                "Aborted HOLLOW_TWIN cue 0 must NEVER re-enable mid-cue at t=${director.trackPositionSec}s",
+                FszScene.CORE_6D,
+                director.activeScene,
+            )
+        }
+
+        // Advance cleanly through breather (13.5..25.0s) into Cue 2 (25.0..38.0s) -> later lyrical chorus MUST work again!
+        director.setTrackPositionSeconds(25.5)
+        for (i in 0 until (1.0 / dt).toInt()) {
+            director.analyzeBlock(0.22f, 0.06f, 0.05f, 0.16f, 0.04f, dt)
+        }
+        assertEquals("Later clean HOLLOW_TWIN cue 2 must activate cleanly after Cue 0 finishes", FszScene.HOLLOW_TWIN, director.activeScene)
+    }
+
+    @Test
+    fun fszShortChorusClampsCleanlyAtSectionBoundaryAndBpmEstimatorTracks120Bpm() {
+        // Part A: Verify 20ms IOI BPM Estimator locks accurately onto a 120 BPM (0.50s) kick drum!
+        val sr = 48000
+        val durSec = 16
+        val totalFrames = sr * durSec
+        val acc = FszPcmFeatureAccumulator(initialSampleRate = sr, binDurationSec = 0.5f, estimatedBins = 40)
+        val pcm = FloatArray(totalFrames * 2)
+        for (f in 0 until totalFrames) {
+            val t = f.toDouble() / sr
+            val beatPhase = t % 0.50 // exact 120.0 BPM!
+            val kick = if (beatPhase < 0.055) sin(2.0 * PI * 70.0 * beatPhase) * 0.65 * (1.0 - beatPhase / 0.055) else 0.0
+            pcm[f * 2] = kick.toFloat()
+            pcm[f * 2 + 1] = kick.toFloat()
+        }
+        acc.processStereoFloatArray(pcm, totalFrames, baseSec = 0.0)
+        val bpmMap = acc.buildFeatureMap()!!
+        println("RAMSAY_V3_BPM_AUDIT expected=120.0 estimated=${"%.2f".format(bpmMap.estimatedBpm)}")
+        assertTrue(
+            "IOI Tempo estimator must lock 120 BPM within +/-3 BPM (got ${bpmMap.estimatedBpm})",
+            bpmMap.estimatedBpm in 117.0f..123.0f,
+        )
+
+        // Part B: Verify a SHORT 7.0s Chorus Peak (40..47s) dropping immediately into quiet Verse Intimate (47..72s)
+        // clamps HOLLOW_TWIN cleanly right at the 47s boundary instead of overflowing to 50..53s!
+        val binDur = 0.5f
+        val n = (90 / binDur).toInt()
+        val energy = FloatArray(n); val mid = FloatArray(n); val side = FloatArray(n)
+        val sub = FloatArray(n); val vocal = FloatArray(n); val high = FloatArray(n)
+        val kick = FloatArray(n); val onset = FloatArray(n); val sustain = FloatArray(n)
+        for (i in 0 until n) {
+            val t = i * binDur
+            val a = when {
+                t < 8f -> floatArrayOf(0.11f, 0.08f, 0.02f, 0.02f, 0.03f, 0.0f, 0.2f, 0.70f)
+                t < 40f -> floatArrayOf(0.16f, 0.06f, 0.03f, 0.11f, 0.03f, 0.2f, 1.2f, 0.72f)
+                t < 47f -> floatArrayOf(0.26f, 0.10f, 0.05f, 0.19f, 0.05f, 0.5f, 1.3f, 0.82f) // Short 7.0s Chorus Peak!
+                t < 72f -> floatArrayOf(0.14f, 0.05f, 0.02f, 0.10f, 0.02f, 0.1f, 1.0f, 0.74f) // Immediate soft Verse!
+                else -> floatArrayOf(0.25f, 0.10f, 0.05f, 0.18f, 0.05f, 0.5f, 1.3f, 0.82f)
+            }
+            mid[i] = a[0]; side[i] = a[1]; energy[i] = sqrt(a[0] * a[0] + a[1] * a[1])
+            sub[i] = a[2]; vocal[i] = a[3]; high[i] = a[4]; kick[i] = a[5]; onset[i] = a[6]; sustain[i] = a[7]
+        }
+        val shortChorusMap = FszSongFeatureMap(binDur, 90f, energy, mid, side, sub, vocal, high, kick, onset, sustain, estimatedBpm = 100f)
+        val board = FszProducerPlanner.buildStoryboard("short_chorus_1", shortChorusMap)
+        val chorusHollow = board.cues.firstOrNull { it.scene == FszScene.HOLLOW_TWIN && it.startSec in 38.0f..42.5f }
+        println("RAMSAY_V3_CLAMP_AUDIT cues=${board.cues.joinToString(" | ") { "${"%.1f".format(it.startSec)}-${"%.1f".format(it.endSec)}s:${it.scene.wireName}(${it.section.wireName})" }}")
+        assertTrue("Short 7.0s Chorus Peak (40..47s) must trigger HOLLOW_TWIN", chorusHollow != null)
+        assertTrue(
+            "HOLLOW_TWIN on 7.0s Chorus (40..47s) must clamp cleanly at boundary (endSec <= 48.0s, got ${chorusHollow!!.endSec}s)",
+            chorusHollow.endSec <= 48.0f,
+        )
     }
 }

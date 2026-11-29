@@ -1,0 +1,8 @@
+-keepattributes *Annotation*
+-keep class com.example.eight_d_pulse_player.SpatialAudioProcessor { *; }
+-keep class com.example.eight_d_pulse_player.NativeSpatialDsp { *; }
+-keep class com.example.eight_d_pulse_player.FszMusicDirector { *; }
+-keep class com.example.eight_d_pulse_player.FszProducerPlanner { *; }
+-keep class com.example.eight_d_pulse_player.FszTrackAnalyzer { *; }
+-keep class com.example.eight_d_pulse_player.SpatialConfigSnapshot { *; }
+-keep class com.namsapp.lab.ui.ocean.** { *; }

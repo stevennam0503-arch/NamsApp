@@ -835,6 +835,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     _audioFocusCoordinator?.cancelPendingResume();
     return _playerManager.previous();
   }
+
   Future<void> seek(Duration position) => _playerManager.seek(position);
   Future<void> togglePlayback() {
     _audioFocusCoordinator?.cancelPendingResume();
@@ -1057,44 +1058,45 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     Map<int, Set<String>>? moodsBySong,
   }) async {
     final maxGap = _globalSettings.leastPlayedMaxGap;
-    final newCounts = <int, int>{};
-    final tagScopesBySong = <int, Set<String>>{};
-    for (final songId in songIds) {
-      final songMoods = moodsBySong?[songId] ?? moods;
-      final rules = songMoods.isEmpty
-          ? _leastPlayedRules
-          : LeastPlayedRules(_songs, moods: songMoods, maxGap: maxGap);
-      final released = rules.releasePlayCounts({songId});
-      newCounts.addAll(released);
-      if (released.isNotEmpty && songMoods.isNotEmpty) {
-        final selectedMoodNames =
-            songMoods.map((mood) => mood.toLowerCase()).toSet();
-        tagScopesBySong[songId] = _songsById[songId]!
-            .moodTags
-            .where((mood) => selectedMoodNames.contains(mood.toLowerCase()))
-            .toSet();
-      }
-    }
-    if (newCounts.isEmpty) return const {};
     final previousCounts = <int, int>{};
     final updatedGlobalSongs = <Song>[];
     final oldOffsetsBySong = <int, Map<String, int>>{};
     final newOffsetsBySong = <int, Map<String, int>>{};
-    for (final entry in newCounts.entries) {
-      final song = _songsById[entry.key]!;
-      previousCounts[entry.key] = song.playCount;
-      final scopedTags = tagScopesBySong[entry.key];
-      if (scopedTags == null || scopedTags.isEmpty) {
-        updatedGlobalSongs.add(song.copyWith(playCount: entry.value));
+    for (final songId in songIds) {
+      final song = _songsById[songId];
+      if (song == null) continue;
+      final songMoods = moodsBySong?[songId] ?? moods;
+      final rules = songMoods.isEmpty
+          ? _leastPlayedRules
+          : LeastPlayedRules(_songs, moods: songMoods, maxGap: maxGap);
+      if (songMoods.isEmpty) {
+        final target = rules.releasePlayCounts({songId})[songId];
+        if (target == null) continue;
+        previousCounts[songId] = song.playCount;
+        updatedGlobalSongs.add(song.copyWith(playCount: target));
         continue;
       }
-      oldOffsetsBySong[entry.key] = {
-        for (final tag in scopedTags) tag: _tagOffsetFor(song, tag),
+      final selectedMoodNames =
+          songMoods.map((mood) => mood.toLowerCase()).toSet();
+      final scopedTags = song.moodTags
+          .where((mood) => selectedMoodNames.contains(mood.toLowerCase()))
+          .toSet();
+      if (scopedTags.isEmpty) {
+        final target = rules.releasePlayCounts({songId})[songId];
+        if (target == null) continue;
+        previousCounts[songId] = song.playCount;
+        updatedGlobalSongs.add(song.copyWith(playCount: target));
+        continue;
+      }
+      final updatedOffsets = rules.scopedReleaseTagOffsets(song, scopedTags);
+      if (updatedOffsets.isEmpty) continue;
+      previousCounts[songId] = song.playCount;
+      oldOffsetsBySong[songId] = {
+        for (final tag in updatedOffsets.keys) tag: _tagOffsetFor(song, tag),
       };
-      newOffsetsBySong[entry.key] = {
-        for (final tag in scopedTags) tag: entry.value - song.playCount,
-      };
+      newOffsetsBySong[songId] = updatedOffsets;
     }
+    if (previousCounts.isEmpty) return const {};
     if (newOffsetsBySong.isNotEmpty) {
       await _repository.setSongTagOffsets(newOffsetsBySong);
       _patchSongs([
@@ -1122,44 +1124,59 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     Map<int, Set<String>>? moodsBySong,
   }) async {
     final maxGap = _globalSettings.leastPlayedMaxGap;
-    final newCounts = <int, int>{};
-    final tagScopesBySong = <int, Set<String>>{};
+    final idsByScopeKey = <String, Set<int>>{};
+    final scopeByKey = <String, Set<String>>{};
     for (final songId in songIds) {
+      if (!_songsById.containsKey(songId)) continue;
       final songMoods = moodsBySong?[songId] ?? moods;
-      final rules = songMoods.isEmpty
-          ? _leastPlayedRules
-          : LeastPlayedRules(_songs, moods: songMoods, maxGap: maxGap);
-      final rescued = rules.rescuePlayCounts({songId});
-      newCounts.addAll(rescued);
-      if (rescued.isNotEmpty && songMoods.isNotEmpty) {
-        final selectedMoodNames =
-            songMoods.map((mood) => mood.toLowerCase()).toSet();
-        tagScopesBySong[songId] = _songsById[songId]!
-            .moodTags
-            .where((mood) => selectedMoodNames.contains(mood.toLowerCase()))
-            .toSet();
-      }
+      final sorted = songMoods.map((mood) => mood.toLowerCase()).toList()
+        ..sort();
+      final key = sorted.join('\u0000');
+      idsByScopeKey.putIfAbsent(key, () => <int>{}).add(songId);
+      scopeByKey.putIfAbsent(key, () => Set<String>.of(songMoods));
     }
-    if (newCounts.isEmpty) return const {};
     final previousCounts = <int, int>{};
     final updatedGlobalSongs = <Song>[];
     final oldOffsetsBySong = <int, Map<String, int>>{};
     final newOffsetsBySong = <int, Map<String, int>>{};
-    for (final entry in newCounts.entries) {
-      final song = _songsById[entry.key]!;
-      previousCounts[entry.key] = song.playCount;
-      final scopedTags = tagScopesBySong[entry.key];
-      if (scopedTags == null || scopedTags.isEmpty) {
-        updatedGlobalSongs.add(song.copyWith(playCount: entry.value));
-        continue;
+    for (final scopeEntry in idsByScopeKey.entries) {
+      final scopeMoods = scopeByKey[scopeEntry.key]!;
+      final scopeIds = scopeEntry.value;
+      final rules = scopeMoods.isEmpty
+          ? _leastPlayedRules
+          : LeastPlayedRules(_songs, moods: scopeMoods, maxGap: maxGap);
+      final rescued = rules.rescuePlayCounts(scopeIds);
+      if (rescued.isEmpty) continue;
+      final selectedMoodNames =
+          scopeMoods.map((mood) => mood.toLowerCase()).toSet();
+      for (final entry in rescued.entries) {
+        final song = _songsById[entry.key]!;
+        final scopedTags = scopeMoods.isEmpty
+            ? const <String>{}
+            : song.moodTags
+                .where(
+                  (mood) => selectedMoodNames.contains(mood.toLowerCase()),
+                )
+                .toSet();
+        if (scopedTags.isEmpty) {
+          previousCounts[entry.key] = song.playCount;
+          updatedGlobalSongs.add(song.copyWith(playCount: entry.value));
+          continue;
+        }
+        final updatedOffsets = rules.scopedRescueTagOffsets(
+          song,
+          scopedTags,
+          batchSongIds: scopeIds,
+        );
+        if (updatedOffsets.isEmpty) continue;
+        previousCounts[entry.key] = song.playCount;
+        oldOffsetsBySong[entry.key] = {
+          for (final tag in updatedOffsets.keys) tag: _tagOffsetFor(song, tag),
+        };
+        newOffsetsBySong[entry.key] = updatedOffsets;
       }
-      oldOffsetsBySong[entry.key] = {
-        for (final tag in scopedTags) tag: _tagOffsetFor(song, tag),
-      };
-      newOffsetsBySong[entry.key] = {
-        for (final tag in scopedTags) tag: entry.value - song.playCount,
-      };
     }
+    if (previousCounts.isEmpty) return const {};
     if (newOffsetsBySong.isNotEmpty) {
       await _repository.setSongTagOffsets(newOffsetsBySong);
       _patchSongs([
@@ -1263,6 +1280,7 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> saveMoods(Song song, List<String> moods) async {
     await _repository.setMoods(song, moods);
     await _refreshSongIds({song.id}, refreshTags: true);
+    await _reconcileMoodShuffleAfterSongTagChange();
   }
 
   Future<void> loadTags() async {
@@ -1330,6 +1348,21 @@ class MusicController extends ChangeNotifier with WidgetsBindingObserver {
     }
     await _repository.setSongTags(song.id, selectedIds);
     await _refreshSongIds({song.id}, refreshTags: true);
+    await _reconcileMoodShuffleAfterSongTagChange();
+  }
+
+  Future<void> _reconcileMoodShuffleAfterSongTagChange() async {
+    if (_playerManager.shuffleMode != ShuffleMode.mood &&
+        _playerManager.shuffleMode != ShuffleMode.leastPlayedMood) {
+      return;
+    }
+    final turnedOff = await _playerManager.reconcileMoodTags(
+      _tags.map((tag) => tag.name).toSet(),
+    );
+    if (turnedOff) {
+      _notice = _localizations.moodShuffleDisabled;
+      notifyListeners();
+    }
   }
 
   Future<void> addTagsToSongs(Set<int> songIds, Set<int> tagIds) async {

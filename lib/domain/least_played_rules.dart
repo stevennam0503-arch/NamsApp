@@ -6,6 +6,9 @@ const int leastPlayedMaxGap = 4;
 const int minLeastPlayedMaxGap = 1;
 const int maxLeastPlayedMaxGap = 20;
 const double leastPlayedWeightDecay = 0.5;
+// T(45) = 1035 <= 1074 (min positive IEEE-754 double subnormal is 2^-1074),
+// whereas T(46) = 1081 > 1074 underflows IEEE-754 double to 0.0.
+const int maxLeastPlayedDecayGap = 45;
 
 class LeastPlayedRules {
   factory LeastPlayedRules(
@@ -27,6 +30,8 @@ class LeastPlayedRules {
         : songs.where((song) => song.moodTags
             .any((mood) => normalizedMoods.contains(mood.toLowerCase())));
     final snapshot = List<Song>.unmodifiable(scoped);
+    final sourceSnapshot =
+        moods.isEmpty ? snapshot : List<Song>.unmodifiable(songs);
     final regularSongs =
         snapshot.where((song) => !song.isLeastPlayedException).toList();
     final (minViews, maxViews) = _viewBounds(regularSongs, normalizedMoods);
@@ -40,6 +45,7 @@ class LeastPlayedRules {
     final lowestRatio = eligibleCount == 0 ? 1.0 : lowestCount / eligibleCount;
     return LeastPlayedRules._(
       snapshot,
+      sourceSnapshot,
       minViews,
       maxViews,
       maxGap,
@@ -50,6 +56,7 @@ class LeastPlayedRules {
 
   LeastPlayedRules._(
     this.songs,
+    this._sourceSongs,
     this.minViews,
     this.maxViews,
     this.maxGap,
@@ -58,6 +65,7 @@ class LeastPlayedRules {
   );
 
   final List<Song> songs;
+  final List<Song> _sourceSongs;
   final int minViews;
   final int maxViews;
   final int maxGap;
@@ -103,14 +111,103 @@ class LeastPlayedRules {
       };
 
   Map<int, int> rescuePlayCounts(Set<int> songIds) {
-    final rescuedViews = maxViews - maxGap;
+    final selectedLowest = <Song>[];
+    int? remainingMin;
+    for (final song in songs) {
+      if (song.isLeastPlayedException) continue;
+      final count = effectiveCountOf(song);
+      if (songIds.contains(song.id) && count == minViews) {
+        selectedLowest.add(song);
+      } else if (remainingMin == null || count < remainingMin) {
+        remainingMin = count;
+      }
+    }
+    if (selectedLowest.isEmpty || remainingMin == null) return const {};
+    final rawTarget = maxViews - maxGap;
+    if (rawTarget <= minViews) return const {};
+    // Cap at remainingMin + maxGap so rescued songs never overshoot an
+    // intermediate song, self-block, or trigger a cascading soleImbalanceSong.
+    final rescuedViews =
+        remainingMin <= rawTarget - maxGap ? remainingMin + maxGap : rawTarget;
+    if (rescuedViews <= minViews) return const {};
     return {
-      for (final song in songs)
-        if (songIds.contains(song.id) &&
-            isLowest(song) &&
-            rescuedViews > effectiveCountOf(song))
-          song.id: rescuedViews,
+      for (final song in selectedLowest) song.id: rescuedViews,
     };
+  }
+
+  /// Computes per-tag `lp_offset` updates to release a blocked [song] within
+  /// this multi-tag (or single-tag) scope without newly blocking any
+  /// previously-eligible song in any individual tag in [scopedTags].
+  Map<String, int> scopedReleaseTagOffsets(
+    Song song,
+    Iterable<String> scopedTags,
+  ) {
+    final target = releasePlayCounts({song.id})[song.id];
+    if (target == null) return const {};
+    final evaluations = <({String tag, int currentEff, int safeFloor})>[];
+    for (final tag in scopedTags) {
+      final tagRules =
+          LeastPlayedRules(_sourceSongs, moods: {tag}, maxGap: maxGap);
+      final currentEff = tagRules.effectiveCountOf(song);
+      int? otherEligibleMax;
+      for (final other in tagRules.songs) {
+        if (other.id == song.id ||
+            other.isLeastPlayedException ||
+            !tagRules.isEligible(other)) {
+          continue;
+        }
+        final count = tagRules.effectiveCountOf(other);
+        if (otherEligibleMax == null || count > otherEligibleMax) {
+          otherEligibleMax = count;
+        }
+      }
+      final safeFloor =
+          otherEligibleMax == null ? 0 : max(0, otherEligibleMax - maxGap);
+      evaluations.add((
+        tag: tag,
+        currentEff: currentEff,
+        safeFloor: safeFloor,
+      ));
+    }
+    if (evaluations.isEmpty) return const {};
+    final hasSafeDirectTag =
+        evaluations.any((entry) => entry.safeFloor <= target);
+    final offsets = <String, int>{};
+    if (hasSafeDirectTag) {
+      for (final entry in evaluations) {
+        if (entry.safeFloor <= target && entry.currentEff > target) {
+          offsets[entry.tag] = target - song.playCount;
+        }
+      }
+    } else {
+      for (final entry in evaluations) {
+        final safeTarget = max(target, entry.safeFloor);
+        if (safeTarget < entry.currentEff) {
+          offsets[entry.tag] = safeTarget - song.playCount;
+        }
+      }
+    }
+    return offsets;
+  }
+
+  /// Computes per-tag `lp_offset` updates to rescue a lowest [song] within
+  /// this multi-tag (or single-tag) scope without lowering any tag whose
+  /// effective count is already at or above the rescue target.
+  Map<String, int> scopedRescueTagOffsets(
+    Song song,
+    Iterable<String> scopedTags, {
+    Set<int>? batchSongIds,
+  }) {
+    final target = rescuePlayCounts(batchSongIds ?? {song.id})[song.id];
+    if (target == null) return const {};
+    final offsets = <String, int>{};
+    for (final tag in scopedTags) {
+      final currentEff = song.effectivePlayCount({tag});
+      if (currentEff < target) {
+        offsets[tag] = target - song.playCount;
+      }
+    }
+    return offsets;
   }
 
   bool isBlocked(Song song) =>
@@ -142,7 +239,7 @@ class LeastPlayedRules {
         ? _moods
         : moods.map((mood) => mood.toLowerCase()).toSet();
     if (!scope.containsAll(_moods) || !_moods.containsAll(scope)) {
-      return LeastPlayedRules(songs, moods: scope, maxGap: maxGap)
+      return LeastPlayedRules(_sourceSongs, moods: scope, maxGap: maxGap)
           .totalWeight(excludingId: excludingId);
     }
     var total = 0.0;
@@ -193,10 +290,21 @@ double leastPlayedWeight(
 }) {
   if (song.isLeastPlayedException) return 1.0;
   final count = effectivePlayCount ?? song.playCount;
-  final gap = max(0, count - minViews);
-  if (gap == 0) return 1.0;
+  if (count <= minViews) return 1.0;
+  final clampedRatio = lowestRatio.isNaN || lowestRatio <= 0.0
+      ? 0.0
+      : lowestRatio >= 1.0
+          ? 1.0
+          : lowestRatio;
+  if (clampedRatio == 0.0) return 0.0;
+  // Guard signed 64-bit subtraction/multiplication overflow and explicit
+  // IEEE-754 float64 underflow (for gap >= 46, T(gap) >= 1081 > 1074).
+  if (minViews < 0 && count > maxLeastPlayedDecayGap + minViews) {
+    return 0.0;
+  }
+  final gap = count - minViews;
+  if (gap > maxLeastPlayedDecayGap) return 0.0;
   final triangularExponent = (gap * (gap + 1)) ~/ 2;
-  final clampedRatio = lowestRatio.clamp(0.0, 1.0);
   return pow(
         leastPlayedWeightDecay,
         triangularExponent,

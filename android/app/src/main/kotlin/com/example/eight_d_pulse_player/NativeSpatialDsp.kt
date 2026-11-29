@@ -3,10 +3,12 @@ package com.example.eight_d_pulse_player
 import java.nio.ByteBuffer
 
 /**
- * JNI bridge to the -O3 -ffast-math C++17 DSP kernel (libnams_spatial_dsp.so).
+ * JNI bridge to the IEEE-safe -O3 C++17 DSP kernel (libnams_spatial_dsp.so) featuring
+ * hardware ARM64/ARMv7 Flush-To-Zero, Modulated 8x8 Hadamard FDN Reverb, Real-Room
+ * Early Reflections, and Hollow Twin v3 Vocal-Purity Harmonizer.
  *
  * Gracefully reports [isAvailable] = false on desktop JVM unit tests so
- * [SpatialAudioProcessor] falls back to its equivalent pure-Kotlin loop.
+ * [SpatialAudioProcessor] falls back to its equivalent 1:1 pure-Kotlin loop.
  */
 object NativeSpatialDsp {
     const val MODE_LIVE_SPACE = 0
@@ -152,6 +154,7 @@ object NativeSpatialDsp {
         roomSize: Float,
         damp: Float,
         width: Float,
+        runHollowTracker: Boolean,
         telemetryOut: FloatArray,
     )
 }

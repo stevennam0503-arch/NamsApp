@@ -82,16 +82,22 @@ double leastPlayedSelectionProbability(
   int maxGap = leastPlayedMaxGap,
   int? excludingId,
 }) {
-  if (!songs.any((candidate) => candidate.id == song.id)) return 0;
-  if (excludingId != null && song.id == excludingId) return 0;
   final rules = LeastPlayedRules(songs, moods: moods, maxGap: maxGap);
-  if (!rules.songs.any((candidate) => candidate.id == song.id) ||
-      !rules.isEligible(song)) {
-    return 0;
+  Song? matched;
+  for (final candidate in rules.songs) {
+    if (candidate.id == song.id) {
+      matched = candidate;
+      break;
+    }
+  }
+  if (matched == null || !rules.isEligible(matched)) return 0;
+  final totalWeight = rules.totalWeight(excludingId: excludingId);
+  if (excludingId != null && matched.id == excludingId) {
+    return totalWeight <= 0 && rules.blockedSongs.isEmpty ? 1.0 : 0.0;
   }
   return leastPlayedSelectionProbabilityWithTotal(
-    rules.weightOf(song),
-    rules.totalWeight(moods: moods, excludingId: excludingId),
+    rules.weightOf(matched),
+    totalWeight,
   );
 }
 

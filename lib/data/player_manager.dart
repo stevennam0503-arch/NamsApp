@@ -308,6 +308,7 @@ class PlayerManager {
       await (adapter as FszDirectorControl).setFszTelemetryEnabled(enabled);
     }
   }
+
   bool get usesEventDrivenBackground =>
       _adapter?.capabilities.pushesTrackCompletionEvents ?? false;
   bool get hasScheduledPositionTimer => _positionTimer != null;
@@ -710,6 +711,7 @@ class PlayerManager {
         if (failedCrossfadeSong != null) {
           _crossfading = false;
           _crossfadeNextSong = null;
+          _replaceFailedCrossfadeCandidate(failedCrossfadeSong);
           _syncOffloadPolicyToAdapter();
           _syncPositionTimer();
           onPlaybackError?.call(failedCrossfadeSong, error);
@@ -749,8 +751,10 @@ class PlayerManager {
         final wasBuffering = _nativeBuffering;
         final durationChanged = _syncRealDuration(reportedDuration);
         _position = _boundedPosition(syncedPosition);
-        final nextBuffering =
-            _playing && !_crossfading && playbackState == 2 && (playWhenReady ?? true);
+        final nextBuffering = _playing &&
+            !_crossfading &&
+            playbackState == 2 &&
+            (playWhenReady ?? true);
         _nativeBuffering = nextBuffering;
         var flippedPaused = false;
         if (_playing && !_startingSong && !_crossfading) {
@@ -1668,6 +1672,7 @@ class PlayerManager {
       } catch (error) {
         _crossfading = false;
         _crossfadeNextSong = null;
+        _replaceFailedCrossfadeCandidate(candidateSong);
         _syncOffloadPolicyToAdapter();
         onPlaybackError?.call(candidateSong, error);
       }
@@ -1774,6 +1779,7 @@ class PlayerManager {
     } catch (error) {
       _crossfading = false;
       _crossfadeNextSong = null;
+      _replaceFailedCrossfadeCandidate(candidateSong);
       onPlaybackError?.call(candidateSong, error);
       _requestPendingModeTransition();
     }
@@ -1851,7 +1857,7 @@ class PlayerManager {
     _requestPendingModeTransition();
   }
 
-  Future<void> _cancelCrossfade() async {
+  Future<void> _cancelCrossfade({bool refreshCandidate = true}) async {
     final adapter = _adapter;
     if (adapter != null) {
       final wasCrossfading = _crossfading || adapter.isCrossfading;
@@ -1862,7 +1868,7 @@ class PlayerManager {
       _crossfading = false;
       if (wasCrossfading) {
         await adapter.cancelCrossfade();
-        _refreshLeastPlayedNextCandidate();
+        if (refreshCandidate) _refreshLeastPlayedNextCandidate();
         _syncOffloadPolicyToAdapter();
       }
       return;
@@ -1889,7 +1895,7 @@ class PlayerManager {
       }
     }
     _crossfading = false;
-    if (wasCrossfading) _refreshLeastPlayedNextCandidate();
+    if (wasCrossfading && refreshCandidate) _refreshLeastPlayedNextCandidate();
   }
 
   Future<void> _recordPlayCount(Song song, int sessionId) {
@@ -1962,6 +1968,7 @@ class PlayerManager {
       _lastImbalanceNotificationKey = null;
       onLeastPlayedImbalanceCleared?.call();
       _refreshLeastPlayedNextCandidate();
+      _reconcileMoodQueue();
     } else {
       updateSongs(songs);
     }
@@ -1986,6 +1993,7 @@ class PlayerManager {
     }
 
     _refreshLeastPlayedNextCandidate();
+    _reconcileMoodQueue(updatedSongs: replacements.values);
   }
 
   void setDefaultSpatialSettings(AppSettings settings) {
@@ -2472,6 +2480,11 @@ class PlayerManager {
     );
     _resetListenClock();
     _resetPlayCountClock();
+    if (_isLeastPlayedMode &&
+        _queueIndex >= 0 &&
+        _queue.length > _queueIndex + 2) {
+      _queue.removeRange(_queueIndex + 2, _queue.length);
+    }
     _leastPlayedNextCandidateId =
         _isLeastPlayedMode && _queueIndex + 1 < _queue.length
             ? _queue[_queueIndex + 1].id
@@ -2573,6 +2586,11 @@ class PlayerManager {
         break;
     }
 
+    final wasCrossfading = _crossfading || (_adapter?.isCrossfading ?? false);
+    if (wasCrossfading) {
+      await _cancelCrossfade(refreshCandidate: false);
+    }
+
     _shuffleMode = mode;
     _selectedMoods = Set.of(selectedMoods);
     _leastPlayedCandidateIndex = null;
@@ -2635,6 +2653,7 @@ class PlayerManager {
       ..clear()
       ..addAll(history);
     if (leastPlayedMode) _notifyLeastPlayedImbalanceIfNeeded();
+    if (wasCrossfading && _playing) _syncPositionTimer();
     onStateChanged?.call();
   }
 
@@ -2745,6 +2764,155 @@ class PlayerManager {
         _leastPlayedNextCandidateId == song.id;
   }
 
+  bool _isValidAutoLeastPlayedCandidate(
+    Song candidate, {
+    required LeastPlayedRules rules,
+    int? precedingId,
+  }) {
+    if (!_catalog.any((song) => song.id == candidate.id)) return false;
+    if (!_isLeastPlayedEligible(candidate, precomputedRules: rules)) {
+      return false;
+    }
+    if (precedingId != null && candidate.id == precedingId) {
+      final hasOtherEligible = rules.songs.any(
+        (song) => song.id != precedingId && rules.isEligible(song),
+      );
+      if (hasOtherEligible || rules.blockedSongs.isNotEmpty) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Song? _pickLeastPlayedCandidateExcluding(
+    Set<int> excludedIds, {
+    LeastPlayedRules? precomputedRules,
+  }) {
+    final rules = precomputedRules ??
+        LeastPlayedRules(
+          _catalog,
+          moods: _leastPlayedMoods,
+          maxGap: _leastPlayedMaxGap,
+        );
+    final candidates = rules.songs
+        .where(
+          (song) => !excludedIds.contains(song.id) && rules.isEligible(song),
+        )
+        .toList();
+    if (candidates.isEmpty) return null;
+    final weights = candidates.map(rules.weightOf).toList();
+    final totalWeight = weights.fold<double>(0, (sum, weight) => sum + weight);
+    var choice = _random.nextDouble() * totalWeight;
+    for (var i = 0; i < candidates.length; i++) {
+      choice -= weights[i];
+      if (choice <= 0) return candidates[i];
+    }
+    return candidates.last;
+  }
+
+  void _replaceFailedCrossfadeCandidate(Song failedSong) {
+    final nextIndex = _queueIndex + 1;
+    if (_queueIndex < 0 ||
+        nextIndex >= _queue.length ||
+        _queue[nextIndex].id != failedSong.id) {
+      _syncNextTrackToAdapter(force: true);
+      return;
+    }
+    switch (_shuffleMode) {
+      case ShuffleMode.off:
+        _syncNextTrackToAdapter(force: true);
+        return;
+      case ShuffleMode.uniform:
+      case ShuffleMode.mood:
+        _queue.removeAt(nextIndex);
+        onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+        _syncNextTrackToAdapter(force: true);
+        onStateChanged?.call();
+        return;
+      case ShuffleMode.leastPlayed:
+      case ShuffleMode.leastPlayedMood:
+        if (_leastPlayedCandidateIndex != null &&
+            _leastPlayedCandidateIndex! > nextIndex) {
+          _queue.removeAt(nextIndex);
+          _leastPlayedCandidateIndex = _leastPlayedCandidateIndex! - 1;
+          onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+          _refreshLeastPlayedNextCandidate();
+          _syncNextTrackToAdapter(force: true);
+          onStateChanged?.call();
+          return;
+        }
+        final rules = LeastPlayedRules(
+          _catalog,
+          moods: _leastPlayedMoods,
+          maxGap: _leastPlayedMaxGap,
+        );
+        final excludedIds = <int>{
+          if (_currentSong != null) _currentSong!.id,
+          failedSong.id,
+        };
+        final replacement = _pickLeastPlayedCandidateExcluding(
+          excludedIds,
+          precomputedRules: rules,
+        );
+        if (replacement == null) {
+          _queue.removeAt(nextIndex);
+          _leastPlayedCandidateIndex = null;
+          _leastPlayedNextCandidateId = null;
+        } else {
+          _queue[nextIndex] = replacement;
+          _leastPlayedCandidateIndex = nextIndex;
+          _leastPlayedNextCandidateId = replacement.id;
+        }
+        onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+        _syncNextTrackToAdapter(force: true);
+        _notifyLeastPlayedImbalanceIfNeeded(precomputedRules: rules);
+        onStateChanged?.call();
+        return;
+    }
+  }
+
+  void _reconcileMoodQueue({Iterable<Song> updatedSongs = const []}) {
+    if (_shuffleMode != ShuffleMode.mood ||
+        _currentSong == null ||
+        _queueIndex < 0) {
+      return;
+    }
+    if (_crossfading &&
+        _crossfadeNextSong != null &&
+        !_songMatchesSelectedMoods(_crossfadeNextSong!)) {
+      unawaited(_cancelCrossfade(refreshCandidate: false));
+    }
+    final catalogIds = {for (final song in _catalog) song.id};
+    var changed = false;
+    for (var i = _queue.length - 1; i > _queueIndex; i--) {
+      final song = _queue[i];
+      if (!catalogIds.contains(song.id) || !_songMatchesSelectedMoods(song)) {
+        _queue.removeAt(i);
+        changed = true;
+      }
+    }
+    if (updatedSongs.isNotEmpty) {
+      final queuedIds = {for (final song in _queue) song.id};
+      for (final song in updatedSongs) {
+        if (song.id == _currentSong!.id ||
+            queuedIds.contains(song.id) ||
+            !catalogIds.contains(song.id) ||
+            !_songMatchesSelectedMoods(song)) {
+          continue;
+        }
+        final remainingSlots = _queue.length - _queueIndex;
+        final insertAt = _queueIndex + 1 + _random.nextInt(remainingSlots);
+        _queue.insert(insertAt, song);
+        queuedIds.add(song.id);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+    _syncNextTrackToAdapter(force: true);
+    onStateChanged?.call();
+  }
+
   void _refreshLeastPlayedNextCandidate() {
     if (!_isLeastPlayedMode || _currentSong == null || _queueIndex < 0) {
       return;
@@ -2758,7 +2926,11 @@ class PlayerManager {
       final nextSong = _crossfadeNextSong;
       if (nextSong != null &&
           nextSong.id == _leastPlayedNextCandidateId &&
-          !_isLeastPlayedEligible(nextSong, precomputedRules: rules)) {
+          !_isValidAutoLeastPlayedCandidate(
+            nextSong,
+            rules: rules,
+            precedingId: _currentSong!.id,
+          )) {
         unawaited(_cancelCrossfade());
       }
       return;
@@ -2775,9 +2947,14 @@ class PlayerManager {
     final activeCandidateIndex = _leastPlayedCandidateIndex;
     if (activeCandidateIndex != null) {
       final queuedCandidate = _queue[activeCandidateIndex];
-      final candidateStillValid =
-          _catalog.any((song) => song.id == queuedCandidate.id) &&
-              _isLeastPlayedEligible(queuedCandidate, precomputedRules: rules);
+      final precedingId = activeCandidateIndex > 0
+          ? _queue[activeCandidateIndex - 1].id
+          : _currentSong!.id;
+      final candidateStillValid = _isValidAutoLeastPlayedCandidate(
+        queuedCandidate,
+        rules: rules,
+        precedingId: precedingId,
+      );
       if (candidateStillValid) {
         _notifyLeastPlayedImbalanceIfNeeded(precomputedRules: rules);
         return;
@@ -2785,7 +2962,7 @@ class PlayerManager {
       final next = weightedLeastPlayedChoice(
         _catalog,
         _random,
-        excludingId: _currentSong!.id,
+        excludingId: precedingId,
         moods: _leastPlayedMoods,
         maxGap: _leastPlayedMaxGap,
         precomputedRules: rules,
@@ -2813,8 +2990,40 @@ class PlayerManager {
         ..clear()
         ..addAll(history);
     } else {
-      _notifyLeastPlayedImbalanceIfNeeded(precomputedRules: rules);
-      return;
+      final nextIndex = _queueIndex + 1;
+      final upcoming = _queue[nextIndex];
+      if (_isValidAutoLeastPlayedCandidate(
+        upcoming,
+        rules: rules,
+        precedingId: _currentSong!.id,
+      )) {
+        _leastPlayedCandidateIndex = nextIndex;
+        _leastPlayedNextCandidateId = upcoming.id;
+        _notifyLeastPlayedImbalanceIfNeeded(precomputedRules: rules);
+        return;
+      }
+      final next = weightedLeastPlayedChoice(
+        _catalog,
+        _random,
+        excludingId: _currentSong!.id,
+        moods: _leastPlayedMoods,
+        maxGap: _leastPlayedMaxGap,
+        precomputedRules: rules,
+      );
+      if (next == null) {
+        _queue.removeRange(nextIndex, _queue.length);
+        _leastPlayedCandidateIndex = null;
+        _leastPlayedNextCandidateId = null;
+      } else {
+        _queue[nextIndex] = next;
+        if (_queue.length > nextIndex + 1) {
+          _queue.removeRange(nextIndex + 1, _queue.length);
+        }
+        _leastPlayedCandidateIndex = nextIndex;
+        _leastPlayedNextCandidateId = next.id;
+      }
+      onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+      _syncNextTrackToAdapter(force: true);
     }
     _notifyLeastPlayedImbalanceIfNeeded(precomputedRules: rules);
     onStateChanged?.call();
@@ -2840,6 +3049,10 @@ class PlayerManager {
         updated.add(canonical);
       }
     }
+    final selectionChanged = oldName != null ||
+        newName != null ||
+        updated.length != _selectedMoods.length ||
+        !updated.every(_selectedMoods.contains);
     _selectedMoods = updated;
     final moodMode = switch (_shuffleMode) {
       ShuffleMode.mood || ShuffleMode.leastPlayedMood => true,
@@ -2851,8 +3064,15 @@ class PlayerManager {
     final turnedOff = moodMode && updated.isEmpty;
     if (turnedOff) {
       await setShuffleMode(ShuffleMode.off);
-    } else if (moodMode) {
+    } else if (moodMode && selectionChanged) {
       await setShuffleMode(_shuffleMode, selectedMoods: updated);
+    } else if (_shuffleMode == ShuffleMode.mood) {
+      if (_crossfading &&
+          _crossfadeNextSong != null &&
+          !_songMatchesSelectedMoods(_crossfadeNextSong!)) {
+        await _cancelCrossfade(refreshCandidate: false);
+      }
+      _reconcileMoodQueue();
     } else {
       _refreshLeastPlayedNextCandidate();
       onStateChanged?.call();
@@ -2990,6 +3210,7 @@ class PlayerManager {
       var candidatePlayCountCounted = playCountCounted;
       var startPosition = initialPosition;
       var skipSongAnnouncement = songAlreadyAnnounced;
+      var recoveredFromUnavailable = false;
       var loadBackendRetries = 0;
       var playBackendRetries = 0;
       candidateLoop:
@@ -3049,6 +3270,7 @@ class PlayerManager {
           } on AudioTrackLoadException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
             if (next == null || generation != _playbackGeneration) return;
+            recoveredFromUnavailable = true;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -3082,6 +3304,9 @@ class PlayerManager {
             }
           }
           _publishPosition(force: true);
+          if (recoveredFromUnavailable && _isLeastPlayedMode) {
+            _refreshLeastPlayedNextCandidate();
+          }
           _syncNextTrackToAdapter(force: true);
           _syncOffloadPolicyToAdapter();
           if (!startPaused) _syncPositionTimer();
@@ -3107,6 +3332,7 @@ class PlayerManager {
           } on SoLoudFileNotFoundException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
             if (next == null || generation != _playbackGeneration) return;
+            recoveredFromUnavailable = true;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -3117,6 +3343,7 @@ class PlayerManager {
           } on SoLoudFileLoadFailedException catch (error) {
             final next = await _handleUnavailableSong(candidate, error);
             if (next == null || generation != _playbackGeneration) return;
+            recoveredFromUnavailable = true;
             candidate = next;
             candidateCountPlay = true;
             candidatePlayCountCounted = false;
@@ -3167,6 +3394,9 @@ class PlayerManager {
             if (_eightDEnabled) _startSpatialRotation();
           }
           _publishPosition(force: true);
+          if (recoveredFromUnavailable && _isLeastPlayedMode) {
+            _refreshLeastPlayedNextCandidate();
+          }
           onStateChanged?.call();
         } on SoLoudBackendNotInitedException catch (error) {
           _initialized = false;
@@ -3232,6 +3462,99 @@ class PlayerManager {
         : _queue.take(failedIndex).where((item) => item.id != song.id).length;
     _queue.removeWhere((item) => item.id == song.id);
 
+    if (_isLeastPlayedMode) {
+      final rules = LeastPlayedRules(
+        _catalog,
+        moods: _leastPlayedMoods,
+        maxGap: _leastPlayedMaxGap,
+      );
+      final precedingId =
+          retainedBeforeFailed > 0 && retainedBeforeFailed <= _queue.length
+              ? _queue[retainedBeforeFailed - 1].id
+              : null;
+      final hasValidUpcoming = retainedBeforeFailed < _queue.length &&
+          _isValidAutoLeastPlayedCandidate(
+            _queue[retainedBeforeFailed],
+            rules: rules,
+            precedingId: precedingId,
+          );
+      if (hasValidUpcoming) {
+        _queueIndex = retainedBeforeFailed;
+        if (_queue.length > _queueIndex + 1) {
+          _queue.removeRange(_queueIndex + 1, _queue.length);
+        }
+        _leastPlayedHistory
+          ..clear()
+          ..addAll(_queue.take(_queueIndex));
+        onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+        onStateChanged?.call();
+        return _queue[_queueIndex];
+      }
+      final rawHistory = _queue.take(retainedBeforeFailed).toList();
+      final history = rawHistory.length > maxLeastPlayedHistory
+          ? rawHistory.sublist(rawHistory.length - maxLeastPlayedHistory)
+          : rawHistory;
+      final excludingId = history.isNotEmpty
+          ? history.last.id
+          : (_previousTrackId != null && _previousTrackId != song.id
+              ? _previousTrackId
+              : song.id);
+      final next = weightedLeastPlayedChoice(
+        _catalog,
+        _random,
+        excludingId: excludingId,
+        moods: _leastPlayedMoods,
+        maxGap: _leastPlayedMaxGap,
+        precomputedRules: rules,
+      );
+      if (next == null) {
+        final soleSong = rules.soleImbalanceSong();
+        if (soleSong != null && onLeastPlayedImbalance != null) {
+          onLeastPlayedImbalance!.call(
+            soleSong,
+            Set.unmodifiable(_leastPlayedMoods),
+            rules.blockedSongs.length,
+            rules.threshold,
+            autoAdvanceOnRescue: true,
+          );
+        } else {
+          onNoLeastPlayedCandidate?.call();
+        }
+        if (history.isEmpty) {
+          _queue = [];
+          _queueIndex = -1;
+          _currentSong = null;
+          _position = Duration.zero;
+          _duration = Duration.zero;
+          _songController.add(null);
+          onSongChanged?.call(null);
+          onQueueChanged?.call(const [], -1);
+        } else {
+          _queue = history;
+          _queueIndex = history.length - 1;
+          _currentSong = history.last;
+          _leastPlayedHistory
+            ..clear()
+            ..addAll(_queue.take(_queueIndex));
+          _songController.add(_currentSong);
+          onSongChanged?.call(_currentSong);
+          onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+        }
+        _syncNextTrackToAdapter(force: true);
+        await _setAudioSessionActive(false);
+        onStateChanged?.call();
+        return null;
+      }
+      _queue = [...history, next];
+      _queueIndex = history.length;
+      _leastPlayedHistory
+        ..clear()
+        ..addAll(history);
+      onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
+      onStateChanged?.call();
+      return _queue[_queueIndex];
+    }
+
     if (_queue.isEmpty) {
       final fallback = switch (_shuffleMode) {
         ShuffleMode.off =>
@@ -3246,37 +3569,9 @@ class PlayerManager {
             _moodSongs()..removeWhere((item) => item.id == song.id),
             _random,
           ),
-        ShuffleMode.leastPlayed || ShuffleMode.leastPlayedMood => () {
-            final next = weightedLeastPlayedChoice(
-              _catalog,
-              _random,
-              excludingId: song.id,
-              moods: _leastPlayedMoods,
-              maxGap: _leastPlayedMaxGap,
-            );
-            return next == null ? <Song>[] : [next];
-          }(),
+        ShuffleMode.leastPlayed || ShuffleMode.leastPlayedMood => <Song>[],
       };
       if (fallback.isEmpty) {
-        if (_isLeastPlayedMode) {
-          final rules = LeastPlayedRules(
-            _catalog,
-            moods: _leastPlayedMoods,
-            maxGap: _leastPlayedMaxGap,
-          );
-          final soleSong = rules.soleImbalanceSong();
-          if (soleSong != null && onLeastPlayedImbalance != null) {
-            onLeastPlayedImbalance!.call(
-              soleSong,
-              Set.unmodifiable(_leastPlayedMoods),
-              rules.blockedSongs.length,
-              rules.threshold,
-              autoAdvanceOnRescue: true,
-            );
-          } else {
-            onNoLeastPlayedCandidate?.call();
-          }
-        }
         _queueIndex = -1;
         _currentSong = null;
         _position = Duration.zero;
@@ -3284,6 +3579,7 @@ class PlayerManager {
         _songController.add(null);
         onSongChanged?.call(null);
         onQueueChanged?.call(const [], -1);
+        _syncNextTrackToAdapter(force: true);
         await _setAudioSessionActive(false);
         onStateChanged?.call();
         return null;
@@ -3292,11 +3588,6 @@ class PlayerManager {
       _queueIndex = 0;
     } else {
       _queueIndex = retainedBeforeFailed.clamp(0, _queue.length - 1).toInt();
-    }
-    if (_isLeastPlayedMode) {
-      _leastPlayedHistory
-        ..clear()
-        ..addAll(_queue.take(_queueIndex));
     }
     onQueueChanged?.call(List.unmodifiable(_queue), _queueIndex);
     onStateChanged?.call();
@@ -3469,8 +3760,7 @@ class PlayerManager {
   /// Pauses playback on permanent audio focus loss or becoming noisy. On Media3
   /// keeps decks warm while marking audio focus inactive so the next `play()`
   /// cleanly re-acquires focus; on legacy SoLoud releases audio resources.
-  Future<void> pauseForFocusLoss() =>
-      _runPlaybackOperation(_pauseForFocusLoss);
+  Future<void> pauseForFocusLoss() => _runPlaybackOperation(_pauseForFocusLoss);
 
   Future<void> _pauseForTransientInterruption() async {
     _playbackGeneration++;
@@ -4158,7 +4448,8 @@ class PlayerManager {
             } else {
               final rawHistory = _queue.take(_queueIndex + 1).toList();
               final history = rawHistory.length > maxLeastPlayedHistory
-                  ? rawHistory.sublist(rawHistory.length - maxLeastPlayedHistory)
+                  ? rawHistory
+                      .sublist(rawHistory.length - maxLeastPlayedHistory)
                   : rawHistory;
               _leastPlayedHistory
                 ..clear()
@@ -5081,8 +5372,8 @@ class PlayerManager {
       _positionTimerInterval = null;
       return;
     }
-    final needsForegroundPolling =
-        _uiActive && (!_livePositionDemandManaged || _livePositionObservers > 0);
+    final needsForegroundPolling = _uiActive &&
+        (!_livePositionDemandManaged || _livePositionObservers > 0);
     if (!needsForegroundPolling && usesEventDrivenBackground) {
       _scheduleBackgroundOneShotTimer();
       return;

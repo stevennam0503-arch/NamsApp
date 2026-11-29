@@ -158,7 +158,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
                     ),
                 )
             }
-            mainHandler.postDelayed(this, 120L)
+            mainHandler.postDelayed(this, 250L)
         }
     }
 
@@ -338,6 +338,7 @@ object NativeAudioEngine : MethodChannel.MethodCallHandler, EventChannel.StreamH
 
     fun attach(context: Context, messenger: BinaryMessenger) {
         appContext = context.applicationContext
+        FszTrackAnalyzer.initialize(context.applicationContext)
         methodChannel?.setMethodCallHandler(null)
         eventChannel?.setStreamHandler(null)
 
